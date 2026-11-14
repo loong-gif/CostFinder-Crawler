@@ -229,6 +229,11 @@ def test_weekly_main_success_rechecks_paused_processing_with_new_artifact(tmp_pa
     assert seen == ["Fresh Botox $12/unit"]
     assert not RetryLimits(tmp_path).paused("processing", URL)
     assert read_json(event_path)["artifact_path"] != old_artifact
+    # 运行报告记下各阶段与每个事件各步骤的耗时（按实测设定各阶段的运行上限）
+    report = latest_record(tmp_path, "monitor_report", "full_monitor")
+    assert set(report["stage_seconds"]) == {"queue", "capture", "enqueue", "events", "remediation"}
+    [event] = report["event_seconds"]
+    assert event["url"] == URL and {"render", "extract", "plan", "total"} <= set(event)
 
 
 def test_stale_recovery_stage_is_dropped_and_first_failure_time_is_kept(tmp_path):

@@ -2,7 +2,6 @@
 """Promotion monitoring, file evidence/plans, and pending SQL files (no database writes)."""
 from __future__ import annotations
 
-import argparse
 import copy
 import json
 import sys
@@ -28,6 +27,8 @@ from utils.monitor_rendered_checks import confirmed_not_found
 from utils.monitor_queue import BUCKET_PREFIX, build_config, config_urls
 from utils.monitor_changes import collect, pending, summary, sync
 from utils.monitor_price_retry import RetryLimits
+from utils.monitor_run_args import parse_args
+from utils.run_stages import Stages, event_steps, timed
 from utils.monitor_review_policy import event_status, failure_item, gate_status, needs_review
 from utils.monitor_price_visual_receipts import stored_browser
 from utils.monitor_event_queue import (
@@ -85,10 +86,10 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
         browser = stored_browser(root, artifact, event["artifact_path"], directory)
         if (not browser or (not capture_is_current(browser) and not browser.get("verified_capture")) or not browser.get("accessible") or
                 event.get("retry_reason") in {"image_capture_incomplete","image_stage_timeout","image_tiles_missing"}):
-            browser = render_page(event["url"], directory, business_id=render_business)
+            browser = timed("render", render_page, event["url"], directory, business_id=render_business)
         ocr_forced = any(p.get("is_ocr_required") is True for graph in graphs for p in graph["promotions"])
         if ocr_forced and not browser.get("image_review_required"):
-            browser = render_page(event["url"], directory, force_ocr=True, business_id=render_business)
+            browser = timed("render", render_page, event["url"], directory, force_ocr=True, business_id=render_business)
         browser["ocr_forced"] = ocr_forced
         browser["dual_cache_path"] = str(root / "visual_cache" / (digest(normalize_source_url(event["url"]))+".json"))
         browser["image_write_enabled"] = image_writes_enabled(root)
@@ -105,8 +106,8 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
             atomic_json(directory / "evidence.json",{"url":event["url"],"http_status":404,
                         "visible_not_found":browser["text"],"screenshot_path":browser.get("screenshot_path")})
         else:
-            evidence = extract_evidence(artifact, browser, directory, None, snapshot["service_names"])
-            branch_plans = [build_plan(source, graph, copy.deepcopy(evidence), protections)
+            evidence = timed("extract", extract_evidence, artifact, browser, directory, None, snapshot["service_names"])
+            branch_plans = [timed("plan", build_plan, source, graph, copy.deepcopy(evidence), protections)
                             for source, graph in zip(sources, graphs)]
         prepared_at = now()
         for branch in branch_plans:
@@ -166,7 +167,7 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
             selected.append(path)
     if event_limit:
         selected = selected[:event_limit]
-    plans = []
+    plans, event_seconds = [], []
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = {}
         for path in selected:
@@ -189,18 +190,19 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
                     event.update(status="retryable", retry_reason="fresh_scrape_required",
                                  fresh_evidence_after=read_json(Path(event["plan_path"]))["prepared_at"])
                     atomic_json(path, event)
-                futures[executor.submit(prepare_event,path,snapshot,protections,root)] = path
+                futures[executor.submit(event_steps,prepare_event,path,snapshot,protections,root)] = path
         for future in as_completed(futures):
             path = futures[future]
-            plan = future.result()
+            plan, steps = future.result()
             event = read_json(path)
+            event_seconds.append({"url":event["url"],**steps})
             if event.get("status") == "retryable":
                 limits.failed("processing", event["url"], (plan.get("review") or [{}])[-1].get("reason"))
             elif not plan.get("image_retry_reason"):
                 limits.succeeded("processing", event["url"])
             plans.append((path,plan))
             print(json.dumps({"phase":"freezing_plans","prepared_sources":len(plans),"total_sources":len(selected),
-                              "last_url":read_json(path)["url"]}), flush=True)
+                              "last_url":event["url"],"seconds":steps}), flush=True)
     plans.sort(key=lambda row:read_json(row[0]).get("created_at", ""))
     results = []
     for path, plan in plans:
@@ -226,26 +228,15 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
             "source_status_counts":dict(Counter(row["status"] for row in results)),
             "previously_verified":verified_batch_results(root, snapshot),
             "protection_count":len(protections["entries"]), "queued_events":len(pending),
-            "selected_events":len(plans)}
+            "selected_events":len(plans), "event_seconds":event_seconds}
 
 
 def main() -> int:
     load_dotenv(ROOT / ".env")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config",type=Path,help="Monitor config file; without it the queue is built from the clinic_promotions and clinic_memberships source URLs")
-    parser.add_argument("--state-dir",type=Path,default=ROOT / "output/self_hosted_monitor_state")
-    parser.add_argument("--database-snapshot",type=Path)
-    parser.add_argument("--skip-scrape",action="store_true")
-    parser.add_argument("--event-limit",type=int)
-    parser.add_argument("--limit",type=int)
-    parser.add_argument("--monitor",action="append")
-    parser.add_argument("--recheck-data-quality-only",action="store_true",help="Capture queued promotion sources; leave membership and service entries to their writers")
-    parser.add_argument("--retry-transient-only",action="store_true",help="Process retryable events only; never reopen business reviews")
-    parser.add_argument("--all-pages",action="store_true",help="Capture every configured page, ignoring the poll schedule")
-    args = parser.parse_args()
+    args = parse_args(__doc__, ROOT / "output/self_hosted_monitor_state")
     root = args.state_dir
     with run_lock(root):
-        reports, firecrawl = [], {}
+        reports, firecrawl, stages = [], {}, Stages()
         if not args.skip_scrape:
             snapshot_for_scrape = (
                 read_json(args.database_snapshot) if args.database_snapshot else database_snapshot()
@@ -253,11 +244,13 @@ def main() -> int:
             config = load_config(args.config) if args.config else build_config(snapshot_for_scrape, root)
             quality_urls = data_quality_recheck_urls(root)
             quality_urls.update(expired_active_promotion_urls(snapshot_for_scrape))
+            stages.mark("queue")
             if not (args.config or args.recheck_data_quality_only or args.retry_transient_only):
                 # 页面是否变化由 Firecrawl 监控判定：先让监控与队列一致，再读取上次之后结束的检查
                 sync(root, {name: (monitor["kind"], config_urls({"monitors": {name: monitor}}))
                             for name, monitor in config["monitors"].items()}, prefixes=MONITORED)
                 firecrawl = collect(root)
+                stages.mark("firecrawl")
             changes = pending(root, MONITORED)
             if getattr(args, "recheck_data_quality_only", False):
                 config = {"monitors":{"data_quality":{"targets":[{"urls":sorted(quality_urls)}]}}}
@@ -276,6 +269,7 @@ def main() -> int:
                                          capture_all=args.recheck_data_quality_only or args.all_pages, started=started)
             reports = capture(root, config, args.monitor or list(config["monitors"]), selected_urls, limit=args.limit,
                               changes=changes, run_monitor=run_monitor)
+            stages.mark("capture")
         snapshot = read_json(args.database_snapshot) if args.database_snapshot else database_snapshot()
         atomic_json(root / "database_snapshot.json",snapshot)
         if reports and not args.retry_transient_only:
@@ -288,8 +282,10 @@ def main() -> int:
         RetryLimits(root).refresh_scrapes(set(config_urls(queue)))
         weekly_probe = bool(reports) and not args.retry_transient_only
         probe_urls = {url for report in reports for url in report.get("successful_urls", [])} if weekly_probe else set()
+        stages.mark("enqueue")
         report = process_events(root,snapshot,event_limit=args.event_limit,
                                 retryable_only=args.retry_transient_only, retry_probe_urls=probe_urls)
+        stages.mark("events")
         report["monitors"] = reports
         report["firecrawl"] = {**firecrawl, **summary(root, MONITORED)}
         report["expiry_checks_enqueued"] = expiry_checks
@@ -302,6 +298,8 @@ def main() -> int:
                                               at=started, paused=paused_before)
         report["run_type"] = ("event_processing" if args.skip_scrape else
                               "failure_retry" if args.retry_transient_only else "full_monitor")
+        stages.mark("remediation")
+        report["stage_seconds"] = stages.seconds
         # 每次运行的报告是 costfinder.db 的一条记录；审查清单只收证据无法判定的来源，待重试与暂停的来源由任务自己续跑
         report_id = add_record(root, "monitor_report", report, subject=report["run_type"])
         add_record(root, "review_queue", [row for row in report["sources"] if row["status"] == "review"
