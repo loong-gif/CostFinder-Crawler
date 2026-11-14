@@ -32,8 +32,7 @@ def offer(g, ident=1, **kwargs):
 
 def capture(url=URL, **kwargs):
     return {"url": url, "captured_at": AT.isoformat(), "verified": True, "complete": True,
-            "viewports": [{"name": name, "complete": True} for name in ("desktop", "tablet", "mobile")],
-            "image_review_complete": True, "text": "Botox specials", **kwargs}
+            "coverage_complete": True, "image_review_complete": True, "text": "Botox specials", **kwargs}
 
 
 def test_expiry_requires_current_complete_page_and_matching_deadline():
@@ -46,9 +45,9 @@ def test_expiry_requires_current_complete_page_and_matching_deadline():
     assert {(p["table"], p["id"]) for p in patches} == {("clinic_promotions", 1), ("promo_offer_master", 1)}
     # 补丁依据页面复查：带上复查时间，执行时核对证据时长
     assert {p["evidence_at"] for p in patches} == {AT.isoformat()}
-    ev["viewports"][2]["complete"] = False
+    ev["coverage_complete"] = False
     assert not audit_snapshot(g, {URL: ev}, at=AT)["repairs"]
-    ev["viewports"][2]["complete"] = True
+    ev["coverage_complete"] = True
     ev["campaign_end_date"] = "2026-10-31"
     assert not audit_snapshot(g, {URL: ev}, at=AT)["repairs"]
 
@@ -125,9 +124,9 @@ def test_area_uses_catalog_source_and_partial_absence_cannot_clear():
     assert not audit_snapshot(g, {URL: ev}, at=AT)["repairs"]
     own = "https://clinic.example/services"
     ev["url"] = own
-    ev["viewports"][1]["complete"] = False
+    ev["coverage_complete"] = False
     assert not audit_snapshot(g, {own: ev}, at=AT)["repairs"]
-    ev["viewports"][1]["complete"] = True
+    ev["coverage_complete"] = True
     # Page-wide absence is still not enough without the service's own quote.
     assert not audit_snapshot(g, {own: ev}, at=AT)["repairs"]
     ev["text"] = "Botox $12/unit"

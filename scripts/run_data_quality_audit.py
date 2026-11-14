@@ -20,6 +20,7 @@ from utils.data_quality_audit import audit_snapshot, source_key
 from utils.data_quality_writer import SNAPSHOT_TABLES, render_audit
 from utils.monitor_database_snapshot import api_snapshot
 from utils.monitor_price_store import atomic_json, manual_protections, now, read_json, run_lock
+from utils.monitor_visibility_evidence import CRAWLER_SOURCE, coverage_complete, visibility_source
 from utils.pipeline_db import fresh_snapshot, load_snapshot
 from utils.state_db import add_record, record_body
 
@@ -33,15 +34,18 @@ def load_captures(root):
         try:
             browser = read_json(path)
             evidence = read_json(path.parent / "evidence.json", {})
-            # 由早期核验记录拼出的证据没有宽度覆盖，字段值为 null
+            # 爬虫证据（1440px 爬虫 HTML 经 CSS 判定完全可见）没有截图；渲染证据要求每个宽度的截图都在。
+            # 由早期核验记录拼出的渲染证据没有宽度覆盖，字段值为 null
             coverage = browser.get("breakpoint_coverage") or {}
-            screens_exist = bool(coverage) and all(Path(v.get("screenshot_path", "__missing__")).is_file() for v in coverage.values())
+            crawler = visibility_source(browser) == CRAWLER_SOURCE
+            screens_exist = crawler or (bool(coverage) and all(
+                Path(v.get("screenshot_path") or "__missing__").is_file() for v in coverage.values()))
             image_done = not browser.get("image_review_required") or evidence.get("image_review_complete") is True
             url = browser.get("url") or evidence.get("url")
             capture = {"url": url, "captured_at": browser.get("captured_at"),
                        "verified": browser.get("accessible") is True and screens_exist,
                        "complete": browser.get("complete") is True and evidence.get("complete", True) is True,
-                       "viewports": [{"name": name, "complete": value.get("complete") is True} for name, value in coverage.items()],
+                       "coverage_complete": coverage_complete(browser),
                        "image_review_complete": image_done, "text": evidence.get("markdown", browser.get("text", ""))}
             capture["campaign_end_date"] = _campaign({}, {**evidence, "date_text": capture["text"]}).get("campaign_end_date")
             capture["gone"] = evidence.get("gone") is True
@@ -53,7 +57,8 @@ def load_captures(root):
                 result[key] = capture
         except (OSError, TypeError, ValueError, KeyError):
             continue
-    return result
+    # 以抓取的原始 URL 为键：audit_snapshot 自己做 source_key，source_key 对已规范化的键（无协议）返回空串
+    return {capture["url"]: capture for capture in result.values()}
 
 
 def retry_after(attempts, at):

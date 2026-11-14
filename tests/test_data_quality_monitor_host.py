@@ -85,5 +85,35 @@ def test_captures_without_breakpoint_coverage_load_as_unverified(tmp_path):
         "captured_at": "2026-10-09T11:48:33.258112+00:00", "verified_capture": True, "breakpoint_coverage": None}))
     (directory / "evidence.json").write_text(json.dumps({"url": url, "markdown": "Specials"}))
     capture = next(iter(audit.load_captures(tmp_path).values()))
-    assert capture["url"] == url and capture["viewports"] == []
+    assert capture["url"] == url and capture["coverage_complete"] is False
     assert capture["verified"] is False and capture["complete"] is False
+
+
+def _write_capture(directory, browser, markdown, **evidence):
+    directory.mkdir(parents=True)
+    (directory / "browser.json").write_text(json.dumps(browser))
+    (directory / "evidence.json").write_text(json.dumps({"url": browser["url"], "markdown": markdown, **evidence}))
+
+
+@pytest.mark.parametrize("kind", ["render", "crawler"])
+def test_a_current_capture_written_by_the_monitor_lets_the_audit_deactivate_an_expired_promotion(tmp_path, kind):
+    # 监控现行的两种可见性证据：1440px 渲染（一个宽度、带截图）与爬虫 HTML（无截图）
+    from test_data_quality_audit import AT, URL, graph, offer
+    browser = {"url": URL, "captured_at": AT.isoformat(), "accessible": True, "complete": True,
+               "image_review_required": False}
+    if kind == "render":
+        shot = tmp_path / "rendered" / "r1" / "desktop.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"png")
+        browser["breakpoint_coverage"] = {"desktop": {"complete": True, "screenshot_path": str(shot)}}
+    else:
+        browser["visibility_source"] = "crawler_html_filtered"
+    _write_capture(tmp_path / "sync" / "event", browser, "Botox specials. Offer ends 9/30/2026.",
+                   campaign_end_date="2026-09-30")
+    captures = audit.load_captures(tmp_path)
+    assert captures[URL]["verified"] is True
+    g = graph()
+    g["promotions"][0]["campaign_end_date"] = "2026-09-30"
+    offer(g)
+    repairs = audit.audit_snapshot(g, captures, at=AT)["repairs"]
+    assert ("clinic_promotions", 1) in {(p["table"], p["id"]) for p in repairs}

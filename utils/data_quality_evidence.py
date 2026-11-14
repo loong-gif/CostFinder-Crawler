@@ -57,10 +57,8 @@ def gone_capture(evidence: dict | None, url: str, at: datetime) -> bool:
 def complete_capture(evidence: dict | None, url: str, at: datetime) -> bool:
     if not current_capture(evidence, url, at) or not evidence.get("complete"):
         return False
-    views = evidence.get("viewports", [])
-    return ({v.get("name") for v in views} == {"desktop", "tablet", "mobile"}
-            and all(v.get("complete") is True for v in views)
-            and evidence.get("image_review_complete") is True)
+    # coverage_complete 由 load_captures 按监控的现行宽度集合计算（monitor_visibility_evidence.coverage_complete）
+    return evidence.get("coverage_complete") is True and evidence.get("image_review_complete") is True
 
 
 def _contains(quote: str, text: str) -> bool:
