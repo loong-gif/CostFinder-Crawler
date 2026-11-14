@@ -1,88 +1,74 @@
-"""Exclude consultation and membership-plan rows from promo_offer_master."""
+"""offer 能否作为服务 offer 存储：offer 是什么、item 名称是否合格由决策模型判断（utils/decision_questions.py），
+括号配对、长度、标点等结构检查是确定性的。"""
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
-from utils.membership_plans import _is_pure_membership_offer
-from utils.skincare_products import is_skincare_product_offer
+from utils.decision_questions import (
+    ITEM_NAME, REGULAR_PRICE, TERMS_PARAGRAPH, answers, item_name_kinds, item_name_question, member_target_question,
+    member_targets, offer_kind, offer_kind_question, regular_price_question, regular_prices, terms_paragraph_question,
+    terms_paragraphs)
 
-_CONSULTATION_RE = re.compile(r"\bconsultation\b", re.IGNORECASE)
-_FREE_ZERO_RE = re.compile(r"\bfree\b|\$0(?:\.\d+)?\b|0\.00", re.IGNORECASE)
-_SERVICE_UNIT_RE = re.compile(
-    r"\b(botox|dysport|filler|tox|unit|syringe|juvederm|xeomin|jeuveau|daxxify|sculptra|kybella|hydrafacial|laser|microneedling)\b",
-    re.IGNORECASE,
-)
+# 由 exclude_reason 排除、不进 promo_offer_master 的 offer 种类
+EXCLUDED_KINDS = ("consultation", "membership_plan", "skincare_product")
+# offers 阶段在价格校验之后拒绝的 offer 种类（non_promotable_reason）
+UNPROMOTABLE_KINDS = ("membership_term_offer", "gift_card_offer", "non_service_target", "fragment_offer_text")
+_CONSULTATION_NAMES = {"free consultation", "consultation"}
 
 
-def _text_blob(offer: Dict[str, Any]) -> str:
-    parts = [
-        offer.get("service_name"),
-        offer.get("raw_service_name"),
-        offer.get("display_service_name"),
-        offer.get("offer_raw_text"),
-    ]
-    content = offer.get("offer_content")
-    if isinstance(content, str):
-        parts.append(content)
-    return " ".join(str(part or "").strip() for part in parts if str(part or "").strip())
+def _treatment_service(offer: Dict[str, Any]) -> bool:
+    from utils.skincare_products import is_treatment_service
+
+    return is_treatment_service(offer)
+
+
+def exclude_reason(offer: Dict[str, Any], card: str | None = None) -> str:
+    """consultation / membership_plan / skincare_product 之一，或空串。服务名与模板字段是确定的枚举值，先看字段；
+    其余由决策模型判断 offer 原文是什么。挂在会员计划上的 offer 是会员价，不是计划费用；治疗类服务不是零售产品。"""
+    service = str(offer.get("service_name") or "").strip()
+    linked_plan = bool(offer.get("membership_plan_id"))
+    if service.casefold() in _CONSULTATION_NAMES:
+        return "consultation"
+    if not linked_plan and (service == "Membership" or str(offer.get("template_type") or "").strip().lower() == "membership"):
+        return "membership_plan"
+    if service == "Skincare Product":
+        return "skincare_product"
+    kind = offer_kind(offer.get("offer_raw_text"), card)
+    if kind == "membership_plan" and linked_plan:
+        return ""
+    if kind == "skincare_product" and _treatment_service(offer):
+        return ""
+    return kind if kind in EXCLUDED_KINDS else ""
 
 
 def is_consultation_offer(offer: Dict[str, Any]) -> bool:
-    service = str(offer.get("service_name") or "").strip().lower()
-    if service in {"free consultation", "consultation"}:
-        return True
-    if "consultation" in service.replace("_", " "):
-        return True
-    if _CONSULTATION_RE.search(str(offer.get("service_name") or "")):
-        return True
-    if _CONSULTATION_RE.search(str(offer.get("raw_service_name") or "")):
-        return True
-    if _CONSULTATION_RE.search(str(offer.get("display_service_name") or "")):
-        return True
-    text = _text_blob(offer)
-    raw = str(offer.get("offer_raw_text") or "")
-    if _CONSULTATION_RE.search(raw) and _FREE_ZERO_RE.search(raw):
-        if not re.search(r"\$\s*\d+(?:\.\d+)?\s*/\s*(?:unit|syringe|area)\b", raw, re.IGNORECASE):
-            return True
-    if not _CONSULTATION_RE.search(text):
-        return False
-    if _FREE_ZERO_RE.search(text) and not _SERVICE_UNIT_RE.search(text):
-        return True
-    if service in {"", "others"} and _CONSULTATION_RE.search(text):
-        return True
-    return False
+    return exclude_reason(offer) == "consultation"
 
 
 def is_membership_plan_offer(offer: Dict[str, Any]) -> bool:
-    """Membership tier/plan fee — not a concrete treatment SKU price."""
-    service = str(offer.get("service_name") or "").strip()
-    if service == "Membership":
-        return True
-    if offer.get("membership_plan_id"):
-        return False
-    template = str(offer.get("template_type") or "").strip().lower()
-    if template == "membership":
-        return True
-    return _is_pure_membership_offer(offer)
+    """会员计划的费用本身，不是具体治疗的价格。"""
+    return exclude_reason(offer) == "membership_plan"
+
+
+def is_skincare_product_offer(offer: Dict[str, Any]) -> bool:
+    return exclude_reason(offer) == "skincare_product"
 
 
 def should_exclude_from_offer_master(offer: Dict[str, Any]) -> bool:
-    return (
-        is_consultation_offer(offer)
-        or is_membership_plan_offer(offer)
-        or is_skincare_product_offer(offer)
-    )
+    return bool(exclude_reason(offer))
 
 
-def exclude_reason(offer: Dict[str, Any]) -> str:
-    if is_consultation_offer(offer):
-        return "consultation"
-    if is_membership_plan_offer(offer):
-        return "membership_plan"
-    if is_skincare_product_offer(offer):
-        return "skincare_product"
-    return ""
+def prefetch_offer_decisions(entries: Sequence[tuple[Dict[str, Any], str | None]]) -> None:
+    """一个页面的全部 offer（及所在卡片）的种类与 item 名称问题合成一次请求，之后逐条判断时读缓存。"""
+    questions = [offer_kind_question(offer.get("offer_raw_text"), card) for offer, card in entries]
+    questions += [offer_kind_question(offer.get("offer_raw_text"), None) for offer, _ in entries]
+    questions += [terms_paragraph_question(offer.get("offer_raw_text")) for offer, _ in entries]
+    questions += [regular_price_question(offer.get("offer_raw_text"), card) for offer, card in entries]
+    names = [item.get("item_name") for offer, _ in entries for item in offer.get("items") or []
+             if isinstance(item, dict) and item.get("item_name")]
+    questions += [item_name_question(name) for name in names] + [member_target_question(name) for name in names]
+    answers(questions)
 
 
 ITEM_NAME_MAX_LENGTH = 60
@@ -128,9 +114,8 @@ def clean_item_name(name: Any) -> str:
     return _LEADING_QUANTITY_RE.sub("", text).strip()
 
 
-def item_name_problem(name: Any) -> str:
-    """item_name 必须是服务、产品或项目的短名称；有问题时返回原因，否则返回空串。"""
-    text = str(name or "")
+def _format_problem(text: str) -> str:
+    """名称的结构问题（确定性检查）。"""
     if not text.strip():
         return "empty"
     if len(text) > ITEM_NAME_MAX_LENGTH:
@@ -141,57 +126,54 @@ def item_name_problem(name: Any) -> str:
         return "price_or_discount_words"
     if len(_services_in(text)) > 1:
         return "multiple_services"
-    if _NON_SERVICE_TARGET_RE.search(text):
-        return "member_event_or_gift_card"
     if text.count("(") != text.count(")"):
         return "unbalanced_parenthesis"
-    if _CONJUNCTION_START_RE.match(text.strip()) or re.match(r"^\s*(?:\d+\)|[\)\(;:|.,-])", text):
+    if re.match(r"^\s*(?:\d+\)|[\)\(;:|.,-])", text):
         return "fragment_start"
     if re.search(r"[\s,;:|.-]$", text):
         return "trailing_punctuation"
-    # 从条款句中截下的片段（"a package of 8"、"JEUVEAU is available"）是句子成分，不是名称
-    if _CLAUSE_FRAGMENT_RE.search(text.strip()):
-        return "clause_fragment"
     return ""
 
 
-# 脚注符号常紧贴在 Valid 前（"ǂValid"），ǂ 属于 Unicode 字母，所以只排除前面紧跟 ASCII 字母的情况
-_TERMS_PARAGRAPH_RE = re.compile(r"(?<![A-Za-z])Valid (?:on|for) (?:all )?purchases made\b", re.IGNORECASE)
-# 小写冠词开头的是句子成分（"a package of 8"）；大写的 "A E Skin" 是品牌名
-_CLAUSE_FRAGMENT_RE = re.compile(r"^(?:a|an)\s+[a-z]|\b(?:is|are)\s+(?:available|offered|included)\b")
+def item_name_problems(names: Sequence[Any]) -> list[str]:
+    """item_name 必须是服务、产品或项目的短名称；每个名称有问题时给出原因，否则为空串。
+    先做结构检查；结构合格的名称一起问决策模型：是名称，还是会员/活动/礼品卡，或是句子片段。"""
+    texts = [str(name or "") for name in names]
+    problems = [_format_problem(text) for text in texts]
+    asked = [index for index, problem in enumerate(problems) if not problem]
+    names_asked = [texts[index] for index in asked]
+    for index, member, kind in zip(asked, member_targets(names_asked), item_name_kinds(names_asked)):
+        problems[index] = "member_event_or_gift_card" if member else ("" if kind == ITEM_NAME else kind)
+    return problems
 
 
-_CONJUNCTION_START_RE = re.compile(r"^(?:and|or|plus|including|excluding|except)\b", re.IGNORECASE)
-_MEMBERSHIP_TERM_RE = re.compile(
-    r"\badditional\s+months?\s+free\b|"
-    r"\b(?:purchase|pay|paying|prepay)\b[^.]{0,40}\b\d+\s+months?\b[^.]{0,30}\b(?:upfront|up\s+front|in\s+advance)\b",
-    re.IGNORECASE,
-)
-_GIFT_CARD_RE = re.compile(r"\bgift\s*cards?\b", re.IGNORECASE)
-_NON_SERVICE_TARGET_RE = re.compile(
-    r"\b(?:members?|memberships?|vip|events?|parties|party|gift\s*cards?)\b", re.IGNORECASE)
+def item_name_problem(name: Any) -> str:
+    return item_name_problems([name])[0]
 
 
-def non_promotable_reason(offer: Dict[str, Any]) -> str:
-    """offer 带有价格或折扣数值，但原文是展平后的碎片，或折扣对象不是服务或商品时给出原因，否则返回空串。"""
+def non_promotable_reason(offer: Dict[str, Any], card: str | None = None) -> str:
+    """offer 带有价格或折扣数值，但原文是残缺的片段、条款、会员预付或礼品卡优惠、常规价格，
+    或折扣对象不是服务或商品时给出原因，否则返回空串。"""
     raw = str(offer.get("offer_raw_text") or "")
     bracketed = re.sub(r"(?m)^\s*\d+\)\s*", "", raw)
     if bracketed.count("(") != bracketed.count(")"):
         return "fragment_offer_text"
-    if any(_CONJUNCTION_START_RE.match(part.strip()) for part in raw.split("|")[1:]):
-        return "fragment_offer_text"
-    if _MEMBERSHIP_TERM_RE.search(raw):
-        return "membership_term_offer"
-    # 卡片后追加的条款段落是条件证据（决策第 4 条），offer 原文取自卡片正文
-    if _TERMS_PARAGRAPH_RE.search(raw):
-        return "terms_paragraph_offer_text"
-    if _GIFT_CARD_RE.search(raw):
-        return "gift_card_offer"
-    names = [str(item.get("item_name") or "").strip() for item in offer.get("items") or []]
-    if any(_NON_SERVICE_TARGET_RE.search(name) for name in names):
+    # 卡片后追加的条款段落是条件证据（决策第 4 条），offer 原文应取自卡片正文
+    if terms_paragraphs([raw])[0]:
+        return TERMS_PARAGRAPH
+    # 卡片条款写明价格就是常规（批量）价格时，所谓节省是相对单次价格的比较，不是促销
+    if regular_prices([(raw, card)])[0]:
+        return REGULAR_PRICE
+    kind = offer_kind(raw, card)
+    if kind in UNPROMOTABLE_KINDS:
+        return kind
+    # 折扣对象看全部 item 名称（名称有结构问题时同样要问对象是什么）
+    names = [str(item.get("item_name") or "").strip() for item in offer.get("items") or [] if item.get("item_name")]
+    if any(member_targets(names)):
         return "non_service_target"
     return ""
 
 
 def filter_service_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    prefetch_offer_decisions([(offer, None) for offer in offers])
     return [offer for offer in offers if not should_exclude_from_offer_master(offer)]

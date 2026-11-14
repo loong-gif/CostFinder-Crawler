@@ -53,6 +53,15 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
             updated_at text not null,
             body text not null check (json_valid(body))) without rowid""",
     ),
+    (
+        # 决策模型的回答（utils/decision_model.py），键为 (模型, 状态文本, 问题) 的哈希
+        """create table decisions (
+            key text primary key,
+            model text not null,
+            created_at text not null,
+            question text not null check (json_valid(question)),
+            answer text not null check (json_valid(answer))) without rowid""",
+    ),
 )
 
 

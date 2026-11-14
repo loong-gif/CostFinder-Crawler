@@ -187,15 +187,6 @@ def membership_offer_fingerprint(
     )
 
 
-def _is_pure_membership_offer(offer: Dict[str, Any]) -> bool:
-    service_name = str(offer.get("service_name") or "").lower()
-    offer_raw = str(offer.get("offer_raw_text") or "").lower()
-    if "member" in service_name or "membership" in service_name:
-        return True
-    if re.search(r"/\s*mo\b|/month|monthly", offer_raw):
-        if not re.search(r"\b(botox|filler|tox|unit|syringe)\b", offer_raw):
-            return True
-    return False
 
 
 def infer_tier_name_from_offer(offer: Dict[str, Any]) -> str:

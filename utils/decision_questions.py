@@ -1,0 +1,190 @@
+"""项目交给决策模型（utils/decision_model.py）的问题，只在这里定义。
+
+offer 的问题共用同一段状态文本，offer 原文与所在卡片写在问题里：同一条 offer 在 offers 阶段、监控、修复与审计中
+问到的是同一个问题，判断一致且只请求一次；一个页面的全部问题合成一次请求。
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Sequence
+
+from utils.decision_model import UNTRUSTED, ask
+
+OFFER_STATE = (f"{UNTRUSTED}\nEach question quotes text from a med spa or aesthetic clinic web page: an offer, an item "
+               "name or a sentence, together with the card or list it appears in when known. In quoted text, ' | ' "
+               "marks where separate lines, table cells or list items of the page were joined together.")
+
+# 是什么 offer；promotion 之外的键就是拒绝原因（utils/offer_stage_spec.BENIGN_REASONS）
+PROMOTION = "promotion"
+OFFER_KINDS = {
+    PROMOTION: ("A purchasable deal: a special or discounted price, a percent or dollar discount, a package or bundle "
+                "price, or a free item or bonus received with a purchase, for treatments, services or products "
+                "(including a discount on all services or on all products)."),
+    "consultation": "Only a consultation, assessment or evaluation is offered (free or priced), not a treatment.",
+    "membership_plan": ("The price of joining or keeping a membership, subscription or plan (for example "
+                        "'$99/month membership'), not a member price for a treatment."),
+    "membership_term_offer": "An incentive for paying several membership months in advance or committing to a membership term.",
+    "skincare_product": ("A price or discount on one particular retail skincare or beauty product that the customer "
+                         "takes home (a serum, cream, sunscreen, cleanser or kit); not a treatment done at the clinic "
+                         "(injections such as tox, Botox or fillers, lasers, facials) and not a discount on a whole product range."),
+    "gift_card_offer": "Buying a gift card, gift certificate or voucher, or a bonus or discount that comes with buying one.",
+    "non_service_target": "A discount on a membership, VIP program, event or party rather than on a treatment, service or product.",
+    "gift_only": "Something free or a reward (credit, points, a free add-on) with no purchase and no price stated.",
+    "fragment_offer_text": ("Not a complete offer: pieces joined from a sentence, list or table that do not say on their "
+                            "own what is discounted, for example a part starting with and, or, plus or a semicolon."),
+}
+# 条款段落与常规价格单独用是否题判断：作为种类选项时与 promotion 争概率（两者通常也重述了折扣）
+TERMS_PARAGRAPH = "terms_paragraph_offer_text"
+REGULAR_PRICE = "regular_price_not_promotion"
+# 会员计划的权益行在问题里标明来源：会员权益列表中的价格是会员价
+MEMBER_BENEFITS = "Member benefits list of a membership plan"
+
+# item 名称：name 之外的键是 item_name_problem 的原因
+ITEM_NAME = "name"
+ITEM_NAME_KINDS = {
+    ITEM_NAME: "A short name of a specific treatment, service, product, product range or package.",
+    "generic_name": ("Only a word for a quantity or a unit of sale (for example 'Units', 'Session', 'Package' or "
+                     "'Treatments') that does not name any kind of treatment, service or product."),
+    "clause_fragment": ("A piece of a sentence rather than a name: for example 'a package of 8', 'JEUVEAU is available' "
+                        "or a phrase starting with and, or, plus, including or excluding."),
+}
+
+# 卡片里的一句话对这条 offer 的作用
+CONDITION = "condition"
+SENTENCE_ROLES = {
+    CONDITION: ("A restriction or requirement of the offer: eligibility (including new customers only or members "
+                "only), validity dates, limits per person, minimum purchase, exclusions, what is included, or booking "
+                "and redemption rules."),
+    "not_condition": "Describes the treatment, its benefits or the price, or is marketing text, not a restriction.",
+}
+
+
+def _quoted(label: str, text: Any, card: str | None) -> str:
+    quoted = f"{label}: {json.dumps(str(text or ''), ensure_ascii=False)}"
+    if card and " ".join(card.split()) != " ".join(str(text or "").split()):
+        quoted += f"\nCard it appears in: {json.dumps(card, ensure_ascii=False)}"
+    return quoted
+
+
+def offer_kind_question(text: Any, card: str | None = None) -> dict[str, Any]:
+    return {"type": "choice", "criteria": OFFER_KINDS,
+            "instructions": "What kind of offer is this?\n" + _quoted("Offer text", text, card)}
+
+
+def member_target_question(name: Any) -> dict[str, Any]:
+    """item 是不是会员、VIP、活动或礼品卡：与名称是否合格分开问，名称不合格（如整句）时同样要知道对象。"""
+    return {"type": "noul", "instructions": (
+        "Does this item refer to a membership, member tier, VIP program, event, party or gift card, or is it limited to "
+        "members, non-members or VIP clients, instead of being only a treatment, service or product?\n"
+        f"Item: {json.dumps(str(name or ''), ensure_ascii=False)}")}
+
+
+def regular_price_question(text: Any, card: str | None = None) -> dict[str, Any]:
+    return {"type": "noul", "instructions": (
+        "Does the offer text or its card explicitly say that this price is the clinic's regular or standard "
+        "(for example volume) price, so the stated savings are not a promotion?\n" + _quoted("Offer text", text, card))}
+
+
+def terms_paragraph_question(text: Any) -> dict[str, Any]:
+    return {"type": "noul", "instructions": (
+        "Is this text the terms and conditions paragraph of an offer (it states validity dates, how or where to buy, "
+        "eligibility or limits), rather than the offer's short headline or description, even if it also restates "
+        f"the discount?\nText: {json.dumps(str(text or ''), ensure_ascii=False)}")}
+
+
+def item_name_question(name: Any) -> dict[str, Any]:
+    return {"type": "choice", "criteria": ITEM_NAME_KINDS,
+            "instructions": ("Is this a name for what an offer sells?\n"
+                             f"Name: {json.dumps(str(name or ''), ensure_ascii=False)}")}
+
+
+def sentence_role_question(sentence: str, offer_text: Any = None) -> dict[str, Any]:
+    about = f"the offer {json.dumps(str(offer_text), ensure_ascii=False)}" if offer_text else "an offer"
+    return {"type": "choice", "criteria": SENTENCE_ROLES,
+            "instructions": f"What does this sentence say about {about}?\nSentence: {json.dumps(sentence, ensure_ascii=False)}"}
+
+
+def customer_flag_question(requirement: str) -> dict[str, Any]:
+    """条件只写新客或会员限制时与布尔字段 is_new_customer_required / is_membership_required 重复。"""
+    return {"type": "noul", "instructions": (
+        "Does this requirement say nothing more than that the offer is for new or first-time customers, or that "
+        f"membership is required?\nRequirement: {json.dumps(requirement, ensure_ascii=False)}")}
+
+
+def new_customer_question(text: str) -> dict[str, Any]:
+    return {"type": "noul", "instructions": ("Is this offer only for new or first-time patients, clients or customers?\n"
+                                             + _quoted("Offer and terms", text, None))}
+
+
+def membership_question(text: str) -> dict[str, Any]:
+    return {"type": "noul", "instructions": ("Does this offer require being a member (a membership, VIP program, club or plan)?\n"
+                                             + _quoted("Offer and terms", text, None))}
+
+
+def promo_price_question(text: str) -> dict[str, Any]:
+    return {"type": "noul", "instructions": ("Is the price stated here a deal price rather than the regular price: a "
+                                             "special, sale, introductory, first-visit, member or package price, or a "
+                                             "price that comes with something free or a stated saving?\n"
+                                             + _quoted("Offer text", text, None))}
+
+
+def answers(questions: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """一组问题合成请求（相同的问题只问一次），按输入顺序返回回答。"""
+    unique: dict[str, dict[str, Any]] = {}
+    names = []
+    for question in questions:
+        name = json.dumps(question, sort_keys=True, ensure_ascii=False)
+        unique.setdefault(name, question)
+        names.append(name)
+    keyed = {f"q{index}": name for index, name in enumerate(unique)}
+    replies = ask(OFFER_STATE, {key: unique[name] for key, name in keyed.items()}) if keyed else {}
+    by_name = {name: replies[key] for key, name in keyed.items()}
+    return [by_name[name] for name in names]
+
+
+def chosen(questions: Sequence[dict[str, Any]]) -> list[str]:
+    return [answer["choice"] for answer in answers(questions)]
+
+
+def holds(questions: Sequence[dict[str, Any]]) -> list[bool]:
+    return [answer["noul"] >= 0.5 for answer in answers(questions)]
+
+
+def offer_kinds(entries: Sequence[tuple[Any, str | None]]) -> list[str]:
+    return chosen([offer_kind_question(text, card) for text, card in entries])
+
+
+def offer_kind(text: Any, card: str | None = None) -> str:
+    return offer_kinds([(text, card)])[0]
+
+
+def regular_prices(entries: Sequence[tuple[Any, str | None]]) -> list[bool]:
+    return holds([regular_price_question(text, card) for text, card in entries])
+
+
+def terms_paragraphs(texts: Sequence[Any]) -> list[bool]:
+    return holds([terms_paragraph_question(text) for text in texts])
+
+
+def item_name_kinds(names: Sequence[Any]) -> list[str]:
+    return chosen([item_name_question(name) for name in names])
+
+
+def member_targets(names: Sequence[Any]) -> list[bool]:
+    return holds([member_target_question(name) for name in names])
+
+
+def only_customer_flag(requirement: str) -> bool:
+    return holds([customer_flag_question(requirement)])[0]
+
+
+def requires_new_customer(text: str) -> bool:
+    return holds([new_customer_question(text)])[0]
+
+
+def requires_membership(text: str) -> bool:
+    return holds([membership_question(text)])[0]
+
+
+def states_promo_price(text: str) -> bool:
+    return holds([promo_price_question(text)])[0]

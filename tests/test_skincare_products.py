@@ -7,13 +7,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from utils.offer_scope_filter import is_skincare_product_offer, should_exclude_from_offer_master
-from utils.retail_paths import is_retail_catalog_url
 from utils.skincare_products import build_skincare_product_insert_row, infer_product_name
-
-
-def test_retail_catalog_url():
-    assert is_retail_catalog_url("https://example.com/collections/all")
-    assert not is_retail_catalog_url("https://example.com/specials")
 
 
 def test_skincare_product_offer_detection():

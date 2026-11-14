@@ -25,7 +25,8 @@ def test_item_name_problem_covers_each_defect():
     assert item_name_problem("Filler $75 off") == "price_or_discount_words"
     assert item_name_problem("member events") == "member_event_or_gift_card"
     assert item_name_problem("services (including injectables") == "unbalanced_parenthesis"
-    assert item_name_problem("and lab work") == "fragment_start"
+    assert item_name_problem("and lab work") == "clause_fragment"
+    assert item_name_problem("| lab work") == "fragment_start"
     assert item_name_problem("Botox;") == "trailing_punctuation"
 
 

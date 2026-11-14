@@ -6,19 +6,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-_BOOLEAN_CONDITION_SIGNAL = re.compile(
-    r"(?:membership\s+required|new\s+(?:patient|client|customer)s?\s+only|"
-    r"first[-\s]?time\s+(?:patient|client|customer)s?\s+only)",
-    re.IGNORECASE,
-)
-_CONDITION_SIGNAL = re.compile(
-    r"\b(?:valid|only|limit(?:ed)?|cannot|can't|not\s+(?:valid|redeemable|combinable)|exclud(?:es?|ing)|must|"
-    r"requires?|required|minimum|min\.|at\s+least|expires?|through|until|while\s+supplies|per\s+(?:patient|person|"
-    r"client|customer|household)|one\s+per|new\s+(?:patients?|clients?|customers?)|first[-\s]time|restrictions?|"
-    r"eligible|redeem(?:able)?|purchase\s+of|package\s+of|when\s+purchased|applies|in\s+person|by\s+phone|appointment|"
-    r"includes?)\b",
-    re.IGNORECASE,
-)
+from utils.decision_questions import CONDITION, chosen, only_customer_flag, sentence_role_question
+
 # 条款段落开头的「标题 + 脚注符号」前缀（例如「Botox New Patient Promotion ‡‡Valid on ...」）
 _TERMS_PREFIX = re.compile(r"^.*?[‡†¶§◊✢✴ⱽǂ^#*]+\s*(?=[A-Z])")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z(])")
@@ -40,19 +29,28 @@ def _normalize_text(value: Any) -> str:
     return re.sub(r"[^\w$%./+-]+", " ", text).strip()
 
 
-def card_conditions(card: str, offer_raw_text: str) -> list[str]:
-    """offer 所在卡片中的条件句（原文）：按句拆分，去掉条款标题与脚注符号前缀，跳过 offer 原文所在的句子，
-    保留含条件措辞的句子。结果只取决于卡片原文，不随 LLM 回答变化。"""
+def card_sentences(card: str, offer_raw_text: str) -> list[str]:
+    """卡片按句拆分，去掉条款标题与脚注符号前缀，跳过 offer 原文所在的句子。"""
     raw_key = _normalize_text(offer_raw_text)
-    conditions: list[str] = []
+    sentences: list[str] = []
     for line in str(card or "").splitlines():
         for sentence in _SENTENCE_SPLIT.split(line.strip()):
             text = " ".join(_TERMS_PREFIX.sub("", sentence).split())
-            if not text or (raw_key and raw_key in _normalize_text(text)) or not _CONDITION_SIGNAL.search(text):
-                continue
-            if text not in conditions:
-                conditions.append(text)
-    return conditions
+            if text and not (raw_key and raw_key in _normalize_text(text)) and text not in sentences:
+                sentences.append(text)
+    return sentences
+
+
+def card_condition_questions(card: str, offer_raw_text: str) -> list[dict[str, Any]]:
+    return [sentence_role_question(sentence, offer_raw_text) for sentence in card_sentences(card, offer_raw_text)]
+
+
+def card_conditions(card: str, offer_raw_text: str) -> list[str]:
+    """offer 所在卡片中的条件句（原文）：决策模型判断每句是不是这条 offer 的限制或要求（包括只写新客或会员的句子）。
+    结果只取决于卡片原文，不随 LLM 抽取的回答变化。"""
+    sentences = card_sentences(card, offer_raw_text)
+    roles = chosen([sentence_role_question(sentence, offer_raw_text) for sentence in sentences])
+    return [sentence for sentence, role in zip(sentences, roles) if role == CONDITION]
 
 
 def sanitize_conditions(
@@ -99,7 +97,8 @@ def sanitize_conditions(
         if not evidence:
             issues.append(OfferEvidenceIssue(f"{field}.evidence", "missing_evidence", raw.get("evidence")))
             continue
-        if _BOOLEAN_CONDITION_SIGNAL.search(requirement):
+        # 只写新客或会员限制的条件与布尔字段重复
+        if only_customer_flag(requirement):
             issues.append(OfferEvidenceIssue(f"{field}.requirement", "duplicates_boolean_field", requirement))
             continue
         if not normalized_source or _normalize_text(evidence) not in normalized_source:

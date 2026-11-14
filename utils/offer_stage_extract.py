@@ -7,16 +7,16 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from utils.clinic_service_extraction import is_promo_offer
+from utils.decision_questions import (
+    MEMBER_BENEFITS, answers, new_customer_question, offer_kind, requires_new_customer, terms_paragraphs)
 from utils.extraction_persist_pricing import build_master_from_offer, route_offer
-from utils.offer_conditions import card_conditions
-from utils.offer_evidence_validator import _NEW_CUSTOMER_SIGNAL, validate_offer_evidence
+from utils.offer_conditions import card_condition_questions, card_conditions
+from utils.offer_evidence_validator import validate_offer_evidence
 from utils.offer_purchase_semantics import normalize_purchase_offers
 from utils.offer_scope_filter import (
-    _TERMS_PARAGRAPH_RE, clean_item_name, exclude_reason, item_name_problem, multiple_services_reason,
-    non_promotable_reason, short_item_label)
-from utils.offer_stage_spec import (
-    MASTER_COLUMNS, MEMBERSHIPS, PROMOTIONS, SOURCE_SPEC, SYSTEM_PROMPT, TASK_PROMPTS,
-    _GIFT_SIGNAL, _REGULAR_PRICE_CARD)
+    clean_item_name, exclude_reason, item_name_problems, multiple_services_reason, non_promotable_reason,
+    prefetch_offer_decisions, short_item_label)
+from utils.offer_stage_spec import MASTER_COLUMNS, MEMBERSHIPS, PROMOTIONS, SOURCE_SPEC, SYSTEM_PROMPT, TASK_PROMPTS
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.render_review import claim_anchors
 
@@ -48,13 +48,13 @@ def extract_source(client: Any, schema: dict[str, Any], table: str, row: dict[st
     return payload
 
 
-def _skip_reason(offer: dict[str, Any]) -> str:
-    """route_offer 判定不是促销时给出原因：赠送、credit、无价格的买送都归入 gift_only。"""
-    reason = exclude_reason(offer)
+def _skip_reason(offer: dict[str, Any], card: str | None) -> str:
+    """route_offer 判定不是促销时给出原因：决策模型判为只有赠送、credit 或积分（没有价格）时归入 gift_only。"""
+    reason = exclude_reason(offer, card)
     if reason:
         return reason
     if not is_promo_offer(offer):
-        return "gift_only" if _GIFT_SIGNAL.search(str(offer.get("offer_raw_text") or "")) else "no_price_fact"
+        return "gift_only" if offer_kind(offer.get("offer_raw_text"), card) == "gift_only" else "no_price_fact"
     return "not_promo"
 
 
@@ -105,6 +105,12 @@ def candidates_from_payload(payload: dict[str, Any], table: str, row: dict[str, 
 
     cards = [card for card in row[spec["content"]] or [] if isinstance(card, str)]
 
+    def decision_card(card: str | None) -> str | None:
+        # 问决策模型时会员权益行标明来源：权益列表里的价格是会员价，不是常规价格
+        if table != MEMBERSHIPS:
+            return card
+        return f"{MEMBER_BENEFITS}: {card}" if card else MEMBER_BENEFITS
+
     def card_of(text: Any) -> str | None:
         # offer 原文所在的那张卡片（含追加的条款段落）；不唯一时不作为条件证据
         key = " ".join(str(text or "").split()).casefold()
@@ -126,11 +132,11 @@ def candidates_from_payload(payload: dict[str, Any], table: str, row: dict[str, 
                             return " ".join(lines[start:priced[-1] + 1])
         return text
 
-    def headline_for_terms(offer: dict[str, Any]) -> dict[str, Any]:
+    def headline_for_terms(offer: dict[str, Any], is_terms: bool) -> dict[str, Any]:
         # LLM 从卡片后的条款段落取了原文时（决策第 4 条：条款只是条件证据），改用同一张卡片中
         # 条款之前、带有同一折扣数值的唯一标题行作为原文；item 名称由原文的短标签确定
         text = offer.get("offer_raw_text")
-        if not isinstance(text, str) or not _TERMS_PARAGRAPH_RE.search(text):
+        if not isinstance(text, str) or not is_terms:
             return offer
         anchors = set(claim_anchors(text))
         prefix = " ".join(text.split()[:6]).casefold()
@@ -146,78 +152,89 @@ def candidates_from_payload(payload: dict[str, Any], table: str, row: dict[str, 
                         "items": [{**items[0], "item_name": None, "quantity": None, "unit_price": None}]}
         return offer
 
-    for original in payload["offers"]:
-        original = headline_for_terms(original)
+    # 第一轮：LLM 给出的原文是不是条款段落（一次请求问完全部原文）
+    originals = list(payload["offers"])
+    terms = terms_paragraphs([o.get("offer_raw_text") for o in originals])
+    staged: list[tuple[dict[str, Any], str | None]] = []
+    for original, is_terms in zip(originals, terms):
+        original = headline_for_terms(original, is_terms)
         original = {**original, "offer_raw_text": trimmed_raw_text(original.get("offer_raw_text"))}
         offers, reviews = normalize_purchase_offers([original], evidence)
         for review in reviews:
             if review["reason"] != "generic_offer_scope":
                 reject(review.get("offer_raw_text"), review["reason"])
-        for offer in offers:
-            card = card_of(offer.get("offer_raw_text"))
-            if card and _REGULAR_PRICE_CARD.search(card):
-                reject(offer.get("offer_raw_text"), "regular_price_not_promotion")
-                continue
-            decision = validate_offer_evidence(offer, evidence, member_context=table == MEMBERSHIPS, scope_text=card)
-            if not decision.accepted:
-                reject(offer.get("offer_raw_text"), decision.reason)
-                continue
-            validated = dict(decision.offer)
-            # 卡片中有条件句时条件取自卡片原文（确定性），LLM 挑选的条件只在卡片没有条件句时使用
-            stated = card_conditions(card, str(validated.get("offer_raw_text") or "")) if card else []
-            if stated:
-                validated["conditions"] = stated
-            # 新客限制同样由原文确定：offer 原文或卡片条件句写明新客、首次购买时为 true
-            if _NEW_CUSTOMER_SIGNAL.search("\n".join([str(validated.get("offer_raw_text") or ""), *stated])):
-                validated["is_new_customer_required"] = True
-            if table == MEMBERSHIPS:
-                validated["is_membership_required"] = True
-            unsuitable = non_promotable_reason(validated)
-            if unsuitable:
-                reject(validated.get("offer_raw_text"), unsuitable)
-                continue
-            if route_offer(validated) != "promo":
-                reject(validated.get("offer_raw_text"), _skip_reason(validated))
-                continue
-            master, items = build_master_from_offer(
-                validated, business_id=row["business_id"], promotion_id=row[spec["id"]] if table == PROMOTIONS else 0,
-                source_url=row["source_url"], membership_plan_id=plan_id)
-            outcome = _finalize(validated, master, items)
-            if isinstance(outcome, str):
-                reject(master["offer_raw_text"], outcome)
-                continue
-            master, items = outcome
-            multiple = multiple_services_reason(master)
-            if multiple:
-                reject(master["offer_raw_text"], multiple)
-                continue
-            hints = [i.get("service_name") for i in validated.get("items") or []]
-            # LLM 给出的 item 名称必须是不超过 ITEM_NAME_MAX_LENGTH 的短语；
-            # LLM 未给出 item 名称，或 blanket offer 的名称不合格时，名称取 offer 原文的短标签
-            blanket = is_blanket_offer_text(master["offer_raw_text"])
+        staged += [(offer, card_of(offer.get("offer_raw_text"))) for offer in offers]
 
-            def named(item: Mapping[str, Any]) -> str:
-                given = clean_item_name(item.get("item_name"))
-                return given if given and not (blanket and item_name_problem(given)) \
-                    else short_item_label(master["offer_raw_text"])
+    # 第二轮：拆分后的 offer 的种类、item 名称与卡片条件句一起问（之后逐条判断读缓存）
+    prefetch_offer_decisions([(offer, decision_card(card)) for offer, card in staged])
+    answers([question for offer, card in staged if card
+             for question in card_condition_questions(card, str(offer.get("offer_raw_text") or ""))])
 
-            plan_items = [{"item_name": named(item),
-                           "delivered_units": item.get("quantity"),
-                           "unit_price": item.get("unit_price"),
-                           "service_name_hint": hints[index] if len(hints) == len(items) else None}
-                          for index, item in enumerate(items)]
-            if any(item_name_problem(item["item_name"]) for item in plan_items if not blanket):
-                reject(master["offer_raw_text"], "item_name_invalid")
-                continue
-            master["promotion_id"] = row[spec["id"]] if table == PROMOTIONS else None
-            master["membership_plan_id"] = plan_id
-            fingerprint = _fingerprint(master)
-            if fingerprint in seen:
-                reject(master["offer_raw_text"], "duplicate_in_source")
-                continue
-            seen.add(fingerprint)
-            candidates.append({"fingerprint": fingerprint, "master": _plain(master),
-                               "blanket": blanket, "items": plan_items})
+    validated_offers: list[tuple[dict[str, Any], str | None, list[str]]] = []
+    for offer, card in staged:
+        decision = validate_offer_evidence(offer, evidence, member_context=table == MEMBERSHIPS, scope_text=card)
+        if not decision.accepted:
+            reject(offer.get("offer_raw_text"), decision.reason)
+            continue
+        validated = dict(decision.offer)
+        # 卡片中有条件句时条件取自卡片原文，LLM 挑选的条件只在卡片没有条件句时使用
+        stated = card_conditions(card, str(validated.get("offer_raw_text") or "")) if card else []
+        if stated:
+            validated["conditions"] = stated
+        validated_offers.append((validated, card, stated))
+    answers([new_customer_question("\n".join([str(v.get("offer_raw_text") or ""), *stated]))
+             for v, _, stated in validated_offers])
+
+    for validated, card, stated in validated_offers:
+        # 新客限制由原文确定：offer 原文或卡片条件句写明只限新客、首次购买时为 true
+        if requires_new_customer("\n".join([str(validated.get("offer_raw_text") or ""), *stated])):
+            validated["is_new_customer_required"] = True
+        if table == MEMBERSHIPS:
+            validated["is_membership_required"] = True
+        unsuitable = non_promotable_reason(validated, decision_card(card))
+        if unsuitable:
+            reject(validated.get("offer_raw_text"), unsuitable)
+            continue
+        if route_offer(validated) != "promo":
+            reject(validated.get("offer_raw_text"), _skip_reason(validated, decision_card(card)))
+            continue
+        master, items = build_master_from_offer(
+            validated, business_id=row["business_id"], promotion_id=row[spec["id"]] if table == PROMOTIONS else 0,
+            source_url=row["source_url"], membership_plan_id=plan_id)
+        outcome = _finalize(validated, master, items)
+        if isinstance(outcome, str):
+            reject(master["offer_raw_text"], outcome)
+            continue
+        master, items = outcome
+        multiple = multiple_services_reason(master)
+        if multiple:
+            reject(master["offer_raw_text"], multiple)
+            continue
+        hints = [i.get("service_name") for i in validated.get("items") or []]
+        # LLM 给出的 item 名称必须是不超过 ITEM_NAME_MAX_LENGTH 的短语；
+        # LLM 未给出 item 名称，或 blanket offer 的名称不合格时，名称取 offer 原文的短标签
+        blanket = is_blanket_offer_text(master["offer_raw_text"])
+        given = [clean_item_name(item.get("item_name")) for item in items]
+        given_problems = item_name_problems(given) if blanket else [""] * len(given)
+        names = [name if name and not problem else short_item_label(master["offer_raw_text"])
+                 for name, problem in zip(given, given_problems)]
+        plan_items = [{"item_name": names[index],
+                       "delivered_units": item.get("quantity"),
+                       "unit_price": item.get("unit_price"),
+                       "service_name_hint": hints[index] if len(hints) == len(items) else None}
+                      for index, item in enumerate(items)]
+        if not blanket and any(item_name_problems([item["item_name"] for item in plan_items])):
+            reject(master["offer_raw_text"], "item_name_invalid")
+            continue
+        master["promotion_id"] = row[spec["id"]] if table == PROMOTIONS else None
+        master["membership_plan_id"] = plan_id
+        fingerprint = _fingerprint(master)
+        if fingerprint in seen:
+            reject(master["offer_raw_text"], "duplicate_in_source")
+            continue
+        seen.add(fingerprint)
+        candidates.append({"fingerprint": fingerprint, "master": _plain(master),
+                           "blanket": blanket, "items": plan_items})
     return _merge_restated_offers(candidates, reject), rejected
 
 

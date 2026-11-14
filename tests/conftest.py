@@ -97,6 +97,17 @@ def _css_server():
     server.shutdown()
 
 
+@pytest.fixture(scope="session")
+def _decision_cache_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("decision_cache")
+
+
+@pytest.fixture(autouse=True)
+def _decision_cache(_decision_cache_dir, monkeypatch):
+    """决策模型的回答缓存在一次测试运行共用的临时状态目录：同一问题只请求一次，不写入仓库的 state/。"""
+    monkeypatch.setenv("COSTFINDER_DECISION_STATE", str(_decision_cache_dir))
+
+
 @pytest.fixture(autouse=True)
 def _no_production_firecrawl_monitor(monkeypatch):
     """本机的 FIRECRAWL_URL 经 Tailscale 指向监控主机上正在运行的 Firecrawl：测试同步监控会改动、删除生产监控。

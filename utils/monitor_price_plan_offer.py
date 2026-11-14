@@ -8,8 +8,9 @@ from utils.monitor_price_plan_common import (
     _PRICE_FIELDS, _Review, _id, _number, _rounded, _service_name_key, _text,
 )
 from utils.offer_evidence_validator import (
-    _NEW_CUSTOMER_SIGNAL, stated_paid_and_delivered, validate_offer_evidence,
+    stated_paid_and_delivered, validate_offer_evidence,
 )
+from utils.decision_questions import requires_new_customer
 from utils.service_price_guard import infer_explicit_per_unit_price
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.offer_purchase_semantics import service_supported_by_source
@@ -102,7 +103,7 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
     unsafe = [issue for issue in decision.issues if issue.field not in _PRICE_FIELDS and not issue.field.endswith(".service_name")]
     if any(issue.field.endswith(".unit_price") for issue in unsafe):
         return None, "unsupported_price_evidence"
-    if any(issue.field == "is_new_customer_required" for issue in unsafe) and _NEW_CUSTOMER_SIGNAL.search(markdown):
+    if any(issue.field == "is_new_customer_required" for issue in unsafe) and requires_new_customer(markdown):
         return None, "unsupported_scope_or_quantity"
     for issue in unsafe:
         cleared = re.fullmatch(r"items\[(\d+)\]\.quantity", issue.field)

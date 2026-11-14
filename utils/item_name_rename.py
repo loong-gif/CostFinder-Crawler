@@ -55,8 +55,6 @@ def _words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) >= 3]
 
 
-GENERIC_WORDS = frozenset({"unit", "units", "package", "packages", "offer", "limited", "time", "next", "visit",
-                           "per", "area", "treatment", "three", "the", "and", "your", "special", "price"})
 RETRY_HINT = (
     "\nA previous answer was rejected ({reason}). The name must be at most 60 characters and must name the actual "
     "service or product, not a generic word such as 'unit', 'package' or 'treatment'. When the offer covers many "
@@ -65,15 +63,13 @@ RETRY_HINT = (
 
 
 def rename_problem(name: str, raw_text: str) -> str:
-    """新名称必须满足 item_name 的定义，每个单词都出现在 offer 原文中，且不能只由泛称词组成。"""
+    """新名称必须满足 item_name 的定义（不能是泛称，见 item_name_problem），且每个单词都出现在 offer 原文中。"""
     problem = item_name_problem(name)
     if problem:
         return problem
     haystack = raw_text.casefold()
     if any(word not in haystack for word in _words(name)):
         return "not_in_offer_text"
-    if all(word in GENERIC_WORDS for word in _words(name)):
-        return "generic_name"
     return ""
 
 

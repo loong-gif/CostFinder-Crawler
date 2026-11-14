@@ -63,7 +63,9 @@ def test_composite_membership_line_is_split_into_unit_prices_and_a_discount():
                       "unit_type": "unit", "service_area": None},
                      {"item_name": "Xeomin", "service_name": "Xeomin", "quantity": None, "unit_price": 14,
                       "unit_type": "unit", "service_area": None}]),
-        offer("10% off skincare.", discount_percent=10)]}
+        offer("10% off skincare.", discount_percent=10,
+              items=[{"item_name": "Skincare", "service_name": None, "quantity": None, "unit_price": None,
+                      "unit_type": None, "service_area": None}])]}
     candidates, rejected = candidates_from_payload(payload, MEMBERSHIPS, row, line)
     assert sorted(c["master"]["offer_raw_text"] for c in candidates) == [
         "10% off skincare.", "Botox | $14/unit", "Xeomin | $14/unit"], rejected

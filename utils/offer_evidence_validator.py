@@ -13,6 +13,7 @@ import re
 from typing import Any, Mapping
 
 from utils.clinic_service_extraction import is_promo_offer
+from utils.decision_questions import requires_membership, requires_new_customer, states_promo_price
 from utils.offer_conditions import OfferEvidenceIssue, _normalize_text, sanitize_conditions
 from utils.offer_price_evidence import extract_price_evidence
 from utils.service_price_guard import quantity_has_bound, infer_explicit_per_unit_price
@@ -22,19 +23,6 @@ from utils.offer_purchase_semantics import service_supported_by_source
 _CURRENCY = re.compile(r"\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)")
 # GFM 删除线可以是单个或两个波浪号（~$150~ 与 ~~$150~~）
 _STRUCK_PRICE = re.compile(r"(?<!~)~{1,2}\s*\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*~{1,2}(?!~)")
-# 「Your First Botox Treatment Is $10 Per Unit」这类首次购买价同样是新客促销价
-_FIRST_PURCHASE = r"your\s+first\b"
-_PROMO_SIGNAL = re.compile(
-    r"\b(?:special|promo|promotion|offer|sale|member|membership|vip|"
-    r"new\s+(?:patient|client)|first[-\s]?time|introductory|only|just|save|off|free)\b|"
-    r"-\s*\d+(?:\.\d+)?\s*%|\b" + _FIRST_PURCHASE,
-    re.IGNORECASE,
-)
-_MEMBERSHIP_SIGNAL = re.compile(r"\b(?:members?|membership|vip|club|plan)\b", re.IGNORECASE)
-_NEW_CUSTOMER_SIGNAL = re.compile(
-    r"\b(?:new\s+(?:patients?|clients?|customers?)|first[-\s]?time|first\s+visit|" + _FIRST_PURCHASE + r")",
-    re.IGNORECASE,
-)
 _UNIT_WORDS = {
     "unit": r"u(?:nit)?s?",
     "syringe": r"syringes?",
@@ -191,8 +179,8 @@ def _discount_price_supported(value: Any, raw_text: str, member_context: bool = 
     if len(valid_amounts) >= 2:
         regulars = [amount for amount in valid_amounts if _regular_price_supported(amount, raw_text)]
         return len(regulars) == 1 and target not in regulars and len(set(valid_amounts) - set(regulars)) == 1
-    # 会员权益列表里的单个价格就是会员价，不需要促销措辞
-    return bool(len(valid_amounts) == 1 and (member_context or _PROMO_SIGNAL.search(promo_context or raw_text)))
+    # 会员权益列表里的单个价格就是会员价；其余单个价格须由原文（或整张卡片）说明是促销价、首次或会员价
+    return bool(len(valid_amounts) == 1 and (member_context or states_promo_price(promo_context or raw_text)))
 
 
 def _badge_price_pair(raw_text: str) -> tuple[float, float] | None:
@@ -392,7 +380,7 @@ def validate_offer_evidence(
         field="is_membership_required",
         supported=(
             not bool(candidate.get("is_membership_required"))
-            or bool(_MEMBERSHIP_SIGNAL.search(scope))
+            or requires_membership(scope)
         ),
         replacement=False,
     )
@@ -402,7 +390,7 @@ def validate_offer_evidence(
         field="is_new_customer_required",
         supported=(
             not bool(candidate.get("is_new_customer_required"))
-            or bool(_NEW_CUSTOMER_SIGNAL.search(scope))
+            or requires_new_customer(scope)
         ),
         replacement=False,
     )

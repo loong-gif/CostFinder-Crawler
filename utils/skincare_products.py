@@ -6,7 +6,6 @@ from functools import lru_cache
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from utils.retail_paths import is_retail_catalog_url
 
 _PRICE_RE = re.compile(r"\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
 
@@ -46,30 +45,12 @@ _TREATMENT_CATEGORY_FOLD = frozenset(
         "package",
     }
 )
-_TREATMENT_TEXT_RE = re.compile(
-    r"\b(botox|dysport|filler|tox|unit|syringe|juvederm|xeomin|jeuveau|daxxify|sculptra|kybella|hydrafacial|laser|microneedling|prf|prp|morpheus)\b",
-    re.IGNORECASE,
-)
-
-
-def is_skincare_product_offer(offer: Dict[str, Any]) -> bool:
-    service = str(offer.get("service_name") or "").strip()
-    if service == "Skincare Product":
-        return True
-    # ponytail: treatment semantics beat retail URL (avoids PRF/TrapTox false positives)
-    if service in _treatment_service_names():
-        return False
-    if _TREATMENT_TEXT_RE.search(str(offer.get("offer_raw_text") or "")):
-        return False
-    category = str(offer.get("service_category") or "").strip().casefold()
-    if category in _TREATMENT_CATEGORY_FOLD:
-        return False
-    source_url = str(offer.get("source_url") or "")
-    if not is_retail_catalog_url(source_url):
-        return False
-    if service in {"", "Others", "detected", "Package"}:
-        return False
-    return bool(service or str(offer.get("offer_raw_text") or "").strip())
+def is_treatment_service(offer: Dict[str, Any]) -> bool:
+    """offer 或其 item 的服务名、类别是治疗类的枚举值（TrapTox、PRF 等即使出现在商城页面也是治疗）。"""
+    entries = [offer, *[item for item in offer.get("items") or [] if isinstance(item, dict)]]
+    services = {str(entry.get("service_name") or "").strip() for entry in entries}
+    categories = {str(entry.get("service_category") or "").strip().casefold() for entry in entries}
+    return bool(services & _treatment_service_names() or categories & _TREATMENT_CATEGORY_FOLD)
 
 
 def infer_product_name(offer: Dict[str, Any]) -> str:

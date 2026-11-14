@@ -56,7 +56,7 @@ def test_filter_service_offers():
 
 
 def test_skincare_does_not_flag_traptox_on_retail_url():
-    from utils.skincare_products import is_skincare_product_offer
+    from utils.offer_scope_filter import is_skincare_product_offer
 
     assert not is_skincare_product_offer(
         {
