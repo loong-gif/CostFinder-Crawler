@@ -17,7 +17,7 @@ from utils.page_discovery_run import finished
 from utils.page_extraction_snapshot import load_decision_pages, snapshot_tables_for_pages
 from utils.pipeline_db import fresh_snapshot
 from utils.pipeline_run import PROJECT_ROOT
-from utils.promo_value_review import different_page_city
+from utils.promo_value_review import different_page_cities
 from utils.scheduled_discovery_registration import run_registration
 from utils.service_linking import snapshot_tables as service_tables
 
@@ -183,8 +183,9 @@ def run_batch(batch: Path) -> str:
                 path = pages / "decisions.json"
                 payload = json.loads(path.read_text())
                 records = payload["decisions"]
-                for record in records:
-                    if record["decision"] == "add" and different_page_city(record, record.get("city") or ""):
+                added = [record for record in records if record["decision"] == "add"]
+                for record, other_city in zip(added, different_page_cities(added)):
+                    if other_city:
                         record["decision"] = "skip"
                         record.setdefault("reasons", []).append("different_page_city")
                 payload["summary"] = dict(Counter(record["decision"] for record in records))

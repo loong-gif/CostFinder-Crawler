@@ -13,69 +13,14 @@ from utils.promo_extraction import (
     split_evidence_for_llm,
     strip_embedded_images_for_llm,
 )
-from utils.promo_paths import (
-    is_promotion_url_loose as is_promotion_page_url,
-    sanitized_output_path as _output_path,
-)
+from utils.promo_paths import sanitized_output_path as _output_path
 from utils.scrape_raw_promotion_llm import (
     ProxySafeOpenAICompatibleClient,
     normalize_llm_api_url,
     resolve_local_llm_api_key,
 )
 from utils.scrape_raw_promotion_loading import batch_utc_bounds, load_batch_scrapes
-from utils.scrape_raw_promotion_persistence import persist_page_promotion
-
-
-VISIBLE_PROMOTION_EVIDENCE = {
-    "status": "page_accessible",
-    "claimResults": [
-        {
-            "recordType": "promotion",
-            "claim": "Summer Special",
-            "status": "visible_match",
-        },
-        {
-            "recordType": "promotion",
-            "claim": "Save 20% on Botox.",
-            "status": "visible_match",
-        },
-        {
-            "recordType": "promotion",
-            "claim": "Save $10.",
-            "status": "visible_match",
-        },
-        {
-            "recordType": "promotion",
-            "claim": "Save $20.",
-            "status": "visible_match",
-        },
-    ],
-}
-
-
-class FakeDb:
-    def __init__(self, *, fetch_batches=None, existing=None):
-        self.fetch_batches = list(fetch_batches or [])
-        self.existing = list(existing or [])
-        self.fetch_calls = []
-        self.insert_calls = []
-        self.update_calls = []
-
-    def fetch_rows(self, table, select, **kwargs):
-        self.fetch_calls.append({"table": table, "select": select, **kwargs})
-        if table == "firecrawl_scrape_raw":
-            return list(self.fetch_batches.pop(0)) if self.fetch_batches else []
-        if table == "clinic_promotions":
-            return list(self.existing)
-        return []
-
-    def insert_rows(self, table, rows):
-        self.insert_calls.append({"table": table, "rows": rows})
-        return [{"promotion_id": 901, **rows[0]}]
-
-    def update_row(self, table, filters, payload):
-        self.update_calls.append({"table": table, "filters": filters, "payload": payload})
-        return [{"promotion_id": 44, **payload}]
+from scrape_raw_promotion_support import VISIBLE_PROMOTION_EVIDENCE, FakeDb
 
 
 def test_batch_utc_bounds_uses_requested_timezone() -> None:
@@ -91,17 +36,6 @@ def test_campaign_date_range_from_url_accepts_only_unambiguous_month_year_paths(
     )
     assert campaign_date_range_from_url("https://clinic.example/specials-2024") is None
     assert campaign_date_range_from_url("https://clinic.example/january-february-2024") is None
-
-
-def test_is_promotion_page_url_requires_a_complete_path_segment() -> None:
-    assert is_promotion_page_url("https://clinic.example/specials")
-    assert is_promotion_page_url("https://clinic.example/summer-specials-2026")
-    assert is_promotion_page_url("https://clinic.example/promo/summer")
-    assert is_promotion_page_url("https://clinic.example/promotions?utm_source=test")
-    assert is_promotion_page_url("https://clinic.example/collections/offers")
-    assert is_promotion_page_url("https://clinic.example/member-deals")
-    assert not is_promotion_page_url("https://clinic.example/vein-specialist")
-    assert not is_promotion_page_url("https://clinic.example/services/botox")
 
 
 def test_split_evidence_for_llm_keeps_all_text_within_the_context_budget() -> None:
@@ -403,155 +337,6 @@ def test_merge_promotion_items_rejects_a_title_missing_from_evidence() -> None:
         assert "validated" in str(exc)
     else:
         raise AssertionError("an unsupported title must not be persisted")
-
-
-def test_persist_page_promotion_dry_run_never_writes() -> None:
-    db = FakeDb()
-    item = {
-        "promotion_title": "Summer Special",
-        "promotion_content": ["Save 20% on Botox."],
-        "campaign_start_date": None,
-        "campaign_end_date": None,
-    }
-
-    result = persist_page_promotion(
-        db,
-        business_id=7,
-        source_url="https://clinic.example/specials/",
-        item=item,
-        apply=False,
-    )
-
-    assert result["action"] == "would_insert"
-    assert not db.insert_calls
-    assert not db.update_calls
-
-
-def test_persist_page_promotion_updates_only_an_incomplete_existing_anchor() -> None:
-    existing = {
-        "promotion_id": 44,
-        "business_id": 7,
-        "source_url": "https://clinic.example/specials",
-        "promotion_title": "Specials",
-        "promotion_content": None,
-        "campaign_start_date": None,
-        "campaign_end_date": None,
-        "is_active": True,
-    }
-    db = FakeDb(existing=[existing])
-    item = {
-        "promotion_title": "Summer Special",
-        "promotion_content": ["Save 20% on Botox."],
-        "campaign_start_date": "2026-07-01",
-        "campaign_end_date": "2026-07-31",
-    }
-
-    result = persist_page_promotion(
-        db,
-        business_id=7,
-        source_url="https://clinic.example/specials/",
-        item=item,
-        apply=True,
-        rendered_visibility=VISIBLE_PROMOTION_EVIDENCE,
-    )
-
-    assert result == {"accepted": True, "action": "updated", "promotion_id": 44}
-    assert not db.insert_calls
-    assert len(db.update_calls) == 1
-    assert db.update_calls[0]["payload"]["promotion_content"] == ["Save 20% on Botox."]
-
-
-def test_persist_page_promotion_reuses_complete_existing_row_without_touching_updated_at() -> None:
-    existing = {
-        "promotion_id": 44,
-        "business_id": 7,
-        "source_url": "https://clinic.example/specials",
-        "promotion_title": "Existing Special",
-        "promotion_content": ["Existing $99 special."],
-        "campaign_start_date": None,
-        "campaign_end_date": None,
-        "is_active": True,
-    }
-    db = FakeDb(existing=[existing])
-
-    result = persist_page_promotion(
-        db,
-        business_id=7,
-        source_url="https://clinic.example/specials",
-        item={
-            "promotion_title": "New Model Output",
-            "promotion_content": ["Save $10."],
-            "campaign_start_date": None,
-            "campaign_end_date": None,
-        },
-        apply=True,
-        rendered_visibility=VISIBLE_PROMOTION_EVIDENCE,
-    )
-
-    assert result == {"accepted": True, "action": "reused", "promotion_id": 44}
-    assert not db.insert_calls
-    assert not db.update_calls
-
-
-def test_persist_page_promotion_fills_missing_dates_without_deactivating_by_date() -> None:
-    existing = {
-        "promotion_id": 44,
-        "business_id": 7,
-        "source_url": "https://clinic.example/february-specials-2024",
-        "promotion_title": "Clinic February Specials",
-        "promotion_content": ["Save 20% on Botox."],
-        "campaign_start_date": None,
-        "campaign_end_date": None,
-        "is_active": True,
-    }
-    db = FakeDb(existing=[existing])
-
-    result = persist_page_promotion(
-        db,
-        business_id=7,
-        source_url=existing["source_url"],
-        item={
-            "promotion_title": "Clinic February Specials",
-            "promotion_content": ["Save 20% on Botox."],
-            "campaign_start_date": "2024-02-01",
-            "campaign_end_date": "2024-02-29",
-        },
-        apply=True,
-        rendered_visibility=VISIBLE_PROMOTION_EVIDENCE,
-    )
-
-    assert result == {"accepted": True, "action": "updated_dates", "promotion_id": 44}
-    assert db.update_calls[0]["payload"]["campaign_start_date"] == "2024-02-01"
-    assert db.update_calls[0]["payload"]["campaign_end_date"] == "2024-02-29"
-    assert "is_active" not in db.update_calls[0]["payload"]
-
-
-def test_persist_page_promotion_rejects_an_empty_write_response() -> None:
-    class EmptyWriteDb(FakeDb):
-        def insert_rows(self, table, rows):
-            self.insert_calls.append({"table": table, "rows": rows})
-            return []
-
-    db = EmptyWriteDb()
-
-    try:
-        persist_page_promotion(
-            db,
-            business_id=7,
-            source_url="https://clinic.example/specials",
-            item={
-                "promotion_title": "Summer Special",
-                "promotion_content": ["Save $20."],
-                "campaign_start_date": None,
-                "campaign_end_date": None,
-            },
-            apply=True,
-            rendered_visibility=VISIBLE_PROMOTION_EVIDENCE,
-        )
-    except RuntimeError as exc:
-        assert "insert" in str(exc)
-    else:
-        raise AssertionError("an empty write response must not be reported as success")
 
 
 def test_run_isolates_one_model_failure_and_reconciles_the_batch() -> None:

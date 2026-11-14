@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 TRACKING_PARAM_PATTERN = r"^(utm_.*|fbclid|gclid|msclkid|mc_cid|mc_eid|_ga|_gl|hsa_.*)$"
-# 路径段内出现促销关键词即视为 hub 段（与 promo_paths.PROMOTION_PATH_RE 同一组词）
+# 路径段内出现促销关键词即视为 hub 段（与数据库函数 fn_promotion_hub_path 同一组词）
 HUB_SEGMENT_PATTERN = r"(^|[^a-z0-9])(specials?|promos?|promotions?|offers?|deals?)([^a-z0-9]|$)"
 
 _SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")

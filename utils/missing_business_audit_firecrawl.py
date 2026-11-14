@@ -7,10 +7,8 @@ from urllib.parse import urlparse, urlunparse
 
 import requests
 
-from utils.promo_paths import (
-    is_promotion_url_strict as is_promotion_page_url,
-    normalized_host as _normalized_host,
-)
+from utils.page_decisions import PROMOTION, url_kinds
+from utils.promo_paths import normalized_host as _normalized_host
 from utils.firecrawl_scrape_raw_db import (
     canonical_scrape_url,
     save_scrape_response,
@@ -35,16 +33,11 @@ def _same_host_promotion_urls(website: str, urls: Iterable[Any]) -> list[str]:
         elif not isinstance(value, str):
             value = getattr(value, "url", "")
         canonical = canonical_scrape_url(str(value or ""))
-        if (
-            not canonical
-            or _normalized_host(canonical) != host
-            or not is_promotion_page_url(canonical)
-            or canonical in seen
-        ):
+        if not canonical or _normalized_host(canonical) != host or canonical in seen:
             continue
         seen.add(canonical)
         output.append(canonical)
-    return output
+    return [url for url, kind in zip(output, url_kinds(output)) if kind == PROMOTION]
 
 
 class SelfHostedFirecrawl:

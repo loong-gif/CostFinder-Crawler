@@ -5,13 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
-from urllib.parse import urlparse
 
 import requests
 
@@ -21,28 +19,24 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from utils.firecrawl_client import load_firecrawl_env
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url, scrape_response_to_row_fields
+from utils.page_decisions import PROMOTION, url_kinds
 from utils.schema_contract import TABLE_FIRECRAWL_SCRAPE_RAW
 from utils.supabase_access import fetch_all_rows, load_supabase_client
 
-PROMOTION_PATH_RE = re.compile(r"/(?:special|promo)", re.IGNORECASE)
 DEFAULT_FORMATS = ["markdown", "links"]
 LEGACY_CONTENT_COLUMNS = ("html", "raw_html", "screenshot", "images")
 
 
-def is_promotion_url(source_url: str) -> bool:
-    return bool(PROMOTION_PATH_RE.search(urlparse(str(source_url or "")).path or ""))
-
-
 def group_target_rows(rows: Iterable[dict[str, Any]]) -> dict[str, list[int]]:
-    """Group promotion raw rows by canonical URL while retaining every target ID."""
+    """Group promotion raw rows (promotion pages by the shared URL page-kind question) by canonical URL while
+    retaining every target ID."""
     groups: dict[str, list[int]] = {}
     for row in rows:
-        source_url = str(row.get("source_url") or "")
-        canonical = canonical_scrape_url(source_url)
-        if not canonical or not is_promotion_url(source_url):
-            continue
-        groups.setdefault(canonical, []).append(int(row["id"]))
-    return groups
+        canonical = canonical_scrape_url(str(row.get("source_url") or ""))
+        if canonical:
+            groups.setdefault(canonical, []).append(int(row["id"]))
+    urls = list(groups)
+    return {url: groups[url] for url, kind in zip(urls, url_kinds(urls)) if kind == PROMOTION}
 
 
 def build_v1_scrape_payload(source_url: str) -> dict[str, Any]:
@@ -147,7 +141,9 @@ def select_target_rows(
         rows = [row for row in rows if int(row["id"]) in selected_ids]
     elif selected_urls:
         rows = [row for row in rows if canonical_scrape_url(str(row.get("source_url") or "")) in selected_urls]
-    return [row for row in rows if is_promotion_url(str(row.get("source_url") or ""))]
+    # 只保留促销页面的行（group_target_rows 按共用的网址页面种类问题判断）
+    promotion_urls = set(group_target_rows(rows))
+    return [row for row in rows if canonical_scrape_url(str(row.get("source_url") or "")) in promotion_urls]
 
 
 def run_rescrape(

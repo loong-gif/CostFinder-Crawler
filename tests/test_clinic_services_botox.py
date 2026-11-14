@@ -25,6 +25,11 @@ def test_extract_prefers_per_unit_over_package_total():
     assert fields.unit_type == "unit"
 
 
+def test_package_total_is_not_a_unit_price():
+    fields = extract_botox_fields_from_text("Botox package: 40 units for $399")
+    assert fields.regular_price is None
+
+
 def test_extract_service_area_hint():
     text = "Botox for crow's feet — $12/unit"
     fields = extract_botox_fields_from_text(text)

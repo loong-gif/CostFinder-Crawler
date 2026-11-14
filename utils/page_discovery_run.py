@@ -223,7 +223,7 @@ def discover_business(fc: Firecrawl, business: Dict[str, Any], known: Set[str], 
                                         "kind_hint": kind_hint, "sources": sources_of.get(url, []),
                                         "title": titles_of.get(url, ""), "error": str(exc)[:160]})
                 return None
-            assessment = assess_offer_page(page["markdown"], page["rawHtml"], kind_hint=kind_hint, page_url=url,
+            assessment = assess_offer_page(page["markdown"], page["rawHtml"], page_url=url,
                                            stylesheets=fetch_stylesheets(url, page["rawHtml"]))
             result["pages"].append({
                 "url": url, "hop": hop, "via": via, "kind_hint": kind_hint, "kind": assessment.kind,

@@ -9,6 +9,8 @@ from pydantic import ValidationError
 from utils.clinic_service_taxonomy import live_clinic_service_payload, service_name_enum_hint
 from utils.clinic_services_db import fetch_service_row, fetch_service_row_by_enum
 from utils.db_rows import ClinicServiceInsertRow
+from utils.decision_questions import chosen
+from utils.service_decisions import DERMAL_FILLER, NEUROTOXIN, injectable_question, prefetch
 from utils.recent_raw_extraction import validate_service
 from utils.schema_contract import TABLE_CLINIC_SERVICES
 from utils.service_price_guard import (
@@ -177,41 +179,47 @@ def infer_service_name_for_item(
     sibling_count: int = 1,
     is_package: bool = False,
 ) -> str:
-    """Best-effort canonical service name for an offer item row."""
+    """Best-effort canonical service name for an offer item row.
+    带数量的 item 文本没有写明唯一服务时，由决策模型按数量判断是肉毒素还是填充剂。"""
     from utils.offer_extraction_llm import canonicalize_service_name
 
     isolated = sibling_count > 1 or is_package
-    text = str(item_name or service_name or "") if isolated else str(offer_raw_text or "")
-    text_cf = text.casefold()
-    qty: float | None
-    try:
-        qty = float(quantity) if quantity is not None else None
-    except (TypeError, ValueError):
-        qty = None
-
-    has_filler = "filler" in text_cf
-    has_tox = any(token in text_cf for token in ("tox", "botox", "dysport", "xeomin", "jeuveau", "daxxify"))
-    has_units = "unit" in text_cf
-
-    # Dual filler/tox offers: quantity distinguishes syringe vs unit bags.
-    if has_filler and (has_tox or has_units) and qty is not None:
-        if qty >= 10:
-            return "Botox" if "botox" in text_cf else "Neurotoxin"
-        if qty <= 2:
-            return "Dermal Filler"
-
-    # Bulk unit banks / savings without brand name still imply neurotoxin units.
-    if has_units and qty is not None and qty >= 20 and not has_filler:
-        if "botox" in text_cf:
-            return "Botox"
-        return "Neurotoxin"
-
-    name = canonicalize_service_name(service_name, item_name, text if not isolated else item_name or service_name)
+    text = _item_text(offer_raw_text, service_name, item_name, isolated)
+    question = item_quantity_question(offer_raw_text=offer_raw_text, quantity=quantity, service_name=service_name,
+                                      item_name=item_name, sibling_count=sibling_count, is_package=is_package)
+    kind = chosen([question])[0] if question else None
+    if kind == DERMAL_FILLER:
+        return "Dermal Filler"
+    name = "Neurotoxin" if kind == NEUROTOXIN else canonicalize_service_name(
+        service_name, item_name, text if not isolated else item_name or service_name)
     if name == "Neurotoxin":
         for brand in _NEUROTOXIN_BRANDS:
-            if brand.casefold() in text_cf:
+            if brand.casefold() in text.casefold():
                 return brand
     return name
+
+
+def _item_text(offer_raw_text: Any, service_name: Any, item_name: Any, isolated: bool) -> str:
+    return str(item_name or service_name or "") if isolated else str(offer_raw_text or "")
+
+
+def item_quantity_question(
+    *,
+    offer_raw_text: str,
+    quantity: Any = None,
+    service_name: Any = None,
+    item_name: Any = None,
+    sibling_count: int = 1,
+    is_package: bool = False,
+) -> dict[str, Any] | None:
+    """item 带数量、其文本不是恰好一个服务时的决策问题（数量是肉毒素单位还是填充剂支数）；不需要问时为 None。"""
+    from utils.service_recognition import scan_services
+
+    qty = _positive_number(quantity)
+    text = _item_text(offer_raw_text, service_name, item_name, sibling_count > 1 or is_package)
+    if qty is None or not text.strip() or len(scan_services(text)) == 1:
+        return None
+    return injectable_question(text, int(qty) if qty.is_integer() else qty)
 
 
 def resolve_service_row_for_name(
@@ -244,6 +252,9 @@ def attach_service_ids_to_items(
 ) -> list[dict[str, Any]]:
     attached: list[dict[str, Any]] = []
     sibling_count = len(items)
+    prefetch([question for item in items if (question := item_quantity_question(
+        offer_raw_text=fallback_text, quantity=item.get("quantity"), service_name=item.get("service_name"),
+        item_name=item.get("item_name"), sibling_count=sibling_count, is_package=is_package))])
     for item in items:
         row = dict(item)
         name = infer_service_name_for_item(

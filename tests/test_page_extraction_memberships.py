@@ -42,7 +42,8 @@ def test_plan_offered_only_in_another_city_is_not_written_for_this_clinic(tmp_pa
     state = {**EMPTY_STATE, "cities": {BUSINESS: "Los Angeles"}}
     plan = plan_for([page(url, "membership")], [scrape(url, md, "Members")], llm, tmp_path, state=state)
     rows = {e["membership_name"]: e for e in plan["entries"] if e["kind"] == "membership"}
-    assert (rows["GLOW CLUB"]["reason"], rows["GLOW CLUB"].get("offered_in")) == ("membership_offered_only_elsewhere", "Denver")
+    assert (rows["GLOW CLUB"]["reason"], rows["GLOW CLUB"].get("offered_elsewhere_claim")) \
+        == ("membership_offered_only_elsewhere", "Offered in Denver only")
     assert rows["VIP"]["reason"] != "membership_offered_only_elsewhere"
 
 

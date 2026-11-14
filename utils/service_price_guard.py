@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from utils.clinic_services_search import is_article_service_url, url_path_score
+from utils.clinic_services_search import url_path_score, url_path_scores
 
 _CURRENCY_RE = re.compile(r"\$\s*(\d+(?:\.\d+)?)")
 _UNIT_COUNT_RE = re.compile(
@@ -58,7 +58,8 @@ def should_replace_source_url(existing_url: str | None, new_url: str) -> bool:
         return False
     if not existing:
         return True
-    return url_path_score(incoming) >= url_path_score(existing)
+    incoming_score, existing_score = url_path_scores([incoming, existing])
+    return incoming_score >= existing_score
 
 
 def _positive(value: Any) -> float | None:

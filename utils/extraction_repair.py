@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from utils.extraction_quality_audit import _infer_commitment_months
+from utils.service_decisions import commitment_months_list, membership_benefits
 from utils.recent_raw_extraction import _mostly_low_quality
 from utils.offer_fingerprint import compute_offer_fingerprint
 from utils.offer_extraction_llm import canonicalize_service_name
@@ -27,9 +27,8 @@ def plan_membership_commitment_repairs(
     memberships: Sequence[Mapping[str, Any]],
 ) -> List[Dict[str, Any]]:
     actions: List[Dict[str, Any]] = []
-    for row in memberships:
-        benefits = row.get("benefits") or []
-        inferred = _infer_commitment_months(benefits)
+    pending = [row for row in memberships if not row.get("minimum_commitment_months")]
+    for row, inferred in zip(pending, commitment_months_list([membership_benefits(row) for row in pending])):
         if inferred and not row.get("minimum_commitment_months"):
             actions.append(
                 {

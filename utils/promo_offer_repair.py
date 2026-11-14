@@ -11,15 +11,11 @@ from utils.membership_plans import (
     offer_row_to_membership_plan,
 )
 from utils.offer_fingerprint import normalize_unit_type
-from utils.offer_scope_filter import exclude_reason, is_consultation_offer, is_membership_plan_offer
+from utils.offer_scope_filter import is_consultation_offer, is_membership_plan_offer
 from utils.promo_offer_audit import is_high_confidence_skincare_product, parse_float
 from utils.schema_contract import offer_is_active, offer_item_name, offer_source_url
-from utils.service_category_lookup import resolve_service_category
+from utils.service_category_lookup import prefetch_service_categories, resolve_service_category
 
-_TREATMENT_IN_RAW = re.compile(
-    r"\b(botox|dysport|filler|tox|unit|syringe|juvederm|xeomin|jeuveau|daxxify|sculptra|kybella|hydrafacial|laser|microneedling|prf|prp)\b",
-    re.IGNORECASE,
-)
 _PRICE_PAIR_RE = re.compile(
     r"(?:regular|was|original|list)\s*(?:price)?\s*[:~]?\s*\$?\s*(\d+(?:\.\d+)?).{0,80}?(?:sale|now|discount|member)\s*(?:price)?\s*[:~]?\s*\$?\s*(\d+(?:\.\d+)?)",
     re.IGNORECASE | re.DOTALL,
@@ -275,11 +271,9 @@ def plan_category_repairs(
     sibling_index: Optional[Mapping[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     actions: List[Dict[str, Any]] = []
-    for row in rows:
-        if not offer_is_active(dict(row)):
-            continue
-        if str(row.get("service_category") or "").strip():
-            continue
+    pending = [row for row in rows if offer_is_active(dict(row)) and not str(row.get("service_category") or "").strip()]
+    prefetch_service_categories([(offer_item_name(dict(row)), "") for row in pending], sibling_index=sibling_index)
+    for row in pending:
         category, method, confidence = resolve_service_category(
             offer_item_name(dict(row)),
             "",

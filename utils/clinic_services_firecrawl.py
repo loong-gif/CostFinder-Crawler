@@ -4,9 +4,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
-from utils.clinic_services_search import url_path_score
+from utils.clinic_services_search import PAGE_KIND_SCORES, url_path_score
+from utils.page_decisions import PRICING, SERVICE, url_kinds
 from utils.clinic_service_taxonomy import service_name_enum_hint
 from utils.offer_field_normalize import normalize_service_area
 
@@ -129,28 +130,14 @@ def build_fallback_urls(website: str) -> list[CandidatePage]:
 
 
 def rank_candidate_urls(hits: Iterable[dict[str, Any]], *, domain: str, limit: int = 4) -> list[CandidatePage]:
-    pages: dict[str, CandidatePage] = {}
-    for hit in hits:
-        url = str(hit.get("url") or "").strip().rstrip("/")
-        if not url:
-            continue
-        score = url_path_score(url)
-        if score < 0:
-            continue
-        page = CandidatePage(url=url, score=score)
-        if url not in pages or page.score > pages[url].score:
-            pages[url] = page
-    def priority(page: CandidatePage) -> tuple[int, int, str]:
-        path = urlparse(page.url).path.lower()
-        if any(token in path for token in ("services", "injectable", "treatment")):
-            page_type = 3
-        elif any(token in path for token in ("pricing", "price", "menu")):
-            page_type = 2
-        else:
-            page_type = 1
-        return (-page_type, -page.score, page.url)
-
-    return sorted(pages.values(), key=priority)[:limit]
+    urls = list(dict.fromkeys(url for url in (str(hit.get("url") or "").strip().rstrip("/") for hit in hits) if url))
+    kinds = dict(zip(urls, url_kinds(urls)))
+    pages = [CandidatePage(url=url, score=PAGE_KIND_SCORES.get(kinds[url], 0)) for url in urls]
+    # 服务页优先于价目页，其余页面最后
+    page_type = {SERVICE: 3, PRICING: 2}
+    ranked = sorted((page for page in pages if page.score >= 0),
+                    key=lambda page: (-page_type.get(kinds[page.url], 1), -page.score, page.url))
+    return ranked[:limit]
 
 
 def price_is_supported_by_raw_text(price: float, raw_text: str) -> bool:

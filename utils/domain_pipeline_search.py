@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
-from urllib.parse import urlparse
 
 from firecrawl.v2.types import ScrapeOptions
 
@@ -26,15 +24,12 @@ from utils.firecrawl_search_raw_db import (
     search_web_row,
 )
 from utils.scrape_markdown import prepare_scrape_markdown
-from utils.membership_paths import is_membership_page_url
+from utils.page_decisions import MEMBERSHIP, PROMOTION, url_kinds
 from utils.search_scrape_gate import search_page_has_price
 from utils.offer_schema import base_offer_schema, with_service_enum
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = PROJECT_ROOT / "schema"
-PROMO_PATH_RE = re.compile(
-    r"/(?:specials?|promos?|promotions?|deals?|offers?)(?:/|$)", re.IGNORECASE
-)
 
 DOMAIN_QUERIES = {
     "services": [
@@ -169,9 +164,8 @@ def pick_search_raw_id_for_scrape(source_url: str, search_raw_ids: dict[str, int
 def pick_scrape_urls(pages: Sequence[SearchPage], domain: str) -> List[str]:
     urls: List[str] = []
     seen: set[str] = set()
-    for page in pages:
-        path = urlparse(page.url).path or ""
-        if not (is_membership_page_url(page.url) or PROMO_PATH_RE.search(path)):
+    for page, kind in zip(pages, url_kinds(page.url for page in pages)):
+        if kind not in (MEMBERSHIP, PROMOTION):
             continue
         if not search_page_has_price(page):
             continue

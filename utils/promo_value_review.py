@@ -3,24 +3,21 @@
 The review never writes anything: it scores a page that already passed the price-evidence gate and
 returns ``add``, ``add_with_review`` or ``skip`` with reasons. Adding a URL to the monitor only starts
 baseline capture; the monitor's own visibility and review gates still decide what reaches the database.
+Whether a page is for another city's branch, an educational cost article or a blog post, and whether its
+evidence names a service, is answered by the decision model (utils/page_decisions.py).
 """
 from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import urlparse
 
 from config.discovery_filters import passes_filter
-import re
-
-from utils.promo_page_discovery import BLOG_PATH_RE, SERVICE_RE, is_aggregator
-
-# Educational "how much does X cost" articles quote market-wide ranges, not the merchant's own price or offer.
-INFORMATIONAL_PATH_RE = re.compile(r"how-much|how-?much|what-is|cost-of|average-cost|price-guide|guide-to|faq|"
-                                   r"vs-|-vs|pros-and-cons|worth-it|before-and-after|recovery|aftercare", re.I)
-MARKET_RANGE_RE = re.compile(r"\b(?:on average|averages?|typically|usually|generally|commonly|can vary|varies|"
-                             r"ranges?\s+(?:from|between)|between\s+\$\d+\s+and)\b", re.I)
+from utils.page_decisions import (
+    ARTICLE, MEMBERSHIP, answers, cost_article_question, is_cost_article, name_priced_items, other_branch_pages,
+    other_branch_question, priced_item_question, url_kind, url_kind_question)
+from utils.promo_page_discovery import is_aggregator
 
 ADD_THRESHOLD = 65
 REVIEW_THRESHOLD = 45
@@ -39,15 +36,39 @@ class BusinessContext:
     never_processed: bool   # nothing stored at all: promotions, services, offers, memberships
 
 
+def _branch_entry(record: Mapping[str, Any], city: str) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    return ({"url": record.get("url"), "title": record.get("title")},
+            {"name": record.get("business") or "", "city": city})
+
+
+def different_page_cities(records: Sequence[Mapping[str, Any]]) -> List[bool]:
+    """每条决策记录（url、title、business、city）的页面是不是另一个城市的分店页面；没有城市时不判定。"""
+    asked = [index for index, record in enumerate(records) if record.get("city")]
+    answers_ = other_branch_pages([_branch_entry(records[index], str(records[index]["city"])) for index in asked])
+    found = [False] * len(records)
+    for index, other in zip(asked, answers_):
+        found[index] = other
+    return found
+
+
 def different_page_city(page: Mapping[str, Any], city: str) -> bool:
-    title = str(page.get("title") or "")
-    match = re.search(r"\bin\s+([A-Za-z]+(?:[ -][A-Za-z]+)*),\s*[A-Z]{2}\b", title, re.I)
-    if not match or not city:
-        return False
-    page_city = re.sub(r"[\W_]+", " ", match.group(1).casefold()).strip()
-    business_city = re.sub(r"[\W_]+", " ", city.casefold()).strip()
-    path = re.sub(r"[\W_]+", " ", urlparse(str(page.get("url") or "")).path.casefold()).strip()
-    return page_city != business_city and bool(re.search(rf"(?<!\w){re.escape(page_city)}(?!\w)", path))
+    return bool(city) and other_branch_pages([_branch_entry(page, city)])[0]
+
+
+def prefetch_review(pages: Sequence[Mapping[str, Any]], businesses: Mapping[int, BusinessContext]) -> None:
+    """全部页面的决策问题合成一次请求（分组并行），之后逐页评审时读缓存。"""
+    questions = []
+    for page in pages:
+        business = businesses.get(int(page["business_id"]))
+        if business is None:
+            continue
+        evidence = [str(e) for e in page.get("evidence") or []]
+        if business.city:
+            questions.append(other_branch_question(*_branch_entry({**page, "business": business.name}, business.city)))
+        if page.get("url"):
+            questions += [url_kind_question(page["url"]), cost_article_question(page["url"], evidence)]
+        questions += [priced_item_question(e) for e in evidence]
+    answers(questions)
 
 
 def review_page(page: Mapping[str, Any], business: BusinessContext, today: Optional[dt.date] = None) -> Dict[str, Any]:
@@ -61,7 +82,7 @@ def review_page(page: Mapping[str, Any], business: BusinessContext, today: Optio
     def skip(reason: str, score: int = 0) -> Dict[str, Any]:
         return {"decision": "skip", "score": score, "reasons": [reason]}
 
-    if different_page_city(page, business.city):
+    if different_page_city({**page, "business": business.name}, business.city):
         return skip("different_page_city")
     if status not in ("valid", "needs_review"):
         return skip(f"status_{status}")
@@ -76,10 +97,8 @@ def review_page(page: Mapping[str, Any], business: BusinessContext, today: Optio
     if end_dates and max(end_dates) < today.isoformat():
         return skip(f"expired_{max(end_dates)}")
 
-    path = parsed.path or "/"
-    market_range = sum(1 for e in evidence if MARKET_RANGE_RE.search(e))
-    if INFORMATIONAL_PATH_RE.search(path) and market_range >= max(1, len(evidence) // 2) \
-            and not page.get("kind") == "membership":
+    # 讲某项治疗一般要花多少钱的科普文章引用的是市场价格区间，不是本店的价格或优惠
+    if page.get("kind") != MEMBERSHIP and is_cost_article(url, evidence):
         return skip("informational_article")
 
     score = 40 if status == "valid" else 25
@@ -90,7 +109,7 @@ def review_page(page: Mapping[str, Any], business: BusinessContext, today: Optio
     if any("$" in e for e in evidence):
         score += 8
         reasons.append("states_amounts")
-    if any(SERVICE_RE.search(e) for e in evidence):
+    if any(name_priced_items(evidence)):
         score += 8
         reasons.append("names_a_service")
     kind = page.get("kind") or page.get("kind_hint") or ""
@@ -118,7 +137,7 @@ def review_page(page: Mapping[str, Any], business: BusinessContext, today: Optio
     elif not business.has_active_offer:
         score += 8
         reasons.append("business_has_no_active_offer")
-    if BLOG_PATH_RE.search(parsed.path or ""):
+    if url_kind(url) == ARTICLE:
         score -= 15
         reasons.append("blog_post")
     score = max(0, min(100, score))
@@ -142,6 +161,7 @@ def decide(pages: List[Dict[str, Any]], businesses: Mapping[int, BusinessContext
     连锁品牌的多家分店共用同一个页面时，每家分店各保留一条决策。
     """
     out: Dict[tuple, Dict[str, Any]] = {}
+    prefetch_review(pages, businesses)
     for page in pages:
         biz = businesses.get(int(page["business_id"]))
         if biz is None:

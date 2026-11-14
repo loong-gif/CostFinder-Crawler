@@ -178,6 +178,14 @@ def test_extra_non_null_price_field_is_not_treated_as_the_same_offer() -> None:
     )
 
 
+def test_condition_restating_membership_is_not_a_material_term() -> None:
+    # 「须为会员」已由 is_membership_required 比较，重述它的条件不构成冲突
+    assert no_material_term_conflict(
+        {"is_new_customer_required": False, "price_model": "per_unit", "conditions": ["VIP members only"]},
+        {"is_new_customer_required": False, "price_model": "per_unit", "conditions": []},
+    )
+
+
 def test_membership_enrollment_terms_omitted_by_a_short_line_are_not_equivalent() -> None:
     # Dedupe requires identical terms; a shorter line is kept for review instead.
     assert not no_material_term_conflict(

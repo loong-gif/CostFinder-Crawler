@@ -1,10 +1,7 @@
 from utils.recent_raw_extraction import (
     build_promotion_content,
-    deduplicate_templates,
-    detect_multilocation_hosts,
     expand_promotion_content,
     extract_promotion_content_from_markdown,
-    pricing_template_fingerprint,
     resolve_business,
     validate_membership,
     validate_promotion,
@@ -24,44 +21,25 @@ BUSINESSES = [
 
 
 def test_rejects_vio_other_city_location() -> None:
-    candidates = [
-        {
-            "url": "https://viomedspa.com/canton",
-            "title": "VIO Med Spa Canton",
-            "text": "$99 / month\nExplore our locations, including Boulder.",
-        },
-        {"url": "https://viomedspa.com/clifton", "title": "VIO Med Spa Clifton", "text": "$99 / month"},
-        {"url": "https://viomedspa.com/dunwoody", "title": "VIO Med Spa Dunwoody", "text": "$99 / month"},
-    ]
-    hosts = detect_multilocation_hosts(candidates)
-    decision = resolve_business(candidates[0], BUSINESSES, hosts)
+    source = {
+        "url": "https://viomedspa.com/canton",
+        "title": "VIO Med Spa Canton",
+        "text": "$99 / month\nExplore our locations, including Boulder.",
+    }
+    decision = resolve_business(source, BUSINESSES, {"viomedspa.com"})
     assert not decision.accepted
     assert decision.reason == "multilocation_without_target_identity"
 
 
-def test_rejects_nested_vio_location_detected_end_to_end() -> None:
-    candidates = [
-        {
-            "url": "https://viomedspa.com/locations/canton",
-            "title": "VIO Med Spa Canton",
-            "text": "$99 / month\nExplore our locations, including Boulder.",
-        },
-        {
-            "url": "https://viomedspa.com/locations/clifton",
-            "title": "VIO Med Spa Clifton",
-            "text": "$99 / month",
-        },
-        {
-            "url": "https://viomedspa.com/locations/dunwoody",
-            "title": "VIO Med Spa Dunwoody",
-            "text": "$99 / month",
-        },
-    ]
+def test_rejects_nested_vio_location() -> None:
+    source = {
+        "url": "https://viomedspa.com/locations/canton",
+        "title": "VIO Med Spa Canton",
+        "text": "$99 / month\nExplore our locations, including Boulder.",
+    }
 
-    hosts = detect_multilocation_hosts(candidates)
-    decision = resolve_business(candidates[0], BUSINESSES, hosts)
+    decision = resolve_business(source, BUSINESSES, {"viomedspa.com"})
 
-    assert hosts == {"viomedspa.com"}
     assert not decision.accepted
     assert decision.reason == "multilocation_without_target_identity"
 
@@ -176,16 +154,6 @@ def test_shared_platform_accepts_normalized_business_name_and_city() -> None:
     assert decision.business_id == 1
 
 
-def test_detects_multilocation_host_from_scheme_less_urls() -> None:
-    candidates = [
-        {"url": "viomedspa.com/canton"},
-        {"url": "viomedspa.com/clifton"},
-        {"url": "viomedspa.com/dunwoody"},
-    ]
-
-    assert detect_multilocation_hosts(candidates) == {"viomedspa.com"}
-
-
 def test_validate_service_requires_name_and_price() -> None:
     assert validate_service(
         {"service_name": "Botox", "regular_price": 15},
@@ -298,20 +266,3 @@ def test_expand_promotion_content_adds_section_lines() -> None:
     expanded = expand_promotion_content(item, evidence)
     assert len(expanded) >= 3
     assert "Botox $13/unit" in expanded
-
-
-def test_deduplicates_same_domain_pricing_template() -> None:
-    candidates = [
-        {"url": "https://example.com/a", "text": "$99 / month\n$3 off each unit\n15% off services"},
-        {"url": "https://example.com/b", "text": "$99/month\n$3 OFF each unit\n15% off services"},
-    ]
-    kept, rejected = deduplicate_templates(candidates)
-    assert len(kept) == 1
-    assert rejected[0]["reason"] == "duplicate_template"
-    assert rejected[0]["kept_url"] == "https://example.com/a"
-    assert rejected[0]["template_fingerprint"] == pricing_template_fingerprint(
-        candidates[0]["text"]
-    )
-    assert pricing_template_fingerprint(candidates[0]["text"]) == pricing_template_fingerprint(
-        candidates[1]["text"]
-    )

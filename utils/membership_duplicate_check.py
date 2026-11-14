@@ -7,9 +7,9 @@ change offer identity or membership extraction.
 """
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping
 
+from utils.decision_questions import answers, customer_flag_question, holds
 from utils.offer_extraction_llm import canonicalize_service_name
 from utils.offer_fingerprint import normalize_service_name
 from utils.schema_contract import TABLE_PROMO_OFFER_MASTER
@@ -20,10 +20,6 @@ _MEMBERSHIP_OFFER_SELECT = (
     "id,business_id,membership_plan_id,regular_price,discount_price,discount_percent,"
     "discount_amount,price_model,is_package,is_membership_required,is_new_customer_required,conditions,offer_raw_text,"
     "promo_offer_items(item_name,service_id,delivered_units,unit_price)"
-)
-_GENERIC_MEMBERSHIP_TERM = re.compile(
-    r"^(?:(?:vip|member|members|membership|club|plan)(?:[- ]only)?"
-    r"(?: pricing| benefit| benefits| offer| offers| discount|required)?)$"
 )
 
 
@@ -78,15 +74,22 @@ def same_offer_value(candidate: Mapping[str, Any], existing: Mapping[str, Any]) 
     return compared
 
 
-def _material_conditions(value: Any) -> set[str]:
+def _condition_texts(value: Any) -> list[str]:
     if not isinstance(value, list):
-        return set()
-    terms: set[str] = set()
-    for raw in value:
-        text = " ".join(str(raw or "").casefold().split()).strip(" .,:;-")
-        if text and not _GENERIC_MEMBERSHIP_TERM.fullmatch(text):
-            terms.add(text)
-    return terms
+        return []
+    texts = (" ".join(str(raw or "").split()).strip(" .,:;-") for raw in value)
+    return [text for text in texts if text]
+
+
+def _material_conditions(value: Any) -> set[str]:
+    """条件里只重述「须为会员」或「仅限新客」的不算实质条款：这两点已由布尔字段比较（决策模型判断）。"""
+    texts = _condition_texts(value)
+    return {text.casefold() for text, flag_only in zip(texts, holds([customer_flag_question(text) for text in texts]))
+            if not flag_only}
+
+
+def _prefetch_conditions(rows: list[Mapping[str, Any]]) -> None:
+    answers([customer_flag_question(text) for row in rows for text in _condition_texts(row.get("conditions"))])
 
 
 def no_material_term_conflict(candidate: Mapping[str, Any], existing: Mapping[str, Any]) -> bool:
@@ -162,6 +165,7 @@ def find_matching_membership_offer(
         order="id.asc",
     )
     service_names = _service_name_fallbacks(client, rows, business_id)
+    _prefetch_conditions([candidate_master, *rows])
     matches = []
     for existing in rows:
         if int(existing.get("business_id") or business_id) != int(business_id):

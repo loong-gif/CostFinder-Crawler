@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from utils.align_service_names import infer_alignment
+from utils.align_service_names import infer_alignment, prefetch_alignments
+from utils.service_decisions import (
+    UNKNOWN_CATEGORY, category_heading_question, category_headings, prefetch, service_categories,
+    service_category_question)
 
 # Canonical taxonomy — aligned to promo_offer_master dominant values.
 CANONICAL_SERVICE_CATEGORIES: Tuple[str, ...] = (
@@ -115,11 +118,6 @@ _INJECTABLE_SPLIT_TARGETS = frozenset({"Neurotoxins", "Fillers & Other Injectabl
 
 MASTER_CATEGORY_PROMPT = ", ".join(CANONICAL_SERVICE_CATEGORIES)
 
-_JUNK_CATEGORY_PATTERN = re.compile(
-    r"\b(maintain|correct|prevent|product of the month)\b",
-    re.IGNORECASE,
-)
-
 # align_service_names aligned_service_category -> master column values
 _ALIGNED_TO_MASTER: Dict[str, str] = {
     "neurotoxin": "Neurotoxins",
@@ -186,31 +184,6 @@ _EXACT_SERVICE_NAME_CATEGORY: Dict[str, str] = {
     "NAD+ IV Therapy": "Others",
 }
 
-_PATTERN_RULES: Tuple[Tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b(?:botox|dysport|daxxify|letybo|xeomin|jeuveau|newtox|neurotox)\b", re.I), "Neurotoxins"),
-    (re.compile(r"\blip flip\b|\bchin tox\b|\btox\b", re.I), "Neurotoxins"),
-    (re.compile(r"\bfiller\b|\bsculptra\b|\bkybella\b|\brestylane\b|\bjuvederm\b|\bradiesse\b|\bversa\b", re.I), "Fillers & Other Injectables"),
-    (re.compile(r"\bmicroneedling\b|\bmorpheus\b|\bskinpen\b|\brf micro", re.I), "Microneedling"),
-    (re.compile(r"\blaser hair\b|\blaser removal\b|\blhr\b", re.I), "Laser Hair Removal"),
-    (re.compile(r"\bhydrafacial\b|\bhydra facial\b", re.I), "Facial"),
-    (re.compile(r"\bfacial\b|\bpeel\b", re.I), "Facial"),
-    (re.compile(r"\bchemical peel\b", re.I), "Chemical Peel"),
-    (re.compile(r"\bipl\b|\bphotofacial\b|\blaser (?:resurf|treat)", re.I), "Laser"),
-    (re.compile(r"\bultherapy\b|\bforma\b|\bskin tight", re.I), "Skin Treatments"),
-    (re.compile(r"\bcoolsculpt\b|\bemsculpt\b|\bbody contour", re.I), "Body"),
-    (re.compile(r"\biv therapy\b|\bnad\+\b|\bvitamin infusion\b", re.I), "Others"),
-    (re.compile(r"\bbrow\b|\blip blush\b|\bpermanent makeup\b|\bmicroblading\b", re.I), "Permanent Makeup"),
-    (re.compile(r"\bprp\b|\bprf\b|\bexosome\b", re.I), "Skin Treatments"),
-    (re.compile(r"\bpackage\b|\bbundle\b|\bcombo\b|\bbogo\b", re.I), "Package"),
-    (re.compile(r"\btattoo removal\b|\blaser tattoo\b", re.I), "Laser Tattoo Removal"),
-    (re.compile(r"\bweight loss\b|\bmetabolic reset\b|\bglp\b|\bsemaglutide\b|\btirzepatide\b", re.I), "Others"),
-    (re.compile(r"\bdermaplan", re.I), "Facial"),
-    (re.compile(r"\bmicrodermabrasion\b|\bsylfirm\b|\bbiorepeel\b", re.I), "Skin Treatments"),
-    (re.compile(r"\bmanicure\b|\bnail\b", re.I), "Nail Services"),
-    (re.compile(r"\btraptox\b|\bsweating\b|\bhyperhidrosis\b|\bplatysmal\b", re.I), "Neurotoxins"),
-    (re.compile(r"\bultra laser\b|\bxerf\b|\blaser\b", re.I), "Laser"),
-)
-
 _CONF_RANK = {"low": 1, "medium": 2, "high": 3}
 
 
@@ -233,26 +206,29 @@ def remap_injectables_category(service_name: str) -> str:
     return "Fillers & Other Injectables"
 
 
-def normalize_service_category(raw: Any) -> Optional[str]:
-    """Map raw category text to canonical master taxonomy; None when empty."""
-    text = re.sub(r"\s+", " ", str(raw or "").strip())
-    if not text:
-        return None
-
+def _dictionary_category(text: str) -> Optional[str]:
     key = _fold_key(text)
-    if key == _INJECTABLES_FOLD:
+    return _CANONICAL_BY_FOLD.get(key) or _CATEGORY_ALIASES.get(key) or FIRECRAWL_CATEGORY_MAP.get(key)
+
+
+def _undecided_category_label(raw: Any) -> str:
+    """词典无法解析、需要问决策模型的类别文字；空串表示不需要问。"""
+    text = re.sub(r"\s+", " ", str(raw or "").strip())
+    if not text or _fold_key(text) == _INJECTABLES_FOLD or _dictionary_category(text):
+        return ""
+    return text
+
+
+def normalize_service_category(raw: Any) -> Optional[str]:
+    """Map raw category text to canonical master taxonomy; None when empty.
+    词典之外的类别文字是营销标题、护肤目标或推荐商品栏目时归入 Others（决策模型判断），其余为 None。"""
+    text = re.sub(r"\s+", " ", str(raw or "").strip())
+    if not text or _fold_key(text) == _INJECTABLES_FOLD:
         return None
-    if key in _CANONICAL_BY_FOLD:
-        return _CANONICAL_BY_FOLD[key]
-    if key in _CATEGORY_ALIASES:
-        return _CATEGORY_ALIASES[key]
-    if key in FIRECRAWL_CATEGORY_MAP:
-        return FIRECRAWL_CATEGORY_MAP[key]
-
-    if _JUNK_CATEGORY_PATTERN.search(text):
-        return "Others"
-
-    return None
+    category = _dictionary_category(text)
+    if category:
+        return category
+    return "Others" if category_headings([text])[0] else None
 
 
 def resolve_service_category(
@@ -313,27 +289,47 @@ def infer_service_category(
     if name in _EXACT_SERVICE_NAME_CATEGORY:
         return _EXACT_SERVICE_NAME_CATEGORY[name], "exact_name", "high"
 
-    for pattern, category in _PATTERN_RULES:
-        if pattern.search(name):
-            return category, "pattern", "medium"
+    aligned = _aligned_category(name, source_category)
+    if aligned:
+        return aligned
 
-    alignment = infer_alignment(name, source_category or "")
-    aligned = str(alignment.get("aligned_service_category") or "").strip()
-    conf = str(alignment.get("alignment_confidence") or "low")
-
-    if aligned.startswith("nonservice_"):
-        return None, f"nonservice:{aligned}", conf
-
-    if aligned and aligned != "unknown":
-        master = _ALIGNED_TO_MASTER.get(aligned)
-        if master:
-            return master, "infer_alignment", conf
+    # 品牌词典与对齐都不能确定单一类别：决策模型在标准类别中选择
+    category = service_categories([name])[0]
+    if category != UNKNOWN_CATEGORY:
+        return category, "decision", "medium"
 
     existing = normalize_service_category(source_category)
     if existing:
         return existing, "source_category", "medium"
 
     return None, "unresolved", "low"
+
+
+def _aligned_category(name: str, source_category: str) -> Optional[Tuple[Optional[str], str, str]]:
+    """对齐结果给出的类别：非服务名称返回 (None, nonservice:…)；单一类别返回主表类别；跨类别或未知时为 None。"""
+    alignment = infer_alignment(name, source_category or "")
+    aligned = str(alignment.get("aligned_service_category") or "").strip()
+    conf = str(alignment.get("alignment_confidence") or "low")
+    if aligned.startswith("nonservice_"):
+        return None, f"nonservice:{aligned}", conf
+    master = _ALIGNED_TO_MASTER.get(aligned) if aligned != "mixed" else None
+    return (master, "infer_alignment", conf) if master else None
+
+
+def prefetch_service_categories(
+    entries: Sequence[Tuple[str, Any]],
+    *,
+    sibling_index: Optional[Mapping[str, str]] = None,
+) -> None:
+    """一批 (service_name, raw_category)：类别文字、名称对齐与类别问题分轮合成请求，之后逐条解析时读缓存。"""
+    prefetch([category_heading_question(label) for label in
+              dict.fromkeys(filter(None, (_undecided_category_label(raw) for _, raw in entries)))])
+    pending = list(dict.fromkeys(
+        (name, str(raw or "")) for name, raw in ((str(name or "").strip(), raw) for name, raw in entries)
+        if name and not _is_deprecated_injectables(raw) and not normalize_service_category(raw)
+        and not (sibling_index and name in sibling_index) and name not in _EXACT_SERVICE_NAME_CATEGORY))
+    prefetch_alignments([name for name, _ in pending])
+    prefetch([service_category_question(name) for name, raw in pending if _aligned_category(name, raw) is None])
 
 
 def infer_service_category_for_offer(

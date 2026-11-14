@@ -66,6 +66,20 @@ def test_device_without_an_enum_value_is_not_mapped_to_a_similar_one():
         assert (result["service_name"], result["basis"]) == (None, "unresolved"), name
 
 
+def test_unbranded_unit_quantity_is_a_neurotoxin():
+    result = recognize_deterministic(item_name="Units", offer_raw_text="Buy 40 units, get 10 free", quantity=40,
+                                     sibling_count=1, is_package=False)
+    assert (result["service_name"], result["reason"]) == ("Neurotoxin", "item_quantity")
+
+
+def test_listed_service_in_other_words_goes_to_the_llm():
+    # 措辞不同但属于枚举内服务（填充剂、肉毒素）的 item 交给 LLM 在枚举内选择，不判为枚举外服务
+    for name, text in (("Lip enhancement", "Lip enhancement $499"), ("Wrinkle relaxer", "Wrinkle relaxer $10/unit")):
+        result = recognize_deterministic(item_name=name, offer_raw_text=text, quantity=None,
+                                         sibling_count=1, is_package=False)
+        assert (result["basis"], result["reason"]) == ("needs_llm", "no_match"), name
+
+
 def test_multiple_services_in_item_is_unresolved_without_llm():
     result = recognize_deterministic(item_name="Botox and Dermal Filler combo", offer_raw_text="", quantity=None,
                                      sibling_count=1, is_package=False)

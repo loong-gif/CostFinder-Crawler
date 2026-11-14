@@ -8,7 +8,6 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Iterable, Sequence
-from urllib.parse import urlparse
 
 import requests
 
@@ -20,7 +19,8 @@ from utils.clinic_promotions_db import upsert_promotion
 from utils.firecrawl_client import get_firecrawl_client, load_firecrawl_env, scrape_page_markdown
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url, save_scrape_response, scrape_request_fingerprint
 from utils.scrape_markdown import prepare_scrape_markdown
-from utils.promo_paths import PROMO_SUBSTRING_RE as PROMOTION_PATH_RE, has_promo_substring, normalized_host as _normalized_host  # noqa: F401
+from utils.page_decisions import PROMOTION, url_kinds
+from utils.promo_paths import normalized_host as _normalized_host
 from utils.supabase_access import fetch_all_rows, load_supabase_client
 
 
@@ -41,25 +41,18 @@ def map_links_to_urls(links: Iterable[Any]) -> list[str]:
 
 
 def discover_promotion_urls(website: str, mapped_urls: Iterable[str]) -> list[str]:
-    """Keep canonical same-site URLs whose path contains special or promo."""
+    """Keep canonical same-site URLs that are promotion pages (the shared URL page-kind question)."""
     root = canonical_scrape_url(website)
     root_host = _normalized_host(root)
     if not root_host:
         raise ValueError(f"invalid website: {website!r}")
 
-    seen: set[str] = set()
-    matches: list[str] = []
+    same_site: list[str] = []
     for candidate in mapped_urls:
         canonical = canonical_scrape_url(candidate)
-        parsed = urlparse(canonical)
-        if not canonical or _normalized_host(canonical) != root_host:
-            continue
-        if not has_promo_substring(parsed.path or ""):
-            continue
-        if canonical not in seen:
-            seen.add(canonical)
-            matches.append(canonical)
-    return matches
+        if canonical and _normalized_host(canonical) == root_host and canonical not in same_site:
+            same_site.append(canonical)
+    return [url for url, kind in zip(same_site, url_kinds(same_site)) if kind == PROMOTION]
 
 
 def map_site(client: Any, website: str, *, limit: int, timeout_ms: int) -> list[str]:

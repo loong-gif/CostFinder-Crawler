@@ -8,6 +8,7 @@ from typing import Any, Iterable, List, Optional
 
 from utils.offer_fingerprint import normalize_unit_type
 from utils.offer_field_normalize import normalize_service_area
+from utils.service_decisions import package_price_question, package_prices, prefetch
 
 _BOTOX_RE = re.compile(r"\bbotox\b", re.IGNORECASE)
 _UNIT_TOKEN = r"(?:unit|units|syringe|area|vial)"
@@ -35,10 +36,6 @@ _AREA_HINTS = (
     "neck",
     "bunny lines",
     "chin",
-)
-_PACKAGE_HINT_RE = re.compile(
-    r"\b(?:package|bundle|combo|for\s+\d+\s+units?|units?\s+for)\b",
-    re.IGNORECASE,
 )
 
 
@@ -85,7 +82,8 @@ def extract_botox_fields_from_text(text: str) -> BotoxServiceFields:
     candidates: List[tuple[int, Decimal, str, str]] = []
     # rank: 0 = strong $/unit near botox, 1 = weaker price+unit near botox
     for window in _window_around_botox(text):
-        if _PACKAGE_HINT_RE.search(window) and not _PRICE_PER_UNIT_RE.search(window):
+        # 没有明确单价的片段：价格是套餐总价时跳过（决策模型判断）
+        if not _PRICE_PER_UNIT_RE.search(window) and package_prices([window])[0]:
             continue
         for match in _PRICE_PER_UNIT_RE.finditer(window):
             price = _to_decimal(match.group(1))
@@ -120,12 +118,13 @@ def extract_botox_fields_from_text(text: str) -> BotoxServiceFields:
 
 def extract_botox_fields_from_pages(pages: Iterable[Any]) -> BotoxServiceFields:
     """Merge crawl pages; prefer first strong unit-price hit."""
+    markdowns = [str(page.get("markdown") or page.get("content") or "") if isinstance(page, dict)
+                 else str(getattr(page, "markdown", None) or "") for page in pages]
+    # 全部页面需要判断是否套餐价的片段合成一次请求
+    prefetch([package_price_question(window) for markdown in markdowns for window in _window_around_botox(markdown)
+              if not _PRICE_PER_UNIT_RE.search(window)])
     best: Optional[BotoxServiceFields] = None
-    for page in pages:
-        if isinstance(page, dict):
-            markdown = str(page.get("markdown") or page.get("content") or "")
-        else:
-            markdown = str(getattr(page, "markdown", None) or "")
+    for markdown in markdowns:
         fields = extract_botox_fields_from_text(markdown)
         if fields.regular_price is None:
             if best is None and (fields.unit_type or fields.service_area):

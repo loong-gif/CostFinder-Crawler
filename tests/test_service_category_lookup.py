@@ -29,10 +29,27 @@ def test_exact_name_botox():
     assert conf == "high"
 
 
-def test_pattern_laser_hair_removal():
+def test_decision_laser_hair_removal():
     cat, method, _ = infer_service_category("Full Leg Laser Hair Removal", "")
     assert cat == "Laser Hair Removal"
-    assert method == "pattern"
+    assert method == "decision"
+
+
+def test_decision_separates_chemical_peels_from_facials():
+    assert infer_service_category("Glycolic Peel", "")[0] == "Chemical Peel"
+    assert infer_service_category("Dermaplaning Glow", "")[0] == "Facial"
+
+
+def test_promotion_label_has_no_service_category():
+    cat, method, _ = infer_service_category("Holiday Promotion", "")
+    assert cat is None
+    assert method == "nonservice:nonservice_promotion"
+
+
+def test_alignment_judges_unbranded_injectable_procedures():
+    assert infer_alignment("Crow's Feet")["aligned_service_category"] == "neurotoxin"
+    assert infer_alignment("Cheek Enhancement")["aligned_service_category"] == "filler"
+    assert infer_alignment("Full Leg Laser Hair Removal")["aligned_service_category"] == "unknown"
 
 
 def test_sibling_index_wins():
@@ -97,7 +114,7 @@ def test_canonical_list_excludes_injectables():
 
 def test_min_confidence_blocks_low():
     cat, method, _ = infer_service_category_for_offer(
-        {"service_name": "Mystery Promo XYZ"},
+        {"service_name": "Mystery Item XYZ"},
         min_confidence="medium",
     )
     assert cat is None

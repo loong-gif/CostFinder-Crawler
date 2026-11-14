@@ -1,26 +1,15 @@
 """Firecrawl Search orchestration for clinic_services price discovery."""
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, List, Sequence
 from urllib.parse import urlparse
 
 from utils.clinic_services_botox import website_to_crawl_url
+from utils.page_decisions import ARTICLE, MEMBERSHIP, PRICING, PROMOTION, SERVICE, url_kinds
 
-_EXCLUDE_PATH_RE = re.compile(
-    r"/(?:specials?|promos?|promotions?|deals?|membership|blog|book(?:ing)?|appointment)s?(?:/|$)",
-    re.IGNORECASE,
-)
-_PREFER_PATH_RE = re.compile(
-    r"/(?:services?|pricing|menu|injectables?|treatments?|aesthetics?)(?:/|$)",
-    re.IGNORECASE,
-)
-_ARTICLE_PATH_RE = re.compile(
-    r"/(?:blog|news|articles?|posts?)(?:/|$)"
-    r"|before-and-after|results-timeline|what-is-|how-to-|guide-to-|vs-|faq",
-    re.IGNORECASE,
-)
+# 常规价目的来源页按网址页面种类打分：促销与会员页的价格不是常规价，文章引用的是市场价格
+PAGE_KIND_SCORES = {PROMOTION: -100, MEMBERSHIP: -100, ARTICLE: -40, SERVICE: 30, PRICING: 30}
 
 
 @dataclass(frozen=True)
@@ -56,22 +45,15 @@ def host_matches_domain(url: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+def url_path_scores(urls: Sequence[str]) -> list[int]:
+    """一组网址的来源分数；一次交给决策模型。没有网址时没有页面种类，分数为 0。"""
+    given = [url for url in urls if url]
+    kinds = dict(zip(given, url_kinds(given)))
+    return [PAGE_KIND_SCORES.get(kinds[url], 0) if url else 0 for url in urls]
+
+
 def url_path_score(url: str) -> int:
-    path = urlparse(url).path or ""
-    if _EXCLUDE_PATH_RE.search(path):
-        return -100
-    if _PREFER_PATH_RE.search(path):
-        return 30
-    if _ARTICLE_PATH_RE.search(path):
-        return -40
-    slug = path.strip("/").split("/")[-1] if path.strip("/") else ""
-    if slug.count("-") >= 5:
-        return -20
-    return 0
-
-
-def is_article_service_url(url: str) -> bool:
-    return url_path_score(url) < 0
+    return url_path_scores([url])[0]
 
 
 def search_hit_text(hit: dict[str, Any]) -> str:
@@ -90,11 +72,11 @@ def pick_service_search_hit(
 ) -> dict[str, Any] | None:
     """Pick the best menu/pricing page for a domain from Search API hits."""
     ranked: list[tuple[int, int, str, dict[str, Any]]] = []
-    for hit in hits:
-        url = str(hit.get("url") or "").strip()
-        if not url or not host_matches_domain(url, domain):
-            continue
-        score = url_path_score(url)
+    hits = [hit for hit in hits if str(hit.get("url") or "").strip()
+            and host_matches_domain(str(hit.get("url") or "").strip(), domain)]
+    scores = url_path_scores([str(hit["url"]).strip() for hit in hits])
+    for hit, score in zip(hits, scores):
+        url = str(hit["url"]).strip()
         if score < 0:
             continue
         position_raw = hit.get("position")
@@ -112,6 +94,7 @@ def pick_service_search_hit(
 def filter_service_menu_urls(pages: Sequence[SearchPage], *, domain: str) -> List[SearchPage]:
     """Drop promo/blog URLs; prefer pricing/services paths."""
     kept = [p for p in pages if host_matches_domain(p.url, domain)]
-    kept = [p for p in kept if url_path_score(p.url) >= 0]
-    kept.sort(key=lambda p: (-url_path_score(p.url), p.url))
+    scores = dict(zip((p.url for p in kept), url_path_scores([p.url for p in kept])))
+    kept = [p for p in kept if scores[p.url] >= 0]
+    kept.sort(key=lambda p: (-scores[p.url], p.url))
     return kept

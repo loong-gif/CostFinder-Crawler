@@ -12,7 +12,6 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
-from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -32,7 +31,6 @@ from utils.domain_pipeline_persist import (
 from utils.domain_pipeline_report import build_actual_trace, resolve_business
 from utils.domain_pipeline_search import (
     DOMAIN_QUERIES,
-    PROMO_PATH_RE,
     llm_extract,
     load_schema,
     persist_search_queries,
@@ -43,8 +41,8 @@ from utils.domain_pipeline_search import (
 )
 from utils.firecrawl_client import get_firecrawl_client, scrape_page_markdown
 from utils.firecrawl_scrape_raw_db import scrape_request_fingerprint
-from utils.membership_paths import is_membership_page_url
 from utils.offer_extraction_llm import build_client_from_env
+from utils.page_decisions import MEMBERSHIP, PROMOTION, url_kinds
 
 
 def main() -> None:
@@ -122,12 +120,9 @@ def main() -> None:
     promo_schema = load_schema("promotion_extraction_schema.json")
     offer_schema = load_schema("offer_extraction_schema.json")
 
-    membership_pages = [p for p in pages if is_membership_page_url(p.url)] or list(pages[:1])
-    service_pages = [
-        p
-        for p in pages
-        if not is_membership_page_url(p.url) and not PROMO_PATH_RE.search(urlparse(p.url).path or "")
-    ] or list(pages)
+    kinds = url_kinds(p.url for p in pages)
+    membership_pages = [p for p, kind in zip(pages, kinds) if kind == MEMBERSHIP] or list(pages[:1])
+    service_pages = [p for p, kind in zip(pages, kinds) if kind not in (MEMBERSHIP, PROMOTION)] or list(pages)
 
     membership_extracts = [
         llm_extract(

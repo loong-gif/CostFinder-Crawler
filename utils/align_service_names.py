@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Dict, List, NamedTuple
+from typing import Dict, List, NamedTuple, Sequence
+
+from utils.service_decisions import (
+    DERMAL_FILLER, NEUROTOXIN, SERVICE, injectable_question, injectable_kinds, prefetch, service_name_kind_question,
+    service_name_kinds)
 
 
 class MatchRule(NamedTuple):
@@ -10,14 +14,6 @@ class MatchRule(NamedTuple):
     category: str
     pattern: re.Pattern[str]
 
-
-NONSERVICE_RULES = [
-    (re.compile(r"\bmembership\b", re.IGNORECASE), "membership"),
-    (re.compile(r"\bpromotion\b|\brewards?\b|\bsign-up bonus\b", re.IGNORECASE), "promotion"),
-    (re.compile(r"\bgift card\b|\bgiveaway\b", re.IGNORECASE), "gift_card"),
-    (re.compile(r"\bconsultation\b", re.IGNORECASE), "consultation"),
-    (re.compile(r"\bmodel call\b", re.IGNORECASE), "model_call"),
-]
 
 ENTITY_RULES: List[MatchRule] = [
     MatchRule("Botox", "neurotoxin", re.compile(r"\bbotox\b", re.IGNORECASE)),
@@ -88,23 +84,6 @@ TEXT_REPLACEMENTS = [
     (re.compile(r"\s+-\s+"), " - "),
 ]
 
-NEUROTOXIN_PROCEDURE_PATTERN = re.compile(
-    r"lip flip|brow lift|gummy smile|bunny lines|crow'?s feet|forehead|glabellar|frown lines|"
-    r"jelly roll|masseter|bruxism|migraine|hyperhidrosis|excessive sweating|nefertiti|"
-    r"chin dimpling|nasal recontouring|jaw clenching|shoulder slimming|plantar fasciitis|"
-    r"quiktox|brotox|classic areas tox|wrinkle package",
-    re.IGNORECASE,
-)
-
-FILLER_PROCEDURE_PATTERN = re.compile(
-    r"8 point lift|facial harmony|facial balancing|face sculpting|liquid facelift|lip|cheek|"
-    r"chin|jawline|temple|tear trough|nasolabial|earlobe|under eye|under eyes|nose bridge|"
-    r"pucker|plump harmonization|get chiseled|rejuvenation lift|refreshed & refined|"
-    r"natural glow package|full-face balancing|full facial balancing|naked lips|iconique lips",
-    re.IGNORECASE,
-)
-
-
 def normalize_text(value: str) -> str:
     text = unicodedata.normalize("NFKC", str(value or ""))
     text = text.replace("’", "'").replace("“", '"').replace("”", '"')
@@ -138,10 +117,21 @@ def standardize_specific_name(value: str) -> str:
 
 
 def detect_nonservice(name: str) -> str:
-    for pattern, label in NONSERVICE_RULES:
-        if pattern.search(name):
-            return label
-    return ""
+    """名称是会员、促销标签、礼品卡、咨询或模特招募时返回该标签，是治疗、服务或产品时返回空串（决策模型判断）。"""
+    kind = service_name_kinds([name])[0]
+    return "" if kind == SERVICE else kind
+
+
+def _matched_entities(normalized_name: str) -> List[MatchRule]:
+    return [rule for rule in ENTITY_RULES if rule.pattern.search(normalized_name)]
+
+
+def prefetch_alignments(names: Sequence[str]) -> None:
+    """一批名称的对齐问题分两轮合成请求：先问名称是什么，再问未命中品牌词典的治疗名称属于肉毒素还是填充剂。"""
+    normalized = list(dict.fromkeys(name for name in map(standardize_specific_name, names) if name))
+    prefetch([service_name_kind_question(name) for name in normalized])
+    prefetch([injectable_question(name) for name in normalized
+              if not detect_nonservice(name) and not _matched_entities(name)])
 
 
 def dedupe_preserve_order(items: List[str]) -> List[str]:
@@ -183,18 +173,14 @@ def infer_alignment(name: str, source_category: str | None = "") -> Dict[str, st
             "alignment_note": "Detected non-treatment commercial label",
         }
 
-    matched_entities: List[str] = []
-    matched_categories: List[str] = []
-    for rule in ENTITY_RULES:
-        if rule.pattern.search(normalized_name):
-            matched_entities.append(rule.entity)
-            matched_categories.append(rule.category)
-
-    matched_entities = dedupe_preserve_order(matched_entities)
-    matched_categories = dedupe_preserve_order(matched_categories)
+    rules = _matched_entities(normalized_name)
+    matched_entities = dedupe_preserve_order([rule.entity for rule in rules])
+    matched_categories = dedupe_preserve_order([rule.category for rule in rules])
 
     if not matched_entities:
-        if NEUROTOXIN_PROCEDURE_PATTERN.search(normalized_name):
+        # 名称没有品牌词：按治疗部位或用途判断是肉毒素还是填充剂（决策模型）
+        injectable = injectable_kinds([(normalized_name, None)])[0]
+        if injectable == NEUROTOXIN:
             return {
                 "aligned_service_name_normalized": normalized_name,
                 "aligned_service_name_canonical": "Neurotoxin",
@@ -203,9 +189,9 @@ def infer_alignment(name: str, source_category: str | None = "") -> Dict[str, st
                 "aligned_category_list": "neurotoxin",
                 "alignment_confidence": "high",
                 "needs_manual_review": "FALSE",
-                "alignment_note": "Procedure pattern matched neurotoxin service",
+                "alignment_note": "Procedure judged a neurotoxin service",
             }
-        if FILLER_PROCEDURE_PATTERN.search(normalized_name):
+        if injectable == DERMAL_FILLER:
             return {
                 "aligned_service_name_normalized": normalized_name,
                 "aligned_service_name_canonical": "Dermal Filler",
@@ -214,7 +200,7 @@ def infer_alignment(name: str, source_category: str | None = "") -> Dict[str, st
                 "aligned_category_list": "filler",
                 "alignment_confidence": "medium",
                 "needs_manual_review": "TRUE",
-                "alignment_note": "Procedure pattern matched filler-style service",
+                "alignment_note": "Procedure judged a filler-style service",
             }
         if "neurotoxin" in source_category.casefold():
             return {

@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
-from urllib.parse import urlparse
 
-from utils.domain_pipeline_search import PROMO_PATH_RE, llm_extract
+from utils.domain_pipeline_search import llm_extract
 from utils.extraction_persist import route_and_persist_extraction
 from utils.extraction_persist_pricing import build_master_from_offer
 from utils.extraction_persist_records import persist_promotion_item
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES, service_name_enum_hint
 from utils.clinic_services_db import fetch_service_row_by_enum
 from utils.clinic_services_search import SearchPage, filter_service_menu_urls
-from utils.membership_paths import is_membership_page_url
+from utils.page_decisions import MEMBERSHIP, PROMOTION, url_kinds
 from utils.promo_offer_items_db import is_blanket_offer_text, link_item_to_service
 from utils.schema_contract import TABLE_PROMO_OFFER_MASTER
 
@@ -25,7 +24,7 @@ def persist_memberships(
     rendered_visibility: dict[str, dict[str, Any]] | None = None,
 ) -> List[int]:
     plan_ids: List[int] = []
-    membership_pages = [p for p in pages if is_membership_page_url(p.url)] or list(pages[:1])
+    membership_pages = [p for p, kind in zip(pages, url_kinds(p.url for p in pages)) if kind == MEMBERSHIP] or list(pages[:1])
     for page in membership_pages:
         payload = llm_extract(
             llm,
@@ -54,11 +53,7 @@ def persist_services(
     service_ids: List[int] = []
     from utils.clinic_service_extraction import upsert_extracted_service
 
-    candidates = [
-        p
-        for p in pages
-        if not is_membership_page_url(p.url) and not PROMO_PATH_RE.search(urlparse(p.url).path or "")
-    ]
+    candidates = [p for p, kind in zip(pages, url_kinds(p.url for p in pages)) if kind not in (MEMBERSHIP, PROMOTION)]
     service_pages = filter_service_menu_urls(candidates, domain=domain) or candidates
     seen_names: set[str] = set()
     for page in service_pages[:4]:

@@ -8,7 +8,7 @@ from datetime import date
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import urlparse
 
-from utils.align_service_names import infer_alignment
+from utils.align_service_names import infer_alignment, prefetch_alignments
 from utils.offer_scope_filter import exclude_reason, should_exclude_from_offer_master
 from utils.schema_contract import (
     OFFER_MASTER_COLUMNS,
@@ -217,6 +217,7 @@ def audit_rows(
     master_ids = master_business_ids or set()
     plan_ids = membership_plan_ids or set()
     svc_by_id = service_rows or {}
+    prefetch_alignments([offer_item_name(dict(row), service_lookup=svc_by_id) for row in rows])
 
     for row in rows:
         row_id = row.get("id")

@@ -4,7 +4,6 @@ from utils.clinic_services_search import (
     business_base_domain,
     filter_service_menu_urls,
     host_matches_domain,
-    is_article_service_url,
     pick_service_search_hit,
     url_path_score,
 )
@@ -30,8 +29,8 @@ def test_url_path_score_penalizes_article_pages():
     blog = "https://www.calistamedspa.com/masseter-botox-before-and-after-jaw-slimming-results-timeline/"
     menu = "https://www.calistamedspa.com/services/"
     assert url_path_score(menu) > url_path_score(blog)
-    assert is_article_service_url(blog)
-    assert not is_article_service_url(menu)
+    assert is_catalog_ineligible_url(blog)
+    assert not is_catalog_ineligible_url(menu)
 
 
 def test_pick_service_search_hit_prefers_services_menu():

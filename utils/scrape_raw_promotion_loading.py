@@ -4,8 +4,8 @@ from datetime import date, datetime, time as datetime_time, timedelta, timezone
 from typing import Any, Optional, Sequence
 from zoneinfo import ZoneInfo
 
-from utils.promo_paths import is_promotion_url_loose as is_promotion_page_url
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
+from utils.page_decisions import PROMOTION, url_kinds
 from utils.recent_raw_extraction import promotion_evidence_markdown
 
 PAGE_SIZE = 1000
@@ -106,13 +106,14 @@ def load_batch_scrapes(
         )
     )
 
+    rows = [row for row in rows if row.get("success") is True
+            and canonical_scrape_url(str(row.get("source_url") or "").strip())]
+    canonical_urls = sorted({canonical_scrape_url(str(row["source_url"]).strip()) for row in rows})
+    promotion_urls = {url for url, kind in zip(canonical_urls, url_kinds(canonical_urls)) if kind == PROMOTION}
     newest_by_url: dict[str, dict[str, Any]] = {}
     for row in rows:
-        if row.get("success") is not True:
-            continue
-        source_url = str(row.get("source_url") or "").strip()
-        canonical_url = canonical_scrape_url(source_url)
-        if not canonical_url or not is_promotion_page_url(canonical_url):
+        canonical_url = canonical_scrape_url(str(row["source_url"]).strip())
+        if canonical_url not in promotion_urls:
             continue
         if not promotion_evidence_markdown(row).strip():
             continue

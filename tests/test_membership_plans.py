@@ -6,20 +6,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from utils.membership_paths import is_membership_page_url
 from utils.membership_plans import (
     build_priced_offer_insert_row,
     membership_offer_fingerprint,
     normalize_membership_plan,
     normalize_membership_payload,
 )
-
-
-def test_is_membership_page_url():
-    assert is_membership_page_url("https://example.com/membership")
-    assert is_membership_page_url("https://example.com/plans/memberships")
-    assert is_membership_page_url("https://example.com/membership-plans")
-    assert not is_membership_page_url("https://example.com/specials")
 
 
 def test_normalize_membership_payload():

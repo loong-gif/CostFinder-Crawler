@@ -23,6 +23,7 @@ from utils.service_recognition import (
     LlmServiceResolver,
     StructuredClient,
     item_unit_type,
+    prefetch_recognition,
     recognize_deterministic,
 )
 
@@ -107,15 +108,18 @@ def build_plan_from_rows(*, items: list[dict[str, Any]], offers: list[dict[str, 
                      key=lambda i: i["offer_item_id"])
     decisions: dict[int, dict[str, Any]] = {}
     llm_requests = []
+    recognition = {item["offer_item_id"]: {
+        "item_name": item["item_name"], "offer_raw_text": offer_by_id[item["offer_id"]]["offer_raw_text"] or "",
+        "quantity": item["delivered_units"], "sibling_count": len(items_by_offer[item["offer_id"]]),
+        "is_package": bool(offer_by_id[item["offer_id"]].get("is_package"))}
+        for item in pending if not is_blanket_offer_text(offer_by_id[item["offer_id"]]["offer_raw_text"])}
+    prefetch_recognition(list(recognition.values()))
     for item in pending:
         offer = offer_by_id[item["offer_id"]]
-        if is_blanket_offer_text(offer["offer_raw_text"]):
+        if item["offer_item_id"] not in recognition:
             decisions[item["offer_item_id"]] = {"service_name": None, "basis": "blanket", "reason": "blanket_offer"}
             continue
-        decision = recognize_deterministic(
-            item_name=item["item_name"], offer_raw_text=offer["offer_raw_text"] or "",
-            quantity=item["delivered_units"], sibling_count=len(items_by_offer[item["offer_id"]]),
-            is_package=bool(offer.get("is_package")))
+        decision = recognize_deterministic(**recognition[item["offer_item_id"]])
         decisions[item["offer_item_id"]] = decision
         if decision["basis"] == "needs_llm":
             llm_requests.append({"index": item["offer_item_id"], "item_name": item["item_name"],

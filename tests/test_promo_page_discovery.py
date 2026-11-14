@@ -54,7 +54,7 @@ def test_unit_bundle_price_for_toxin_is_valid_promotion() -> None:
 
 def test_monthly_price_is_membership() -> None:
     md = "VIP Membership $99/month includes one facial"
-    result = _offer(md, _html("<p>VIP Membership $99/month includes one facial</p>"), kind_hint="membership")
+    result = _offer(md, _html("<p>VIP Membership $99/month includes one facial</p>"))
     assert result.valid and result.kind == "membership"
 
 

@@ -6,9 +6,11 @@ import re
 from functools import lru_cache
 from typing import Any, Protocol
 
-from utils.clinic_service_extraction import _normalize_unit_type, infer_service_name_for_item
-from utils.clinic_service_taxonomy import _SERVICE_NAME_ENUMS, _normalized_name, service_name_enum_hint
+from utils.clinic_service_extraction import _normalize_unit_type, infer_service_name_for_item, item_quantity_question
+from utils.clinic_service_taxonomy import (
+    SERVICE_NAME_ENUM_VALUES, _SERVICE_NAME_ENUMS, _normalized_name, service_name_enum_hint)
 from utils.offer_extraction_llm import _service_dictionary_indexes
+from utils.service_decisions import prefetch, unlisted_service_question, unlisted_services
 
 LLM_BATCH_SIZE = 25
 LLM_NONE = "NONE"
@@ -28,10 +30,6 @@ SUBSUMED_BY = {
     "Skin Tightening": {"Ultherapy", "Thermage", "HIFU", "Sofwave", "Tixel", "Forma", "Morpheus8"},
     "Body Contouring": {"CoolSculpting", "Emsculpt", "Lipo Dissolve"},
 }
-
-# 服务枚举中没有对应值、名称又与某个枚举相近的项目不交给 LLM 选近似值：
-# Emsella 是盆底治疗椅，不是 Emsculpt；腿部静脉治疗没有写明设备时不是 Vbeam
-_NOT_IN_ENUM_RE = re.compile(r"\bemsella\b|\bveins?\b", re.IGNORECASE)
 
 UNIT_TYPE_WORDS = {"unit": "unit", "units": "unit", "syringe": "syringe", "syringes": "syringe",
                    "vial": "vial", "vials": "vial", "session": "session", "sessions": "session",
@@ -84,11 +82,8 @@ def item_unit_type(item_name: Any) -> str | None:
     return _normalize_unit_type(next(iter(found))) if len(found) == 1 else None
 
 
-def recognize_deterministic(*, item_name: Any, offer_raw_text: str, quantity: Any, sibling_count: int,
-                            is_package: bool) -> dict[str, Any]:
-    """确定性识别。返回 {service_name, basis, reason}；basis 为 deterministic / needs_llm / unresolved。"""
-    if _NOT_IN_ENUM_RE.search(str(item_name or "")):
-        return {"service_name": None, "basis": "unresolved", "reason": "service_not_in_enum"}
+def _scan_decision(*, item_name: Any, offer_raw_text: str, sibling_count: int, is_package: bool) -> dict[str, Any] | None:
+    """别名扫描得出的识别结果；item 与原文都没有命中服务名时为 None。"""
     in_item = scan_services(item_name)
     if len(in_item) == 1:
         return {"service_name": next(iter(in_item)), "basis": "deterministic", "reason": "item_name"}
@@ -96,19 +91,56 @@ def recognize_deterministic(*, item_name: Any, offer_raw_text: str, quantity: An
         return {"service_name": None, "basis": "unresolved", "reason": "multiple_services_in_item",
                 "candidates": sorted(in_item)}
     if sibling_count > 1 or is_package:
-        return {"service_name": None, "basis": "needs_llm", "reason": "no_match_in_multi_item_offer"}
+        return None
     in_text = scan_services(offer_raw_text)
     if len(in_text) == 1:
         return {"service_name": next(iter(in_text)), "basis": "deterministic", "reason": "offer_raw_text"}
     if len(in_text) > 1:
         return {"service_name": None, "basis": "unresolved", "reason": "multiple_services_in_offer_text",
                 "candidates": sorted(in_text)}
+    return None
+
+
+def _quantity_decision(*, item_name: Any, offer_raw_text: str, quantity: Any, sibling_count: int,
+                       is_package: bool) -> dict[str, Any] | None:
+    """单 item offer 按数量判断的肉毒素或填充剂（utils/clinic_service_extraction.infer_service_name_for_item）。"""
+    if sibling_count > 1 or is_package:
+        return None
     inferred = service_name_enum_hint(infer_service_name_for_item(
         offer_raw_text=offer_raw_text, quantity=quantity, item_name=item_name,
         sibling_count=sibling_count, is_package=is_package))
     if inferred is not None and inferred != "Others":
-        return {"service_name": inferred, "basis": "deterministic", "reason": "quantity_heuristic"}
-    return {"service_name": None, "basis": "needs_llm", "reason": "no_match"}
+        return {"service_name": inferred, "basis": "deterministic", "reason": "item_quantity"}
+    return None
+
+
+def recognize_deterministic(*, item_name: Any, offer_raw_text: str, quantity: Any, sibling_count: int,
+                            is_package: bool) -> dict[str, Any]:
+    """确定性识别。返回 {service_name, basis, reason}；basis 为 deterministic / needs_llm / unresolved。
+    别名扫描与数量判断都没有结果时，item 是服务枚举里没有的具体治疗或设备则不交给 LLM 选近似值（决策模型判断），
+    否则交给 LLM 在枚举内选择。"""
+    found = _scan_decision(item_name=item_name, offer_raw_text=offer_raw_text, sibling_count=sibling_count,
+                           is_package=is_package)
+    found = found or _quantity_decision(item_name=item_name, offer_raw_text=offer_raw_text, quantity=quantity,
+                                        sibling_count=sibling_count, is_package=is_package)
+    if found:
+        return found
+    if unlisted_services([(item_name, offer_raw_text)], SERVICE_NAME_ENUM_VALUES)[0]:
+        return {"service_name": None, "basis": "unresolved", "reason": "service_not_in_enum"}
+    reason = "no_match_in_multi_item_offer" if sibling_count > 1 or is_package else "no_match"
+    return {"service_name": None, "basis": "needs_llm", "reason": reason}
+
+
+def prefetch_recognition(rows: list[dict[str, Any]]) -> None:
+    """一批 item（recognize_deterministic 的参数）的决策问题分两轮合成请求：先问数量，再问枚举外的服务。"""
+    pending = [row for row in rows if _scan_decision(
+        item_name=row["item_name"], offer_raw_text=row["offer_raw_text"], sibling_count=row["sibling_count"],
+        is_package=row["is_package"]) is None]
+    prefetch([question for row in pending if row["sibling_count"] <= 1 and not row["is_package"]
+              and (question := item_quantity_question(offer_raw_text=row["offer_raw_text"], quantity=row["quantity"],
+                                                      item_name=row["item_name"]))])
+    prefetch([unlisted_service_question(row["item_name"], row["offer_raw_text"], SERVICE_NAME_ENUM_VALUES)
+              for row in pending if _quantity_decision(**row) is None])
 
 
 class LlmServiceResolver:

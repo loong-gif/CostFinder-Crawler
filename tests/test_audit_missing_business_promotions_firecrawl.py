@@ -19,16 +19,6 @@ from utils.missing_business_audit_reports import (
     write_raw_spool,
     write_reports,
 )
-from utils.promo_paths import is_promotion_url_strict as is_promotion_page_url
-
-
-def test_promotion_url_requires_bounded_special_or_promotion_token() -> None:
-    assert is_promotion_page_url("https://clinic.example/specials")
-    assert is_promotion_page_url("https://clinic.example/summer-specials-2026")
-    assert is_promotion_page_url("https://clinic.example/promotions/current")
-    assert not is_promotion_page_url("https://clinic.example/vein-specialist")
-    assert not is_promotion_page_url("https://clinic.example/promo")
-    assert not is_promotion_page_url("https://clinic.example/offers")
 
 
 @pytest.mark.parametrize(

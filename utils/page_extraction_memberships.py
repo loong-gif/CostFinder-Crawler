@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any, Mapping
 
 from utils.domain_pipeline_search import llm_extract
 from utils.membership_evidence import prepare_membership_write
+from utils.page_decisions import offered_only_elsewhere
 from utils.page_extraction_common import _iso, _rejection, _visibility_for
 from utils.page_extraction_snapshot import _cache_name, _cached, _page_evidence
 from utils.promo_extraction import comparison_key
@@ -37,21 +37,11 @@ def _stored_benefits_visible(manifest: Mapping[str, Any], pages: list[str], stor
     return any(_claims_visible(_visibility_for(manifest, url) or {}, stored) for url in pages)
 
 
-_ONLY_ELSEWHERE_RE = re.compile(
-    r"\b(?:[Oo]ffered|[Aa]vailable)\s+(?:only\s+)?(?:in|at)\s+(?P<a>[A-Z][A-Za-z .'-]*?[A-Za-z])\s+only\b"
-    r"|\b[Oo]nly\s+(?:offered|available)\s+(?:in|at)\s+(?P<b>[A-Z][A-Za-z .'-]*[A-Za-z])")
-
-
 def _offered_only_elsewhere(claims: list[str], city: str | None) -> str | None:
-    """来源清单写明方案只在某个地点提供、且该地点不是本商家所在城市时，返回那个地点。"""
-    if not city:
+    """来源清单中写明方案只在本商家所在城市之外的某个地点提供的那一行（由决策模型判断），没有时为 None。"""
+    if not city or not claims:
         return None
-    for claim in claims:
-        for match in _ONLY_ELSEWHERE_RE.finditer(claim):
-            place = (match.group("a") or match.group("b")).strip()
-            if place.casefold() != city.strip().casefold():
-                return place
-    return None
+    return next((claim for claim, elsewhere in zip(claims, offered_only_elsewhere(claims, city)) if elsewhere), None)
 
 
 def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, schema, cache_dir,
@@ -82,6 +72,10 @@ def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, sc
             continue
         source_url = page["url"].strip().rstrip("/")
         key = source_url_key(source_url)
+        city = cities.get(page["business_id"])
+        if city:
+            # 本页全部方案的来源清单一次交给决策模型
+            offered_only_elsewhere([claim for plan in review["memberships"] for claim in plan["source_claims"]], city)
         for item in items:
             name = str(item.get("membership_name") or "").strip()
             matches = [plan for plan in review["memberships"] if comparison_key(plan["name"]) == comparison_key(name)]
@@ -93,12 +87,12 @@ def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, sc
                 continue
             source_plan = matches[0] if matches else None
             source_claims = source_plan["source_claims"] if source_plan else []
-            elsewhere = _offered_only_elsewhere(source_claims, cities.get(page["business_id"]))
+            elsewhere = _offered_only_elsewhere(source_claims, city)
             if elsewhere is not None:
                 # 页面写明该方案只在其他地点提供（连锁品牌的会员页），不写给本地商家
                 entries.append(_rejection("membership", page["business_id"], page["url"],
                                           "membership_offered_only_elsewhere", membership_name=name,
-                                          offered_in=elsewhere, source_review=review))
+                                          offered_elsewhere_claim=elsewhere, source_review=review))
                 continue
             ocr_meta = row.get("ocr_meta") or []
             image_urls = row.get("images") or []

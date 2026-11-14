@@ -2,25 +2,25 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from collections import defaultdict
 from datetime import date
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from utils.clinic_service_extraction import is_promo_offer
 from utils.service_price_guard import is_catalog_ineligible_url, infer_unit_count
 from utils.promo_offer_audit import (
-    AuditIssue as OfferAuditIssue,
     audit_rows as audit_offer_rows,
     build_exact_duplicate_groups,
     build_fingerprint_duplicate_groups,
     build_offer_text_duplicate_groups,
     is_valid_url,
-    normalize_text,
     parse_float,
 )
-from utils.schema_contract import offer_is_active, offer_item_name, offer_source_url
+from utils.schema_contract import offer_is_active, offer_item_name
+from utils.decision_questions import offer_kinds
+from utils.extraction_quality_issues import (
+    AuditReport, TableAuditIssue, add_issue as _add, business_name as _business_name, norm_url as _norm_url)
+from utils.service_decisions import commitment_months_list, membership_benefits
 
 TABLES = (
     "clinic_services",
@@ -30,112 +30,7 @@ TABLES = (
     "promo_offer_items",
 )
 
-_COMMITMENT_RE = re.compile(
-    r"(?:(\d+)\s*[- ]?(?:month|mo)\b.*?(?:minimum|commitment|contract|required))"
-    r"|(?:(?:minimum|commitment|contract).*?(\d+)\s*[- ]?(?:month|mo))",
-    re.IGNORECASE,
-)
-_YEAR_COMMITMENT_RE = re.compile(
-    r"(?:1\s*[- ]?year|one\s+year|12\s*[- ]?month).*(?:minimum|commitment|contract|required)",
-    re.IGNORECASE,
-)
 _DERIVED_PERCENT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")
-
-
-@dataclass
-class TableAuditIssue:
-    table: str
-    row_id: Any
-    severity: str
-    issue_type: str
-    detail: str
-    business_name: str = ""
-    label: str = ""
-
-    def as_row(self) -> Dict[str, Any]:
-        return {
-            "table": self.table,
-            "id": self.row_id,
-            "severity": self.severity,
-            "issue_type": self.issue_type,
-            "detail": self.detail,
-            "business_name": self.business_name,
-            "label": self.label,
-        }
-
-
-@dataclass
-class AuditReport:
-    issues: List[TableAuditIssue] = field(default_factory=list)
-    table_counts: Dict[str, int] = field(default_factory=dict)
-    summary: Dict[str, Any] = field(default_factory=dict)
-    duplicate_groups: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
-
-    @property
-    def blocking_count(self) -> int:
-        return sum(1 for issue in self.issues if issue.severity == "high")
-
-    def as_summary(self) -> Dict[str, Any]:
-        by_table = Counter(issue.table for issue in self.issues)
-        by_type = Counter(issue.issue_type for issue in self.issues)
-        high = Counter(
-            issue.issue_type for issue in self.issues if issue.severity == "high"
-        )
-        return {
-            "table_counts": self.table_counts,
-            "total_issues": len(self.issues),
-            "blocking_issues": self.blocking_count,
-            "issues_by_table": dict(by_table),
-            "issues_by_type": dict(by_type),
-            "high_severity_by_type": dict(high),
-            **self.summary,
-        }
-
-
-def _norm_url(value: Any) -> str:
-    return str(value or "").strip().lower().rstrip("/")
-
-
-def _business_name(business_id: Any, lookup: Mapping[Any, Mapping[str, Any]]) -> str:
-    row = lookup.get(business_id) or {}
-    return str(row.get("name") or row.get("business_name") or "").strip()
-
-
-def _add(
-    issues: List[TableAuditIssue],
-    *,
-    table: str,
-    row_id: Any,
-    severity: str,
-    issue_type: str,
-    detail: str,
-    business_name: str = "",
-    label: str = "",
-) -> None:
-    issues.append(
-        TableAuditIssue(
-            table=table,
-            row_id=row_id,
-            severity=severity,
-            issue_type=issue_type,
-            detail=detail,
-            business_name=business_name,
-            label=label,
-        )
-    )
-
-
-def _infer_commitment_months(benefits: Sequence[str]) -> Optional[int]:
-    text = " ".join(str(value) for value in benefits)
-    if _YEAR_COMMITMENT_RE.search(text):
-        return 12
-    match = _COMMITMENT_RE.search(text)
-    if not match:
-        return None
-    for group in match.groups():
-        if group:
-            return int(group)
-    return None
 
 
 def audit_services(
@@ -243,12 +138,13 @@ def audit_memberships(
     business_lookup: Mapping[Any, Mapping[str, Any]],
 ) -> List[TableAuditIssue]:
     issues: List[TableAuditIssue] = []
-    for row in rows:
+    benefit_lists = [membership_benefits(row) for row in rows]
+    # 已写承诺期的会员不再问
+    inferred_months = commitment_months_list(
+        [[] if row.get("minimum_commitment_months") else benefits for row, benefits in zip(rows, benefit_lists)])
+    for row, benefits, inferred in zip(rows, benefit_lists, inferred_months):
         pid = row.get("plan_id")
         biz_name = _business_name(row.get("business_id"), business_lookup)
-        benefits = row.get("benefits") or []
-        if isinstance(benefits, str):
-            benefits = [benefits]
         if not benefits:
             _add(
                 issues,
@@ -260,7 +156,6 @@ def audit_memberships(
                 business_name=biz_name,
                 label=str(row.get("membership_name") or ""),
             )
-        inferred = _infer_commitment_months(benefits)
         current = row.get("minimum_commitment_months")
         if inferred and not current:
             _add(
@@ -445,9 +340,10 @@ def audit_offers_live(
                 label=issue.service_name,
             )
         )
-    for row in rows:
-        if not offer_is_active(dict(row)):
-            continue
+    active = [row for row in rows if offer_is_active(dict(row))]
+    # 原文是会员计划本身的价格（加入或续费），不是治疗的价格（决策模型判断，全部 offer 合成一次请求）
+    kinds = offer_kinds([(row.get("offer_raw_text"), None) for row in active])
+    for row, kind in zip(active, kinds):
         row_id = row.get("id")
         biz_name = _business_name(row.get("business_id"), business_lookup)
         if not is_promo_offer(dict(row)):
@@ -497,7 +393,7 @@ def audit_offers_live(
                 detail="32 位 fingerprint，应统一为 sha1",
                 business_name=biz_name,
             )
-        if re.search(r"\$\d+(?:\.\d+)?\s*per month", raw, re.I):
+        if kind == "membership_plan":
             _add(
                 issues,
                 table="promo_offer_master",

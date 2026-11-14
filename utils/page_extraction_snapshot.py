@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from utils.pipeline_db import literal
-from utils.promo_value_review import different_page_city
+from utils.promo_value_review import different_page_cities
 from utils.source_url import source_url_key
 
 PROMOTION_SNAPSHOT_COLUMNS = ("promotion_id, business_id, source_url, promotion_title, promotion_content, "
@@ -38,8 +38,9 @@ def load_decision_pages(payload: Mapping[str, Any], *, business_ids: set[int] | 
     连锁品牌的多家分店共用同一个页面时，每家分店各成一页，各自写入一行促销或会员；抽取结果按同一份抓取缓存，各分店内容一致。
     """
     pages: dict[tuple[str, int], dict[str, Any]] = {}
-    for record in payload["decisions"]:
-        if record["decision"] != "add" or different_page_city(record, record.get("city") or ""):
+    added = [record for record in payload["decisions"] if record["decision"] == "add"]
+    for record, other_city in zip(added, different_page_cities(added)):
+        if other_city:
             continue
         business_id = int(record["business_id"])
         if business_ids is not None and business_id not in business_ids:
