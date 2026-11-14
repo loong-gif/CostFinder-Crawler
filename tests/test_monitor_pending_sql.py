@@ -20,7 +20,7 @@ def ready_plan(**changes):
 def test_ready_plan_is_written_as_a_pending_sql_file_with_digest_and_summary(tmp_path):
     receipt = render_pending(ready_plan(), {}, tmp_path)
     assert receipt["status"] == "pending_sql" and receipt["plan_id"] == "evt1"
-    path = Path(receipt["sql_path"])
+    [path] = [Path(p) for p in receipt["sql_paths"]]
     assert path.parent == pending_dir(tmp_path) and path.name.endswith("_evt1.sql") and path.name[:8].isdigit()
     header = read_header(path)
     assert header[0] == "plan evt1" and header[1] == f"plan sha256 {receipt['plan_sha256']}"
@@ -28,7 +28,7 @@ def test_ready_plan_is_written_as_a_pending_sql_file_with_digest_and_summary(tmp
     assert "do $pipeline$" in path.read_text()
 
 
-def test_chain_branches_are_rendered_into_one_pending_file(tmp_path):
+def test_each_chain_branch_is_its_own_pending_file_and_the_event_completes_when_all_are_applied(tmp_path):
     from utils.monitor_source_binding import combine_branch_plans
 
     evidence_path = str(tmp_path / "sync/evt1/evidence.json")
@@ -41,9 +41,14 @@ def test_chain_branches_are_rendered_into_one_pending_file(tmp_path):
     combined = combine_branch_plans("https://clinic.example/specials", [first, second])
     receipt = render_pending(combined, {}, tmp_path)
     assert receipt["status"] == "pending_sql"
-    text = Path(receipt["sql_path"]).read_text()
-    assert text.count("do $pipeline$") == 2
-    assert "business_ids: [7, 8]" in read_header(Path(receipt["sql_path"]))
+    first_path, second_path = [Path(p) for p in receipt["sql_paths"]]
+    assert first_path.name.endswith("_evt1-b1.sql") and second_path.name.endswith("_evt1-b2.sql")
+    assert [Path(p).read_text().count("do $pipeline$") for p in receipt["sql_paths"]] == [1, 1]
+    assert "business_ids: [7]" in read_header(first_path) and "business_ids: [8]" in read_header(second_path)
+    mark_applied(first_path)
+    assert settle(receipt, tmp_path) == "pending_sql"
+    mark_applied(second_path)
+    assert settle(receipt, tmp_path) == "completed"
 
 
 def test_one_blocked_branch_holds_back_the_whole_page(tmp_path):
@@ -81,12 +86,14 @@ def test_writer_rejection_is_a_review_category_and_leaves_no_file(tmp_path):
 def test_settle_follows_the_file_through_pending_applied_and_missing(tmp_path):
     receipt = render_pending(ready_plan(), {}, tmp_path)
     assert settle(receipt, tmp_path) == "pending_sql"
-    path = Path(receipt["sql_path"])
+    [path] = [Path(p) for p in receipt["sql_paths"]]
     moved = mark_applied(path)
     assert moved == pending_dir(tmp_path) / "applied" / path.name and moved.is_file() and not path.exists()
     assert settle(receipt, tmp_path) == "completed"
     moved.unlink()
     assert settle(receipt, tmp_path) == "retryable"
+    # 拆文件之前写下的回执只有 sql_path
+    assert settle({"sql_path": str(path)}, tmp_path) == "retryable"
 
 
 def test_listing_covers_flat_files_and_command_output_directories(tmp_path):

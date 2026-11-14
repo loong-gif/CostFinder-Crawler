@@ -8,7 +8,7 @@ import pytest
 
 from utils.browser_scrape import scrapling_scrape
 from utils.ego_browser import BrowserScrapeFailed, ego_command, ego_scrape, html_to_markdown
-from utils.page_title import is_block_page
+from utils.page_title import is_block_page, is_generic_title
 
 
 def test_ego_script_error_on_a_page_is_that_page_failure(tmp_path, monkeypatch):
@@ -157,6 +157,14 @@ def test_scrapling_connection_failure_is_that_page_failure():
 def test_block_page_served_with_200_is_detected():
     assert is_block_page("# 402\n\n### Access Denied !\n\nYou are not authorized person to access this site.")
     assert is_block_page("## Just a moment...\n\nChecking your browser")
+
+
+def test_site_maintenance_page_is_detected():
+    # slatemedspa.com 在 WordPress 自动更新期间返回的维护页
+    assert is_block_page("## This site is currently undergoing scheduled maintenance.\n\nPlease try back soon!")
+    assert is_block_page("# Briefly unavailable for scheduled maintenance. Check back in a minute.")
+    assert is_generic_title("Site is offline")
+    assert not is_block_page("# Maintenance Botox Special\n\nBotox $10/unit to maintain your results")
 
 
 def test_promotion_page_is_not_block_page():

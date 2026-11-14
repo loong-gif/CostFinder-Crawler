@@ -6,7 +6,12 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from utils.scheduled_discovery import city_check_due, next_raw_directory, pending_status, run_batch, settle_sql
+import pytest
+
+from utils import scheduled_discovery
+from utils.scheduled_discovery import (batch_status, city_check_due, create_topic_batch, next_raw_directory,
+                                       pending_status, run_batch, settle_sql)
+from utils.topic_search_run import search_topic
 
 
 def test_pending_sql_waits_for_confirmation_and_detects_rejection(tmp_path: Path):
@@ -57,10 +62,23 @@ def test_rejected_sql_replans_without_advancing(tmp_path: Path):
     (pending / "rejected").mkdir(parents=True)
     name = "20261111T043000_discovery_pages_0.sql"
     (pending / "rejected" / name).write_text("DO $$ BEGIN NULL; END $$;")
+    (pending / "rejected" / (name + ".error.txt")).write_text("Failed to run sql query: ERROR:  P0001: stale_plan: x")
     state = {"stage": "pages_wait", "pending": name, "attempt": 0}
     assert settle_sql(tmp_path, state, pending)
     assert json.loads((tmp_path / "state.json").read_text())["stage"] == "pages"
     assert state["attempt"] == 1
+
+
+def test_expired_page_evidence_recrawls_before_replanning(tmp_path: Path):
+    pending = tmp_path / "pending_sql"
+    (pending / "rejected").mkdir(parents=True)
+    name = "20261111T043000_discovery_pages_0.sql"
+    (pending / "rejected" / name).write_text("DO $$ BEGIN NULL; END $$;")
+    (pending / "rejected" / (name + ".error.txt")).write_text(
+        "Failed to run sql query: ERROR:  P0001: evidence_expired: captured 2026-11-10T01:00:00+00:00")
+    state = {"stage": "pages_wait", "pending": name, "attempt": 0}
+    assert settle_sql(tmp_path, state, pending)
+    assert json.loads((tmp_path / "state.json").read_text())["stage"] == "crawl"
 
 
 def test_empty_discovery_completes_without_sql(tmp_path: Path):
@@ -68,9 +86,33 @@ def test_empty_discovery_completes_without_sql(tmp_path: Path):
     pages.mkdir()
     (tmp_path / "state.json").write_text(json.dumps({"stage": "crawl", "business_ids": [1]}))
     (pages / "decisions.json").write_text(json.dumps({"decisions": []}))
-    (pages / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0, "scrape_failed": 0}}))
+    (pages / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0, "scrape_failed": 0},
+                                                       "businesses": []}))
     assert run_batch(tmp_path) == "done"
     assert json.loads((tmp_path / "state.json").read_text())["stage"] == "done"
+
+
+def test_batch_retries_unresolved_pages_only_while_the_retry_changes_something(tmp_path: Path):
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    gone = {"url": "https://a.example/special", "status": "scrape_failed", "error": "PageGone: page_gone_404"}
+    page = {"url": "https://a.example/deals", "status": "valid"}
+
+    def finish(failed_pages: list) -> str:
+        (pages / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0}, "businesses": [
+            {"business_id": 1, "error": None, "search_status": "ok", "pages": [page, *failed_pages]}]}))
+        state = json.loads((tmp_path / "state.json").read_text())
+        (tmp_path / "state.json").write_text(json.dumps({**state, "stage": "finish"}))
+        run_batch(tmp_path)
+        return json.loads((tmp_path / "state.json").read_text())["stage"]
+
+    (tmp_path / "state.json").write_text(json.dumps({"stage": "finish", "business_ids": [1]}))
+    (pages / "decisions.json").write_text(json.dumps({"decisions": []}))
+    # 第一次出现的抓取失败：重新发现一轮
+    assert finish([gone]) == "discover"
+    # 重试后同一网址仍然失败：不再循环，批次结束并留下这个网址
+    assert finish([gone]) == "done"
+    assert json.loads((tmp_path / "state.json").read_text())["unresolved"]["scrape_failed"] == [gone["url"]]
 
 
 def test_sql_recovery_across_processes(tmp_path: Path):
@@ -90,6 +132,82 @@ def test_sql_recovery_across_processes(tmp_path: Path):
     (pending / name).rename(pending / "applied" / name)
     assert resume() == "True"
     assert json.loads((tmp_path / "state.json").read_text())["stage"] == "offers"
+
+
+TOPIC = {"areas": ["Los Angeles"], "cities": ["Los Angeles", "Beverly Hills"], "state": "CA",
+         "lookup_city": "Los Angeles", "queries": ["botox specials {area}"], "limit": 10, "interval": 4.0}
+
+
+def test_topic_batches_do_not_use_the_daily_city_quota(tmp_path: Path):
+    root = tmp_path / "scheduled_discovery"
+    batches = [create_topic_batch(TOPIC, root) for _ in range(5)]
+    assert sorted(root.iterdir()) == batches
+    assert json.loads((batches[0] / "state.json").read_text()) == {"stage": "registration"}
+    now = datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=12)
+    assert city_check_due(batches, now)
+
+
+def test_a_topic_batch_can_reuse_an_earlier_search(tmp_path: Path):
+    root = tmp_path / "scheduled_discovery"
+    earlier = create_topic_batch(TOPIC, root)
+    (earlier / "topic").mkdir()
+    (earlier / "topic" / "hits.json").write_text('[{"url": "https://a.example/specials"}]')
+    (earlier / "topic" / "lookups.json").write_text('{"a.example": []}')
+    any_city = {**TOPIC, "cities": [], "state": None, "lookup_city": None}
+    batch = create_topic_batch(any_city, root, reuse_search=earlier.name)
+    assert (batch / "topic" / "hits.json").read_text() == (earlier / "topic" / "hits.json").read_text()
+    assert (batch / "topic" / "lookups.json").read_text() == (earlier / "topic" / "lookups.json").read_text()
+    record = json.loads((batch / "registration.json").read_text())
+    assert record["city"] is None and record["reuse_search"] == earlier.name
+
+
+def test_batch_status_lists_every_sql_file_of_the_batch(tmp_path: Path):
+    batch = create_topic_batch(TOPIC, tmp_path / "scheduled_discovery")
+    pending = tmp_path / "pending_sql"
+    for folder, name in (("applied", f"{batch.name}_registration_1.sql"), ("rejected", f"{batch.name}_pages_0_0.sql"),
+                         ("", f"{batch.name}_pages_0_1.sql"), ("", "20261111T043000000000Z_pages_0_0.sql")):
+        (pending / folder).mkdir(parents=True, exist_ok=True)
+        (pending / folder / name).write_text("DO $$ BEGIN NULL; END $$;")
+    assert batch_status(batch, pending) == {"batch": batch.name, "stage": "registration", "sql": [
+        {"file": f"{batch.name}_pages_0_0.sql", "status": "rejected"},
+        {"file": f"{batch.name}_pages_0_1.sql", "status": "waiting"},
+        {"file": f"{batch.name}_registration_1.sql", "status": "applied"}]}
+
+
+def test_topic_search_registers_only_matched_clinics_and_seeds_their_pages(tmp_path: Path):
+    places = [{"google_place_id": "a1", "name": "OU Beauty", "city": "Los Angeles", "website": "https://oubeauty.com/"},
+              {"google_place_id": "b1", "name": "Other Spa", "city": "Los Angeles", "website": "https://otherspa.com/"}]
+    hits = [{"query": "botox specials Los Angeles", "url": "https://oubeauty.com/botox-special",
+             "title": "Botox Special $10/unit", "description": ""},
+            {"query": "botox specials Los Angeles", "url": "https://elsewhere.com/specials", "title": "x",
+             "description": ""}]
+    out = tmp_path / "topic"
+    out.mkdir()
+    (out / "hits.json").write_text(json.dumps(hits))
+    (out / "lookups.json").write_text(json.dumps({"elsewhere.com": []}))
+    result = search_topic(out, TOPIC, places)
+    assert [p["google_place_id"] for p in result["register"]] == ["a1"]
+    assert json.loads((out / "register_places.json").read_text()) == result["register"]
+    seeds = json.loads((out / "seeds.json").read_text())
+    assert [c["url"] for c in seeds["oubeauty.com"]["candidates"]] == ["https://oubeauty.com/botox-special"]
+    assert result["report"]["clinic_sites"] == 1 and result["report"]["unmatched_sites"] == 1
+
+
+def test_a_failing_batch_does_not_stop_the_batches_after_it(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("COSTFINDER_CRAWL_STATE_DIR", str(tmp_path / "schedule"))
+    root = tmp_path / "scheduled_discovery"
+    broken, healthy = root / "20261111T000000000000Z", root / "20261111T000001000000Z"
+    broken.mkdir(parents=True)
+    (broken / "state.json").write_text(json.dumps({"stage": "unknown_stage"}))
+    (healthy / "pages").mkdir(parents=True)
+    (healthy / "state.json").write_text(json.dumps({"stage": "crawl", "business_ids": [1]}))
+    (healthy / "pages" / "decisions.json").write_text(json.dumps({"decisions": []}))
+    (healthy / "pages" / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0, "scrape_failed": 0},
+                                                                   "businesses": []}))
+    monkeypatch.setattr(scheduled_discovery, "ROOT", root)
+    with pytest.raises(SystemExit, match="20261111T000000000000Z"):
+        scheduled_discovery.run()
+    assert json.loads((healthy / "state.json").read_text())["stage"] == "done"
 
 
 def test_city_check_waits_until_0430_and_limits_daily_batches():

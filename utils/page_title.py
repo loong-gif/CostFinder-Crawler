@@ -13,7 +13,10 @@ from markdown_it import MarkdownIt
 GENERIC_TITLE_RE = re.compile(
     r"^(home|home page|homepage|index|untitled|page not found|[45]\d\d|not found|access denied !?|forbidden|"
     r"just a moment\.*|attention required!?( \| cloudflare)?|sorry, you have been blocked|you have been blocked|"
-    r"verify you are human|checking your browser.*)$",
+    r"verify you are human|checking your browser.*|"
+    # 站点维护页（WordPress 自动更新与维护模式插件）
+    r"site is offline|(?:this )?site is (?:currently )?(?:undergoing|under) (?:scheduled )?maintenance\.?|"
+    r"briefly unavailable for scheduled maintenance\..*)$",
     re.IGNORECASE,
 )
 _SEPARATOR_RE = re.compile(r"\s*[|\-–—:•·]\s*")

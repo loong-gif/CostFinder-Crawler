@@ -14,6 +14,9 @@ from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.service_price_guard import derive_offer_item_pricing
 
 RouteKind = Literal["service", "promo", "quarantine"]
+_PER_UNIT_WORD = r"(?:u(?:nit)?s?|syringe|syringes|vial|vials|session|sessions|treatment|treatments)\b"
+# 紧跟单位的金额："$7.50/unit"、"$12 per syringe"
+_PRICED_UNIT_RE = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(?:(?:/|per)\s*|a\s+)" + _PER_UNIT_WORD)
 
 
 def _positive(value: Any) -> float | None:
@@ -38,17 +41,29 @@ def route_offer(offer: dict[str, Any]) -> RouteKind:
     return "quarantine"
 
 
+def _states_bundle_total(offer: Mapping[str, Any], raw: str) -> bool:
+    """套餐总价的证据：原文按单位标注的某个金额（不是原价）乘以交付数量等于成交价，
+    例如 "20 unit vouchers for only $150 ($7.50/Unit)"；"$10 (regular $14/unit) for 40 units" 不成立。"""
+    price = _positive(offer.get("discount_price"))
+    items = offer.get("items") or []
+    quantity = _positive(items[0].get("quantity")) if len(items) == 1 and isinstance(items[0], Mapping) else None
+    if price is None or quantity is None or quantity <= 1:
+        return False
+    regular = _positive(offer.get("regular_price"))
+    amounts = {float(amount.replace(",", "")) for amount in _PRICED_UNIT_RE.findall(raw)}
+    # 页面单价按分取整，乘以数量后的误差不超过每单位一分
+    return any(abs(amount * quantity - price) <= 0.01 * quantity for amount in amounts
+               if regular is None or abs(amount - regular) > 0.011)
+
+
 def infer_price_model(offer: dict[str, Any]) -> str:
     raw = str(offer.get("offer_raw_text") or "").lower()
     if re.search(r"\b(?:starting\s+at|starts?\s+(?:at|from)|from)\s+\$", raw):
         return "from"
     # These signals describe the price semantics, not merely the presence of
     # a quantity.  A phrase such as "2 syringes for $900" remains a total.
-    if re.search(
-        r"(?:(?:/|per)\s*|a\s+)(?:u(?:nit)?s?|syringe|syringes|vial|vials|session|sessions|treatment|treatments)\b",
-        raw,
-    ):
-        return "per_unit"
+    if re.search(r"(?:(?:/|per)\s*|a\s+)" + _PER_UNIT_WORD, raw):
+        return "total" if _states_bundle_total(offer, raw) else "per_unit"
     if re.search(r"\b(?:starting\s+at|starts?\s+(?:at|from)|from)\s+\$", raw):
         return "from"
     return "total"

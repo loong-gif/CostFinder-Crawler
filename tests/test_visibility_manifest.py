@@ -89,6 +89,19 @@ def test_number_from_another_offer_does_not_make_a_claim_visible():
     assert _statuses(lines, texts) == ["visible_match", "not_visible", "not_visible", "not_visible"]
 
 
+def test_price_role_labels_follow_the_price_pair_on_the_card():
+    from utils.promo_extraction import traceable
+
+    # 商品卡片只并排显示售价与原价（原价的删除线在抓取文本中丢失），改写时加上的价格标签不要求逐字出现
+    page = "2-Area Simple Promise Treatment Program\nSale\n$ 59.00\n$ 89.00"
+    assert traceable("Original price: $89.00", page)
+    assert traceable("Regular price $89", page)
+    assert traceable("Sale price: $59.00", page)
+    # 原价标签必须落在价格对中较高的金额上；页面上没有的金额仍然不能追溯
+    assert not traceable("Original price: $59.00", page)
+    assert not traceable("Original price: $120.00", page)
+
+
 def test_common_wordings_and_facts_from_separate_places_are_traceable():
     texts = ["Glow Club", "50% off", "Ends Nov 30", "Join for $149/month",
              *["Our providers tailor every plan to your goals and skin type."] * 6,

@@ -78,17 +78,27 @@ python scripts/crawl_scheduler.py record --results state/crawl_schedule/results.
   `crawl_scheduler.py record --apply`。单次上限用环境变量 `CRAWL_DUE_CAP` 调整。
 - 该任务只更新 `state/crawl_schedule/`，不会写数据库；每日监控（按页面 7/15/30 天档期抓取，见 `docs/monitor_price_sync.md`）与每小时重试任务不变。
 - 停用：`schtasks /delete /tn CostFinderCrawlDue /f`。
-- 抓取服务（google-maps-scraper v1.18.1）在 Firecrawl 服务器 `72.52.161.65` 上，监听 `0.0.0.0:8081`（服务器防火墙只放行项目 IP），
+- 抓取服务（google-maps-scraper v1.18.1）在 Firecrawl 服务器 `72.52.161.65` 上，监听 `0.0.0.0:8081`（本机经 Tailscale 访问），
   Windows 任务 `CostFinderGmapsScraper`（登录时启动，程序与日志在 `C:\Users\loong\gmaps-scraper\`）。服务器直连谷歌，
-  不需要代理。`discover-businesses` 与 `topic-search` 直接调用 `utils.service_endpoints` 中的地址（`http://72.52.161.65:8081`）。
+  不需要代理。`discover-businesses` 与 `topic-search` 直接调用 `utils.service_endpoints` 中的地址（`http://100.66.84.101:8081`，服务器的 Tailscale 地址）。
 
 ### 城市发现和处理
 
-- `CostFinderScheduledDiscovery` 从服务器当地时间 04:30 起每小时运行；每天处理最多 5 个到期活跃城市，其余运行恢复未完成的批次。
+- `CostFinderScheduledDiscovery` 从服务器当地时间 04:30 起每 5 分钟运行；每天处理最多 5 个到期活跃城市，其余运行恢复未完成的批次。
 - 批次保存在 `/home/loong/costfinder_monitor/state/scheduled_discovery/<UTC时间戳>/`，包括发现结果、页面决策、原始抓取、快照及处理计划；日志为 `logs/scheduled_discovery.log`。
-- 登记、页面抽取、offer 抽取和服务关联生成的 SQL 经 `state/pending_sql/` 交给本机每小时执行；服务器确认 `applied/` 后才进入下一阶段。被拒的 SQL 基于新快照重新规划，待核验页面留在批次中继续处理。
+- 登记、页面抽取、offer 抽取和服务关联生成的 SQL 经 `state/pending_sql/` 交给本机每 5 分钟执行；服务器确认 `applied/` 后才进入下一阶段。被拒的 SQL 基于新快照重新规划，待核验页面留在批次中继续处理。
 - 页面标题与路径共同明确指向其他城市时，审核和抽取都会排除该页面；每次重新抓取使用新的原始数据目录，抽取只读取本次抓取结果。
 - 任务使用 `state/scheduled_discovery/.lock` 避免重复运行，城市调度状态与到期抓取共用 `state/crawl_schedule/.lock`。中断后重新启动同一任务即可恢复；不得手动移动待执行 SQL 充当执行确认。
+- 主题搜索批次：本机运行一条命令，在服务器上建立批次并立即启动 `CostFinderScheduledDiscovery`，之后与城市批次一样由定时任务推进到完成：
+
+  ```bash
+  python scripts/promo_pipeline.py scheduled-discovery topic --city Irvine --state CA     # --city/--query 可重复
+  ```
+
+  默认查询不带地区（`botox price`、`botox specials`、`botox promotion`），每条取搜索允许的上限 100 条结果；查询模板含 `{area}` 时必须给 `--area`。
+  登记阶段先在 Google Maps 发现每个 `--city` 的地点，再运行主题搜索（结果与缓存在批次的 `topic/`），只登记对上搜索命中网站的诊所，不设评论数门槛（评分与网站门槛不变）；`discover-pages` 带 `--seeds topic/seeds.json`。主题批次不占每天 5 个城市的名额，也不改变城市的下次发现时间。
+  搜索服务不可用时自托管 Firecrawl 只返回空结果：主题搜索遇到空结果用探测查询区分，探测查询也为空即报错终止该批次，下一次定时运行重试。
+  命令每 5 分钟打印批次阶段与已生成的 SQL 文件（文件名以批次名开头，状态为 waiting / applied / rejected），批次完成时退出；`--no-follow` 建立批次后即退出，`scheduled-discovery status <批次> [--follow]` 随时查看。
 - 主模型达到月度支出上限后，本次进程使用 CPA 备用模型；服务器缺少 `CPA_API_KEY` 时，可运行 `python scripts/deploy_monitor_price_sync.py --sync-cpa-key`，从本机 `.env` 经 SSH 标准输入同步该项，服务器已有不同值时终止。
 
 ## 用自部署 Firecrawl Map 发现新促销页 / 会员页

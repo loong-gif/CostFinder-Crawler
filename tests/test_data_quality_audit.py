@@ -44,6 +44,8 @@ def test_expiry_requires_current_complete_page_and_matching_deadline():
     ev = capture(campaign_end_date="2026-09-30")
     patches = audit_snapshot(g, {URL: ev}, at=AT)["repairs"]
     assert {(p["table"], p["id"]) for p in patches} == {("clinic_promotions", 1), ("promo_offer_master", 1)}
+    # 补丁依据页面复查：带上复查时间，执行时核对证据时长
+    assert {p["evidence_at"] for p in patches} == {AT.isoformat()}
     ev["viewports"][2]["complete"] = False
     assert not audit_snapshot(g, {URL: ev}, at=AT)["repairs"]
     ev["viewports"][2]["complete"] = True
@@ -55,8 +57,10 @@ def test_inactive_parent_closes_active_child_without_reactivating_anything():
     g = graph()
     g["promotions"][0]["is_active"] = False
     offer(g)
-    patches = audit_snapshot(g, at=AT)["repairs"]
+    patches = audit_snapshot(g, {URL: capture()}, at=AT)["repairs"]
     assert len(patches) == 1 and patches[0]["values"] == {"is_active": False}
+    # 依据库内父子关系的补丁不依赖页面，不带证据时间
+    assert patches[0]["evidence_at"] is None
 
 
 def test_complete_duplicate_only_qualification_components_and_null_are_distinct():
@@ -227,3 +231,6 @@ def test_stated_units_ignore_thresholds_and_neighbouring_prices():
     assert _stated_fixed_units("get $40 off 20 units Jeuveau ; Minimum 20 units required.") == set()
     assert _stated_fixed_units("Special $1400 ; Treatment(s) within 6 months") == set()
     assert _stated_fixed_units("Requires purchase of 2 treatment areas ; 50+ units") == set()
+    # slatemedspa.com/botox-promo 的条件句：剂量范围不是套餐数量
+    assert _stated_fixed_units("Get $50 off ; for most patients, forehead lines require 15-30 units") == set()
+    assert _stated_fixed_units("Jaw requires 40 to 60 units ; 3 sessions $900") == {3}

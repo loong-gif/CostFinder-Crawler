@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from utils import pipeline_db
+from utils.pipeline_db import literal
 from utils.pipeline_run import PROJECT_ROOT
 from utils.promo_offer_items_db import AGENTS_BLANKET_PATTERN
 from utils.supabase_rest import PRODUCTION_PROJECT_REF
@@ -106,13 +107,15 @@ select m.id, m.price_model, m.offer_raw_text
    and m.offer_raw_text ~* '\mfrom\s+\$'
 """,
     # G. A fixed pack size stated in a total-priced offer that no item delivers.
-    #    Thresholds ("minimum 40 units", "50+ units", "up to 4") are stripped first; buy-N-get
+    #    Thresholds ("minimum 40 units", "50+ units", "up to 4") and dosing ranges ("15-30 units")
+    #    are stripped first; buy-N-get
     #    offers share one discount over several units and have no single delivered quantity.
     "G_units_in_text_not_delivered": r"""
 with q(re) as (
   select '(minimum|min\.?|at least|up to|maximum|max\.?)\s+(of\s+)?\d+'
          '|\d+\s*\+|\d+\s*(units?|sessions?|syringes?|treatments?)\s*(or more|minimum|min\.?|\+)'
          '|\d+[- ]?(units?|sessions?|syringes?|treatments?)[- ]minimum'
+         '|\d+\s*(-|–|to)\s*\d+\s*(units?|sessions?|syringes?|treatments?)'
 ), x as (
   select m.id, m.offer_raw_text,
          m.offer_raw_text || ' ; ' || coalesce(array_to_string(m.conditions, ' ; '), '') blob
@@ -165,6 +168,39 @@ having count(i.offer_item_id) > 1
     )
 """,
 }
+
+
+OUTPUT_STATE_DIR = PROJECT_ROOT / "output" / "data_quality_state"
+# {"E_price_not_in_text": {"<offer id>": "why it stays"}, ...}：只登记渲染后仍矛盾等证据无法判定的行
+RETAINED_FILE = "data_quality/gate_retained.json"
+# 写前检查覆盖的项：A 检查 public 下的临时表，与一次写入改动的 offer 无关
+WRITE_GATE_CHECKS = tuple(name for name in CHECKS if name != "A_scratch_tables")
+# 每项检查结果行中 _row_key 取用的列（gate_retained.json 以它登记）
+_KEY_COLUMNS = {"C_blanket_service_link": "offer_item_id", "D_blanket_duplicates": "ids",
+                "G_units_in_text_not_delivered": "offer_item_id"}
+
+
+def write_gate_sql(retained: dict[str, dict[str, str]]) -> str:
+    """写库事务末尾执行的 batch-gate 检查：只看本事务改动的 offer（offer 或其 item 的 created_at / updated_at
+    等于事务时间 now()），排除 gate_retained.json 登记的行；有违规即 raise batch_gate_failed，整个事务回滚。"""
+    statements = []
+    for name in WRITE_GATE_CHECKS:
+        touched = ("string_to_array(g.ids, ',')::bigint[] && v_touched" if name == "D_blanket_duplicates"
+                   else "g.id = any(v_touched)")
+        kept = [key for key, reason in retained.get(name, {}).items() if str(reason or "").strip()]
+        column = _KEY_COLUMNS.get(name, "id")
+        excluded = f" and not (g.{column}::text = any({literal(kept)}::text[]))" if kept else ""
+        statements.append(f"select json_agg(g) into v_rows from ({CHECKS[name].strip()}) g where {touched}{excluded};\n"
+                          f"  if v_rows is not null then v_failed := v_failed || jsonb_build_object("
+                          f"{literal(name)}, v_rows); end if;")
+    body = "\n  ".join(statements)
+    return ("do $write_gate$\ndeclare\n  v_touched bigint[];\n  v_rows json;\n  v_failed jsonb := '{}'::jsonb;\nbegin\n"
+            "  select coalesce(array_agg(distinct id), '{}') into v_touched from (\n"
+            "    select id from public.promo_offer_master where created_at = now() or updated_at = now()\n"
+            "    union select offer_id from public.promo_offer_items where created_at = now() or updated_at = now()) t;\n"
+            f"  {body}\n"
+            "  if v_failed <> '{}'::jsonb then raise exception 'batch_gate_failed: %', v_failed; end if;\n"
+            "end\n$write_gate$;\n")
 
 
 def _row_key(row: dict[str, Any]) -> str:

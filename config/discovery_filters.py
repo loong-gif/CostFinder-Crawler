@@ -14,10 +14,13 @@ REQUIRE_WEBSITE = True
 CONSECUTIVE_PASSES_TO_PROMOTE = 2
 
 
-def passes_filter(candidate: Mapping[str, Any]) -> bool:
-    """Return True when a discovered place is on or above the filter line."""
+def passes_filter(candidate: Mapping[str, Any], min_review_count: int = MIN_REVIEW_COUNT) -> bool:
+    """Return True when a discovered place is on or above the filter line.
+
+    Topic-search batches pass min_review_count=0: a clinic whose site the search found is kept whatever its review count.
+    """
     review_count = candidate.get("review_count")
-    if review_count is None or int(review_count) < MIN_REVIEW_COUNT:
+    if min_review_count and (review_count is None or int(review_count) < min_review_count):
         return False
     score = candidate.get("score")
     if MIN_SCORE is not None and (score is None or float(score) < MIN_SCORE):

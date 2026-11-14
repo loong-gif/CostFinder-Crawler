@@ -52,6 +52,21 @@ def test_state_roundtrip_and_filter(tmp_path) -> None:
     assert not passes_filter({"review_count": 80, "score": None, "website": "https://a.com"})
 
 
+def test_topic_batches_register_clinics_below_the_review_count_line() -> None:
+    from datetime import datetime, timezone
+
+    from utils.discovery_logic import classify_places
+
+    place = {"google_place_id": "p1", "name": "NuVie MD", "city": "Irvine", "review_count": 12, "score": 5.0,
+             "website": "https://nuviemd.com/"}
+    now = datetime(2026, 11, 13, tzinfo=timezone.utc)
+    assert classify_places([place], {}, {}, now)[1]["insert"] == []
+    assert [i["google_place_id"] for i in classify_places([place], {}, {}, now, min_review_count=0)[1]["insert"]] == ["p1"]
+    # 评分与网站门槛不变
+    low_score = {**place, "score": 3.5}
+    assert classify_places([low_score], {}, {}, now, min_review_count=0)[1]["insert"] == []
+
+
 def test_build_cities_inherits_unambiguous_state() -> None:
     rows = [
         {"business_id": 1, "city": "Irvine", "address": "x, Irvine, CA 92618"},

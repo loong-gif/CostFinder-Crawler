@@ -38,6 +38,7 @@ def state():
 
 
 SOURCE = {"business_id": 7, "url": "https://clinic.example/specials", "promotion_id": 10}
+PREPARED_AT = "2026-11-12T08:00:00+00:00"
 
 
 def plan_for(data=None, operations=None):
@@ -47,7 +48,7 @@ def plan_for(data=None, operations=None):
             "operations": operations or [
                 {"table": "promo_offer_master", "action": "update", "id": 20, "values": {"discount_price": 80}},
                 {"table": "promo_offer_items", "action": "update", "id": 30, "values": {"unit_price": 80}}],
-            "evidence_summary": {"complete": True}, "review": []}
+            "evidence_summary": {"complete": True}, "review": [], "prepared_at": PREPARED_AT}
 
 
 def terms_plan(*, existing=True, change_conditions=False, new_offer=False):
@@ -77,7 +78,8 @@ def terms_plan(*, existing=True, change_conditions=False, new_offer=False):
     graph = writer.source_graph(snapshot_business_graph(data, 7), SOURCE)
     plan = build_plan(dict(SOURCE), graph, evidence, {})
     assert plan["status"] == "ready", plan
-    return plan
+    # monitor 在渲染页面后立即规划并写入 prepared_at
+    return {**plan, "prepared_at": PREPARED_AT}
 
 
 def sql_of(plan, protections=None):
@@ -257,6 +259,14 @@ def test_global_blanket_check_is_the_agents_sql():
     assert "raise exception 'blanket_service_mapping'" in sql
     assert "m.offer_raw_text ~* '(all services|any service|all products|all treatments|gift card|skin ?care products)'" in sql
     assert sql.rstrip().splitlines()[-3].endswith("raise exception 'blanket_service_mapping'; end if;")
+
+
+def test_execution_rejects_evidence_older_than_a_day_from_prepared_at():
+    sql = sql_of(plan_for())
+    first = sql.split("\nbegin\n", 1)[1].splitlines()[0].strip()
+    assert first == (f"if now() - '{PREPARED_AT}'::timestamptz > interval '24 hours' then "
+                     f"raise exception 'evidence_expired: captured %', '{PREPARED_AT}'; end if;")
+    assert f"-- evidence_at {PREPARED_AT}" in sql
 
 
 def test_insert_plan_allocates_ids_with_declared_variables_and_activates_after_children():

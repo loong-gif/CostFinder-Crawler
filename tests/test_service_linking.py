@@ -144,6 +144,15 @@ def test_llm_none_and_multiple_are_unresolved():
     assert [e["index"] for e in client.batches[0]] == [0, 1]
 
 
+def test_llm_answer_outside_the_enum_leaves_the_item_unlinked_and_the_batch_running():
+    client = FakeClient({"Mystery": "Skincare", "Another mystery": "NONE"})
+    offers = [offer(1, "Spring offer"), offer(2, "Summer offer")]
+    result = plan([item(6020, 1, "Mystery"), item(6071, 2, "Another mystery")], offers=offers,
+                  resolver=LlmServiceResolver(client, ENUMS))
+    assert [e["reason"] for e in result["items"]] == ["llm_outside_enum:Skincare", "llm_none"]
+    assert all(e.get("service_name") is None and e.get("service_id") is None for e in result["items"])
+
+
 def test_llm_needed_without_resolver_fails_fast():
     with pytest.raises(RuntimeError, match="llm_required"):
         plan([item(1, name="Mystery")], offers=[offer(text="Spring offer")])

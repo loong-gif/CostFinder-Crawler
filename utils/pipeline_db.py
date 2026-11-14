@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -31,6 +31,8 @@ SERVICE_NAME_ENUM_SNAPSHOT = (
     "t.typname = 'clinic_service_name_enum'",
 )
 DATE_COLUMNS = frozenset({"campaign_start_date", "campaign_end_date"})
+# 页面证据的最长有效时间：规划时与执行时都按此核对
+EVIDENCE_MAX_AGE = timedelta(hours=24)
 TIMESTAMP_COLUMNS = frozenset({"created_at", "updated_at"})
 
 
@@ -128,12 +130,28 @@ def load_snapshot(path: Path, expected: Iterable[str], *, typed: bool = True) ->
     return result
 
 
-def do_block(statements: Iterable[str], *, declare: Iterable[str] = (), header: str = "") -> str:
-    """把语句包成单个 DO 块；DO 块是一条语句，执行失败即整体回滚。"""
+def evidence_age_check(evidence_at: str) -> str:
+    """执行时页面证据已超过 EVIDENCE_MAX_AGE 即 raise evidence_expired，整个 DO 块回滚。"""
+    stamp = datetime.fromisoformat(evidence_at.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError(f"evidence_at without timezone: {evidence_at!r}")
+    text = stamp.astimezone(timezone.utc).isoformat()
+    hours = int(EVIDENCE_MAX_AGE.total_seconds() // 3600)
+    return (f"if now() - {literal(text)}::timestamptz > interval '{hours} hours' then "
+            f"raise exception 'evidence_expired: captured %', {literal(text)}; end if;")
+
+
+def do_block(statements: Iterable[str], *, declare: Iterable[str] = (), header: str = "",
+             evidence_at: str | None = None) -> str:
+    """把语句包成单个 DO 块；DO 块是一条语句，执行失败即整体回滚。
+    evidence_at 为写入内容所依据的最早页面抓取时间：页面派生的写入必须给出，块内第一条语句核对执行时证据时长。"""
     body = list(statements)
     for statement in body:
         if DO_TAG in statement:
             raise ValueError("statement contains the DO block quote tag")
+    if evidence_at is not None:
+        body.insert(0, evidence_age_check(evidence_at))
+        header = f"{header}\nevidence_at {evidence_at}" if header else f"evidence_at {evidence_at}"
     lines = [f"-- {line}" for line in header.splitlines()]
     lines.append(f"do {DO_TAG}")
     declared = list(declare)

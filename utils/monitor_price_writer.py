@@ -189,7 +189,8 @@ class _Renderer:
         header = (f"monitor price sync apply\nplan sha256 {plan_digest(self.plan)}\nsource {self.source['url']}\n"
                   f"business_id {self.business}\noperations {counts}")
         declared = self.declared + (["v_protected jsonb"] if self.refs else [])
-        return do_block(statements, declare=declared, header=header)
+        # 计划在页面渲染之后立即生成：prepared_at 即本次页面证据的时间
+        return do_block(statements, declare=declared, header=header, evidence_at=self.plan["prepared_at"])
 
 
 def plan_summary(plan):

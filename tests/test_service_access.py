@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 from scripts import service_access
+from utils import monitor_host
 from utils.service_access import RULE_NAME, server_script
 from utils.service_endpoints import PORTS
 
@@ -22,18 +23,22 @@ def test_script_binds_the_scraper_to_all_interfaces_and_starts_the_ocr_service()
     assert "schtasks /run /tn CostFinderOcrService" in script
 
 
-def test_command_sends_the_script_to_the_monitor_host_as_an_encoded_powershell_command(monkeypatch, capsys):
+def test_command_sends_the_script_to_the_monitor_host_on_standard_input(monkeypatch, capsys):
     calls = []
 
-    def run(cmd, capture_output, text, check, timeout):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "allowed 58.44.8.32\n", "")
+    def run(cmd, input, capture_output, timeout):
+        calls.append((cmd, input))
+        return subprocess.CompletedProcess(cmd, 0, b"allowed 58.44.8.32\n", b"")
 
-    monkeypatch.setattr(service_access.subprocess, "run", run)
+    monkeypatch.setattr(monitor_host.subprocess, "run", run)
     monkeypatch.setattr(sys, "argv", ["service-access"])
     assert service_access.main() == 0
-    (cmd,) = calls
-    assert cmd[:4] == ["ssh", "-o", "BatchMode=yes", "firecrawl"]
-    assert cmd[4:7] == ["powershell", "-NoProfile", "-EncodedCommand"]
-    assert base64.b64decode(cmd[7]).decode("utf-16-le") == server_script()
+    ((cmd, stdin),) = calls
+    assert cmd[0] == "ssh" and cmd[-2] == "firecrawl"
+    # 主机的终端防护会结束带 -EncodedCommand 的 PowerShell：脚本编码成一行经标准输入送入，远程解码后执行
+    assert cmd[-1] == monitor_host.POWERSHELL_STDIN and "EncodedCommand" not in cmd[-1]
+    line = stdin.decode()
+    assert line.count("\n") == 1 and line.startswith("Invoke-Expression ")
+    encoded = line.split("FromBase64String('")[1].split("')")[0]
+    assert base64.b64decode(encoded).decode() == server_script()
     assert "allowed 58.44.8.32" in capsys.readouterr().out

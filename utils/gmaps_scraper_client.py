@@ -6,15 +6,18 @@ import io
 import json
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 import requests
 
+from utils.gmaps_scraper_host import ScraperHost
 from utils.service_endpoints import GMAPS_URL
 
 DEFAULT_KEYWORD_TEMPLATES = ("med spa in {city}, {state}", "aesthetic clinic in {city}, {state}", "botox in {city}, {state}")
 # scraper 运行在监控服务器上，地址见 utils.service_endpoints
 GMAPS_SCRAPER_URL = GMAPS_URL
+STALL_GRACE_S = 60
 _STATE_ZIP = re.compile(r",\s*([A-Z]{2})\s+\d{5}")
 
 
@@ -68,8 +71,14 @@ def parse_csv(text: str) -> List[Dict[str, str]]:
     return list(csv.DictReader(io.StringIO(text, newline="")))
 
 
+def _created(job: Mapping[str, Any]) -> datetime:
+    return datetime.fromisoformat(str(job["Date"]).replace("Z", "+00:00"))
+
+
 class GmapsClient:
-    def __init__(self, base_url: str, *, proxies: Sequence[str] = (), session: Optional[requests.Session] = None):
+    def __init__(self, base_url: str, *, proxies: Sequence[str] = (), session: Optional[requests.Session] = None,
+                 host: Optional[ScraperHost] = None):
+        self.host = host or ScraperHost()
         self.base_url = base_url.rstrip("/") + "/api/v1"
         self.proxies = list(proxies)
         self.session = session or requests.Session()
@@ -88,19 +97,38 @@ class GmapsClient:
         response.raise_for_status()
         return response.json()["id"]
 
-    def wait(self, job_id: str, *, timeout: float = 1800, poll: float = 20) -> None:
+    def jobs(self) -> List[Dict[str, Any]]:
+        response = self.session.get(f"{self.base_url}/jobs", timeout=30)
+        response.raise_for_status()
+        return response.json()
+
+    def wait(self, job_id: str, *, created: datetime, timeout: float = 1800, poll: float = 20) -> str:
+        """等到任务结束，返回 "ok"；任务已抓完却卡在 working（见 utils.gmaps_scraper_host）时返回 "stalled"。"""
         deadline = time.monotonic() + timeout
+        exited_seen: Optional[tuple[datetime, float]] = None
         while True:
             response = self.session.get(f"{self.base_url}/jobs/{job_id}", timeout=30)
             response.raise_for_status()
             status = str(response.json().get("Status") or "").lower()
             if status == "ok":
-                return
+                return "ok"
             if status == "failed":
                 raise GmapsJobError(f"job {job_id} failed")
+            if status == "working":
+                message, at = self.host.last_lifecycle()
+                # 任务开始后 scrapemate 已退出，相隔至少 STALL_GRACE_S 的两次检查仍是同一条退出记录：正常任务退出后一秒内即为 ok
+                if message == "scrapemate exited" and at > created:
+                    if exited_seen and exited_seen[0] == at and time.monotonic() - exited_seen[1] >= STALL_GRACE_S:
+                        return "stalled"
+                    if not exited_seen or exited_seen[0] != at:
+                        exited_seen = (at, time.monotonic())
             if time.monotonic() > deadline:
                 raise GmapsJobError(f"job {job_id} still {status!r} after {timeout}s")
             time.sleep(poll)
+
+    def delete(self, job_id: str) -> None:
+        response = self.session.delete(f"{self.base_url}/jobs/{job_id}", timeout=30)
+        response.raise_for_status()
 
     def download(self, job_id: str) -> str:
         response = self.session.get(f"{self.base_url}/jobs/{job_id}/download", timeout=120)
@@ -111,6 +139,19 @@ class GmapsClient:
     def discover(self, name: str, keywords: Sequence[str], **job_options: Any) -> List[Dict[str, Any]]:
         poll = job_options.pop("poll", 20)
         wait_timeout = job_options.pop("wait_timeout", 1800)
-        job_id = self.create_job(name, keywords, **job_options)
-        self.wait(job_id, timeout=wait_timeout, poll=poll)
-        return rows_to_places(parse_csv(self.download(job_id)))
+        # 上一次运行等待超时的同名任务仍在排队或运行时继续等待它：每次运行都新建任务会在队列里不断堆积。
+        # 超过自身 max_time 仍是 working 的任务已经停止（scraper 重启后状态不再变化），不再等待
+        now = datetime.now(timezone.utc)
+        unfinished = sorted((_created(job), job["ID"]) for job in self.jobs() if job["Name"] == name
+                            and list(job["Data"]["keywords"]) == list(keywords)
+                            and (str(job["Status"]).lower() == "pending"
+                                 or (str(job["Status"]).lower() == "working"
+                                     and now - _created(job) < timedelta(microseconds=job["Data"]["max_time"] / 1000))))
+        created, job_id = unfinished[0] if unfinished else (now, self.create_job(name, keywords, **job_options))
+        outcome = self.wait(job_id, created=created, timeout=wait_timeout, poll=poll)
+        places = rows_to_places(parse_csv(self.download(job_id)))
+        if outcome == "stalled":
+            # 卡住任务的 CSV 已完整；重启 scraper 结束卡住的进程、放开排队的任务，再删除这个不会再更新的任务
+            self.host.restart()
+            self.delete(job_id)
+        return places

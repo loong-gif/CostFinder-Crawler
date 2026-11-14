@@ -19,9 +19,9 @@ description: 当需要把新商家、新发现的促销页、会员页从发现�
 
 ### 1. 商家
 1. `select-city` 选城市，`discover-businesses --city ... --state ... --out <places.json>` 调用 Google Maps scraper。
-   - 按主题搜索发现诊所时：`topic-search --area ... --city ... --state <州> --places <places.json> --out-dir <目录>`（自托管 `/v1/search`），命中只在网站域名对上目标城市诊所时保留，产出 `register_places.json`、`seeds.json` 与精度报告。没对上诊所的站点由命令按"<域名主体> <第一个 --city>, <州>"在 Google Maps 逐个补查（结果存 `lookups.json`）并重新匹配，直至没有未补查的站点；scraper 不可达时命令自动建立并关闭 SSH 隧道。同一 `--out-dir` 再次运行时复用 `hits.json` 与 `lookups.json`，不重复搜索与补查。
+   - 按主题搜索发现诊所时：`topic-search --area ... --city ... --state <州> --places <places.json> --out-dir <目录>`（自托管 `/v1/search`），命中只在网站域名对上目标城市诊所时保留，产出 `register_places.json`、`seeds.json` 与精度报告。没对上诊所的站点由命令按"<域名主体> <第一个 --city>, <州>"在 Google Maps 逐个补查（结果存 `lookups.json`）并重新匹配，直至没有未补查的站点；scraper 不可达时命令自动建立并关闭 SSH 隧道。同一 `--out-dir` 再次运行时复用 `hits.json` 与 `lookups.json`，不重复搜索与补查。从主题搜索一直到服务关联的整套流程用一条命令 `scheduled-discovery topic --query ... --area ... --city ... --state <州>`，由服务器定时任务推进，各阶段 SQL 经待执行 SQL 入库（`docs/crawl_scheduling.md`）。
    - scraper 偶尔抓完后不写结果、任务停在 working 并阻塞后续任务：删除该任务（服务挂住时返回 500，重启服务后可删除），重启 `CostFinderGmapsScraper`（停止后等 10 秒再启动，首次启动常失败需再启动一次）。
-2. `register-businesses` 按两步写入 `master_business_info`。筛选线：review_count>=50、score>=4.0、有 website。同一网站在其他城市已有、还没有 Place ID 的商家时，按连锁分店不确定处理（ambiguous），不链接也不新建。
+2. `register-businesses` 按两步写入 `master_business_info`。筛选线：review_count>=50、score>=4.0、有 website；主题搜索批次不设评论数门槛。同一网站在其他城市已有、还没有 Place ID 的商家时，按连锁分店不确定处理（ambiguous），不链接也不新建。
 
 ### 2. 页面发现与渲染核验
 三个命令共用一个批次目录 `--batch-dir`（默认 `state/discovery`），文件位置由 `utils/discovery_batch.py` 确定，命令之间不传递文件。

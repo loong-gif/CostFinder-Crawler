@@ -43,6 +43,15 @@ def test_banner_repeated_with_footnote_spacing_counts_as_one_evidence_line() -> 
                                      "### Your First Botox Treatment Is $10 Per Unit‡‡"]
 
 
+def test_unit_bundle_price_for_toxin_is_valid_promotion() -> None:
+    # slatemedspa.com/botox-special：数量打包价，服务写作 TOXIN
+    lines = ["**Get your first 20 Units of TOXIN for $150 at NJ’s #1 Medspa**",
+             "$150 for first 20 units of Letybo in overall treatment."]
+    result = _offer("\n".join(lines), _html("".join(f"<p>{line.strip('*')}</p>" for line in lines)))
+    assert result.valid and result.kind == "promotion" and not result.needs_review
+    assert len(result.evidence) == 2
+
+
 def test_monthly_price_is_membership() -> None:
     md = "VIP Membership $99/month includes one facial"
     result = _offer(md, _html("<p>VIP Membership $99/month includes one facial</p>"), kind_hint="membership")

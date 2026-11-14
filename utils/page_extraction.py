@@ -64,11 +64,13 @@ def build_plan(pages: list[dict[str, Any]], *, scrapes: Mapping[str, Mapping[str
     promotion_pages: list[dict[str, Any]] = []
     membership_pages: list[dict[str, Any]] = []
     invalid_source_reviews: list[dict[str, Any]] = []
+    captured: list[str] = []
     for page in pages:
         row = scrapes.get(source_url_key(page["url"]))
         if row is None:
             (membership_pages if page["kind"] == "membership" else promotion_pages).append(page)
             continue
+        captured.append(row["updated_at"])
         evidence_key = comparison_key(_page_evidence(row))
         source_review = _source_review(page, row, llm=llm, cache_dir=cache_dir)
         try:
@@ -99,8 +101,11 @@ def build_plan(pages: list[dict[str, Any]], *, scrapes: Mapping[str, Mapping[str
     counts: dict[str, int] = defaultdict(int)
     for entry in entries:
         counts[f"{entry['kind']}:{entry['action']}"] += 1
+    # 最早的页面抓取时间：apply.sql 执行时按它核对证据时长
+    evidence_at = min(captured, key=lambda stamp: datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))) \
+        if captured else None
     return {"generated_at": datetime.now(timezone.utc).isoformat(), "visibility_manifest_sha256": manifest_sha256,
-            "pages": len(pages), "summary": dict(sorted(counts.items())), "entries": entries}
+            "evidence_at": evidence_at and str(evidence_at), "pages": len(pages), "summary": dict(sorted(counts.items())), "entries": entries}
 
 
 def _deactivate_removed(entries: list[dict[str, Any]], existing: Mapping[tuple[int, str], Mapping[str, Any]]
@@ -235,5 +240,8 @@ def render_apply(plan: Mapping[str, Any], manifest: Mapping[str, Any]) -> str:
     header = (f"extract-pages apply\nplan sha256 {plan_digest(plan)}\n"
               f"visibility manifest sha256 {plan['visibility_manifest_sha256']}\n"
               f"writes {json.dumps(dict(sorted(counts.items())))}")
+    if statements and plan["evidence_at"] is None:
+        raise RuntimeError("plan_without_evidence_time: writes need the page capture time")
     return do_block(statements, declare=["v_updated timestamptz", "v_inserted boolean", "v_business_id bigint",
-                                         "v_i int", "v_count bigint"], header=header)
+                                         "v_i int", "v_count bigint"], header=header,
+                    evidence_at=plan["evidence_at"] if statements else None)

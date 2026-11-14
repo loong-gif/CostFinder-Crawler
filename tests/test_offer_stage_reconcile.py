@@ -128,6 +128,19 @@ def test_new_unmapped_offer_is_planned_as_insert():
     assert [o["action"] for o in plan["offers"]] == ["insert"] and "status" not in plan
 
 
+def test_a_page_whose_offer_states_units_no_item_delivers_is_rejected_before_the_batch_gate():
+    raw = "Get your first 15 units of Tox for $150"
+    missing = llm_offer(raw, price_model="total", discount_price=150, items=[
+        {"item_name": "Tox", "service_name": "Botox", "quantity": None, "unit_price": None, "unit_type": None,
+         "service_area": None}])
+    plan = source_plan([existing_offer(100, raw)], {100: [existing_item(500, 100, "Tox")]},
+                       payload_offers=[missing], raw=raw)
+    assert plan["offers"] == []
+    assert [(r["reason"], r["units"]) for r in plan["rejected"]] == [("G_units_in_text_not_delivered", [15])]
+    # 没有写明固定数量的 offer 不受影响
+    assert [o["action"] for o in source_plan([], {})["offers"]] == ["insert"]
+
+
 def test_gift_only_source_plans_no_offers():
     raw = "Free gift with any visit"
     offer = llm_offer(raw, discount_price=None, price_model="total", items=[

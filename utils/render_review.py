@@ -6,7 +6,6 @@ rendered text. A page is confirmed only when its price or discount tokens appear
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 import time
 from pathlib import Path
@@ -14,9 +13,8 @@ from typing import Any, Dict, Iterable, List, Mapping
 
 import requests
 import snowballstemmer
-from PIL import Image
 
-from utils.paddle_ocr_markdown import ocr_lines
+from utils.paddle_ocr_markdown import ocr_lines, raster_png
 
 AMOUNT_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d{1,2})?")
 PERCENT_RE = re.compile(r"\d{1,3}(?:\.\d+)?\s?%")
@@ -90,6 +88,14 @@ STOPWORDS = frozenset(
     "the and for with your you our are any all per each from this that will can not but has have into onto "
     "its their they them who what when where which while also only more than then such may must get gets".split())
 TOKEN_RE = re.compile(r"\$\d+(?:\.\d+)?|\d+(?:\.\d+)?%|[a-z0-9]+")
+# 价格角色标签：商品卡片常只并排显示两个价格（「Sale / $59.00 / $89.00」，原价的删除线在抓取文本中丢失），
+# 改写时加上的「Original price」「Sale price」等标签不要求逐字出现在页面上
+PRICE_ROLE_WORDS = frozenset(STEMMER.stemWord(w) for w in
+                             "original regular price sale was now compare compared retail value list msrp".split())
+# 原价类标签另须角色成立：页面上该金额旁边紧挨着一个更低的金额（售价）
+ORIGINAL_ROLE_WORDS = frozenset(STEMMER.stemWord(w) for w in
+                                "original regular was compare compared retail value list msrp".split())
+PRICE_PAIR_DISTANCE = 4
 MIN_WINDOW_TOKENS = 80
 KEY_WORD_SHARE = 0.6
 
@@ -107,8 +113,29 @@ def _key_words(line: str) -> tuple[set, set]:
     """返回 (必须出现的数值, 全部关键词)。金额、百分比与数量（单位数、月数、次数）都是事实，必须全部出现。"""
     tokens = _tokens(line)
     required = {normalize_anchor(a) for a in claim_anchors(line)} | {t for t in tokens if t.isdigit()}
-    words = {t for t in tokens if t not in STOPWORDS and (len(t) > 2 or t.isdigit())}
+    priced = any(t.startswith("$") for t in tokens)
+    words = {t for t in tokens if t not in STOPWORDS and (len(t) > 2 or t.isdigit())
+             and not (priced and t in PRICE_ROLE_WORDS)}
     return required, words | required
+
+
+def _amount(token: str) -> float | None:
+    return float(token[1:]) if re.fullmatch(r"\$\d+(?:\.\d+)?", token) else None
+
+
+def _original_role_holds(clause: str, page: List[str]) -> bool:
+    """分句用原价类标签说明一个金额时，页面上该金额旁边（PRICE_PAIR_DISTANCE 个词以内）须有一个更低的金额。"""
+    tokens = _tokens(clause)
+    amounts = [value for value in map(_amount, tokens) if value is not None]
+    if len(amounts) != 1 or not ORIGINAL_ROLE_WORDS & set(tokens):
+        return True
+    for index, token in enumerate(page):
+        if _amount(token) != amounts[0]:
+            continue
+        nearby = page[max(0, index - PRICE_PAIR_DISTANCE):index + PRICE_PAIR_DISTANCE + 1]
+        if any((value := _amount(other)) is not None and value < amounts[0] for other in nearby):
+            return True
+    return False
 
 
 def claim_matches(claim: Mapping[str, Any], texts: Iterable[str]) -> bool:
@@ -149,6 +176,8 @@ def _name_matches(words: set, anchors: set, page: List[str]) -> bool:
 
 
 def _clause_matches(clause: str, page: List[str]) -> bool:
+    if not _original_role_holds(clause, page):
+        return False
     anchors, keys = _key_words(clause)
     width = max(MIN_WINDOW_TOKENS, 3 * len(keys))
     need = -(-int(KEY_WORD_SHARE * 100) * len(keys) // 100)
@@ -212,10 +241,7 @@ def ocr_image(url: str, image_dir: Path) -> Dict[str, str]:
         if content_type == "image/svg+xml" or not (content_type.startswith("image/")
                                                    or content_type in RASTER_CONTENT_TYPES):
             return {"url": url, "unavailable": f"not_raster_image:{content_type}"}
-        # OCR 服务只解码常见位图格式：GIF 等先转成 PNG
-        png = io.BytesIO()
-        Image.open(io.BytesIO(response.content)).convert("RGB").save(png, "PNG")
-        target.write_bytes(png.getvalue())
+        target.write_bytes(raster_png(response.content))
     return {"url": url, "text": "\n".join(ocr_lines(target.read_bytes()))}
 
 

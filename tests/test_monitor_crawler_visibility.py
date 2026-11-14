@@ -53,7 +53,7 @@ def test_clean_text_page_is_processed_and_planned_from_crawler_content_without_a
     assert [row["status"] for row in result["sources"]] == ["pending_sql"], result["sources"]
     assert QUOTE in received[0][1]["content"]
     assert json.loads(next(tmp_path.glob("sync/*/browser.json")).read_text())["visibility_source"] == CRAWLER_SOURCE
-    sql = Path(result["sources"][0]["sql_path"]).read_text()
+    [sql] = [Path(path).read_text() for path in result["sources"][0]["sql_paths"]]
     assert f"update public.promo_offer_master set discount_price = 300, offer_raw_text = '{QUOTE}' where id = 4;" in sql
     assert "update public.promo_offer_master set is_active = false where id = 6;" in sql
 

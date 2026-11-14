@@ -4,7 +4,8 @@ import subprocess
 
 import pytest
 
-from scripts.deploy_monitor_price_sync import BASE, monitor_launcher
+from utils.monitor_host import BASE
+from utils.monitor_launchers import monitor_launcher
 
 
 def _launcher(tmp_path, **kwargs) -> str:
@@ -55,6 +56,38 @@ def test_deploy_leaves_the_server_control_file_alone(monkeypatch):
     from scripts import deploy_monitor_price_sync as deploy
     sent = []
     monkeypatch.setattr(deploy, "remote_python", lambda code, **kwargs: sent.append(code) or "{}")
-    deploy.deploy("firecrawl", False)
+    deploy.deploy("firecrawl", False, "0" * 40)
     # 写入只生成待执行 SQL，部署不再暂停写入、不再改写 price_sync_control.json
     assert len(sent) == 1 and "price_sync_control" not in sent[0] and "write_enabled" not in sent[0]
+
+
+def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containers(tmp_path):
+    from scripts.deploy_monitor_price_sync import services_launcher
+    text = services_launcher().decode()
+    # 主机重启后 WSL1 留下的运行目录先清掉，dockerd 就绪后再启动 Firecrawl 与 CPA 的容器
+    start = text.index("if ! docker info")
+    assert start < text.index("rm -rf /var/run/docker.pid") < text.index("setsid dockerd")
+    assert text.index("setsid dockerd") < text.index("cd /home/loong/firecrawl && docker compose up -d")
+    assert "cd /home/loong/cliproxyapi && docker compose up -d" in text
+    # dockerd 已在运行时直接启动容器：用假的 docker 命令执行脚本
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    (bin_dir / "docker").write_text(f'#!/bin/sh\necho "$PWD $*" >> {calls}\n')
+    (bin_dir / "docker").chmod(0o755)
+    script = (text.replace(BASE, str(tmp_path)).replace("/home/loong/firecrawl", str(tmp_path))
+              .replace("/home/loong/cliproxyapi", str(tmp_path)))
+    subprocess.run(["sh", "-c", script], check=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, cwd=tmp_path)
+    assert calls.read_text().splitlines() == [f"{tmp_path} info", f"{tmp_path} compose up -d", f"{tmp_path} compose up -d",
+                                               f"{tmp_path} ps --format {{{{.Names}}}} {{{{.Status}}}}"]
+
+
+def test_scheduled_powershell_never_uses_encoded_commands(monkeypatch):
+    from scripts import deploy_monitor_price_sync as deploy
+    sent = []
+    monkeypatch.setattr(deploy, "remote_powershell", lambda script, **kwargs: sent.append(script) or "Ready")
+    deploy.ensure_console_session_task("firecrawl")
+    deploy.ensure_services_task("firecrawl")
+    assert all("EncodedCommand" not in script for script in sent)
+    assert "-Command \"$line = query session loong" in sent[0] and "-match ''\\s(\\d+)\\s+Disc''" in sent[0]
+    assert "-AtLogOn -User 'loong'" in sent[1] and "-u root -- /home/loong/costfinder_monitor/run_services.sh" in sent[1]

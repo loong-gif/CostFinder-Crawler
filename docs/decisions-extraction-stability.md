@@ -101,4 +101,4 @@
 simplicitylaser（商家 3100，`/collections/all`）与 smoothmd（商家 2932，`/collections/all-treatments`）的促销来源是整店商品目录，按标准流程处理：`recrawl-sources --business-id 3100 --business-id 2932` → `crawl` → `extract-pages plan`（`output/pipeline/extract_pages/20261109T112753Z/`）。
 
 - smoothmd：9 张带售价的卡片在 ego-lite 渲染中全部可见，计划为更新促销 957（`row_differs`）。
-- simplicitylaser：LLM 抽取的卡片写成「Original price: $89.00」，页面只有「Sale / $ 59.00 / $ 89.00」，措辞无法追溯，按规则拒绝本页（`no_validated_promotions`）；页面没有证明促销失效，库中已有的行保持不变。
+- simplicitylaser：页面商品卡片只并排显示「Sale / $ 59.00 / $ 89.00」，原价的删除线在抓取文本中丢失。追溯校验对带金额的内容行不要求「Original price」「Sale price」这类价格标签逐字出现；原价类标签要求该金额在页面上紧挨着一个更低的金额（`utils.render_review`）。27 张卡片通过追溯与渲染核验，计划为更新促销（`output/pipeline/extract_pages/20261111T052145Z/`）。

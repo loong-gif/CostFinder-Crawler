@@ -1,4 +1,6 @@
-from utils.topic_search import expand_queries, match_hits, run_topic_search, search_report
+import pytest
+
+from utils.topic_search import SearchUnavailable, expand_queries, match_hits, run_topic_search, search_report
 
 PLACES = [
     {"google_place_id": "a1", "name": "OU Beauty", "city": "Los Angeles", "website": "https://oubeauty.com/"},
@@ -49,12 +51,61 @@ def test_hits_are_kept_only_for_clinics_in_the_target_cities():
     assert [c["root"] for c in matched["unmatched"]] == ["carriespilatesplus.com", "vixenaesthetics.com"]
 
 
+def test_a_booking_platform_page_does_not_match_the_businesses_hosted_on_it():
+    tenants = [{"google_place_id": "g1", "name": "Dream Skin Studio", "city": "Irvine",
+                "website": "https://dss.glossgenius.com/"},
+               {"google_place_id": "g2", "name": "JUVU Beauty", "city": "Irvine", "website": "https://juvu.glossgenius.com/"}]
+    blog = {"query": "botox price", "url": "https://glossgenius.com/blog/botox-advertising", "title": "Blog",
+            "description": ""}
+    own = {"query": "botox price", "url": "https://juvu.glossgenius.com/specials", "title": "Specials",
+           "description": ""}
+    assert match_hits([blog], tenants, ["Irvine"])["clinics"] == []
+    clinics = match_hits([blog, own], tenants, ["Irvine"])["clinics"]
+    assert [p["google_place_id"] for c in clinics for p in c["places"]] == ["g2"]
+    assert [h["url"] for c in clinics for h in c["hits"]] == [own["url"]]
+
+
+def test_without_target_cities_clinics_in_any_city_match_but_non_clinics_do_not():
+    from utils.topic_search import lookup_keyword
+
+    places = [{"google_place_id": "s1", "name": "Swan Center", "city": "Atlanta", "website": "https://swancenteratlanta.com"},
+              {"google_place_id": "f1", "name": "FBI Denver", "city": "Loveland", "website": "https://www.fbi.gov/",
+               "category": "Federal government office"}]
+    hits = [{"query": "botox price", "url": "https://swancenteratlanta.com/specials", "title": "Specials", "description": ""},
+            {"query": "botox price", "url": "https://www.fbi.gov/news/botox-scam", "title": "Scam", "description": ""}]
+    matched = match_hits(hits, places, [])
+    assert [c["root"] for c in matched["clinics"]] == ["swancenteratlanta.com"]
+    assert [u["root"] for u in matched["unmatched"]] == ["fbi.gov"]
+    assert lookup_keyword("swancenteratlanta.com", None, None) == "swancenteratlanta"
+
+
 def test_report_measures_how_much_of_the_search_lands_on_target_clinics():
     report = search_report(HITS, match_hits(HITS, PLACES, CITIES))
     assert report["hits"] == 8 and report["clinic_hits"] == 3 and report["clinic_hit_rate"] == 0.375
     assert report["clinic_sites"] == 2 and report["clinic_places"] == 3
     assert report["promotion_page_candidates"] == 1
     assert report["out_of_area_sites"] == ["swancenteratlanta.com"] and report["unmatched_sites"] == 2
+
+
+def test_queries_without_an_area_are_searched_as_written():
+    assert expand_queries(["botox price", "botox specials"], []) == ["botox price", "botox specials"]
+    with pytest.raises(ValueError, match="need --area"):
+        expand_queries(["botox specials {area}"], [])
+
+
+def test_an_unavailable_search_backend_stops_the_search_instead_of_returning_no_hits():
+    def down(query, limit):
+        return []
+
+    with pytest.raises(SearchUnavailable):
+        run_topic_search(down, ["botox price"], limit=100, interval=0)
+
+    # 查询本身没有结果、探测查询有结果：确实没有命中，继续下一条
+    def no_hits_for_first(query, limit):
+        return [{"url": "https://wiki.example/"}] if query in ("wikipedia", "botox specials") else []
+
+    hits = run_topic_search(no_hits_for_first, ["botox price", "botox specials"], limit=100, interval=0)
+    assert [h["query"] for h in hits] == ["botox specials"]
 
 
 def test_search_runs_each_query_and_keeps_canonical_urls():

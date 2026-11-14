@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 
 from utils.data_quality_evidence import TABLES, _protected
@@ -119,7 +120,9 @@ def render_business(business_id, repairs, frozen, plan_label=""):
             f"unexpected_row_or_trigger_change: {table}"))
     statements.append(raise_if(f"exists ({BLANKET_CHECK_SQL})", "blanket_service_mapping"))
     header = f"data quality repair {plan_label}\nbusiness_id {business_id}\nrepairs {len(repairs)}"
-    return do_block(statements, declare=["v_count bigint"], header=header)
+    captured = [r["evidence_at"] for r in repairs if r["evidence_at"]]
+    evidence_at = min(captured, key=lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))) if captured else None
+    return do_block(statements, declare=["v_count bigint"], header=header, evidence_at=evidence_at)
 
 
 def render_audit(report, snapshot, state_dir: Path, protections: dict):

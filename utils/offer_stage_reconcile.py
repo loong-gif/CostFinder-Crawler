@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from utils.data_quality_evidence import _stated_fixed_units
 from utils.offer_stage_extract import _fingerprint, candidates_from_payload
 from utils.offer_stage_spec import NUMERIC_COLUMNS, PATCH_COLUMNS, SOURCE_SPEC, content_hash
 
@@ -212,6 +213,29 @@ def plan_source(table: str, row: dict[str, Any], payload: dict[str, Any] | None,
     # 内容为空（payload 为 None）或抽取为空时同样按 plan_offers 的规则处理：原文仍在内容中的旧 offer 保留，其余停用
     candidates, rejected = candidates_from_payload(payload, table, row, evidence) if payload is not None else ([], [])
     actions, kept = plan_offers(candidates, existing_offers, existing_items, valid_service_ids, evidence)
+    # 批次门禁 G 在执行时整份 SQL 回滚：写入前按同一规则检查，不满足时只拒绝这个页面，已有 offer 保持原样
+    violations = [{"reason": "G_units_in_text_not_delivered", "offer_raw_text": a["master"]["offer_raw_text"],
+                   "units": sorted(units)}
+                  for a in actions if a["action"] in ("insert", "update", "unchanged")
+                  if (units := units_not_delivered(a["master"], a["items"]))]
+    if violations:
+        actions, kept = [], []
+        rejected = rejected + violations
     result["offers"] = actions
     result["rejected"] = rejected + kept
     return result
+
+
+BUY_GET = re.compile(r"\bbuy\s+\d+\b.*\b(?:get|receive)\b", re.I | re.S)
+
+
+def units_not_delivered(master: dict[str, Any], items: list[dict[str, Any]]) -> set[int]:
+    """与批次门禁 G（utils.batch_gate_checks）相同：按总价计的 offer 写明固定数量（N units / sessions / syringes /
+    treatments，起购量、上限和剂量范围除外）时，必须有 item 交付这个数量；买 N 送 M 的 offer 没有单一交付数量。"""
+    if (master.get("price_model") or "total") != "total" or BUY_GET.search(master["offer_raw_text"]):
+        return set()
+    live = [item for item in items if item["action"] != "delete"]
+    if not any((item.get("delivered_units") or 1) == 1 for item in live):
+        return set()
+    stated = _stated_fixed_units(" ; ".join([master["offer_raw_text"], *(master.get("conditions") or [])]))
+    return stated - {item.get("delivered_units") for item in live}

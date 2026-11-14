@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from config.discovery_filters import MIN_REVIEW_COUNT
 from scripts.gmaps_discovery import discover_city, scraper_client
 from utils.city_selection import due_for_rediscovery
 from utils.crawl_schedule_state import city_key, load_state, save_state, schedule_lock
@@ -15,6 +16,7 @@ from utils.pending_sql import APPLIED_DIR_NAME, REJECTED_DIR_NAME, pending_dir
 from utils.pipeline_db import literal, validate_do_block, write_text
 from utils.pipeline_run import PROJECT_ROOT
 from utils.register_businesses import render_register
+from utils.topic_search_run import search_topic
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -56,7 +58,9 @@ def _prepare(batch: Path, record: dict) -> dict:
     touched = {str(row.get("google_place_id") or "").strip() for row in places}
     with schedule_lock():
         previous = load_state("candidates")
-        candidates, actions = classify_places(places, by_place, previous, now, unlinked_masters=master)
+        # 主题批次不设评论数门槛：搜索已经命中了这家诊所的网站
+        candidates, actions = classify_places(places, by_place, previous, now, unlinked_masters=master,
+                                              min_review_count=0 if record.get("topic") else MIN_REVIEW_COUNT)
     record["previous_candidates"] = {key: previous.get(key) for key in touched if key}
     record["candidates"] = {key: value for key, value in candidates.items() if key in touched}
     record["expected"] = {item["google_place_id"]: item.get("business_id")
@@ -68,7 +72,8 @@ def _prepare(batch: Path, record: dict) -> dict:
                                   for kind in ("insert", "promote") for item in actions[kind]}
     record["place_ids"] = sorted(touched - {""})
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    record["pending"] = f"{stamp}_city_registration.sql"
+    # 文件名以批次名开头：批次的全部 SQL 按前缀查到（batch_sql）
+    record["pending"] = f"{batch.name}_registration_{stamp}.sql"
     _write_json(batch / "ambiguous.json", actions["ambiguous"])
     write_text(batch / "registration.sql", _guarded_sql(actions, master))
     save_state("registration", record, batch)
@@ -95,22 +100,46 @@ def _finish(batch: Path, record: dict) -> dict:
         for key, value in record["candidates"].items():
             if candidates.get(key) not in (record["previous_candidates"].get(key), value):
                 raise RuntimeError(f"candidate_changed: {key}")
-        cities = load_state("cities")
-        entry = cities[city_key(record["city"], record["state"])]
-        observed_at = datetime.fromisoformat(record["observed_at"])
-        last_discovery = entry.get("last_discovery_at")
-        if last_discovery and datetime.fromisoformat(last_discovery) > observed_at:
-            raise RuntimeError(f"city_already_rediscovered: {record['city']}")
-        candidates.update(record["candidates"])
-        save_state("candidates", candidates)
-        entry["last_discovery_at"] = observed_at.isoformat()
-        entry["next_discovery_at"] = (observed_at + timedelta(days=int(entry["discovery_interval_days"]))).isoformat()
-        save_state("cities", cities)
+        if record.get("topic"):
+            # 主题批次只发现搜索命中的诊所，不算一次城市发现，不改变城市的发现时间
+            candidates.update(record["candidates"])
+            save_state("candidates", candidates)
+        else:
+            cities = load_state("cities")
+            entry = cities[city_key(record["city"], record["state"])]
+            observed_at = datetime.fromisoformat(record["observed_at"])
+            last_discovery = entry.get("last_discovery_at")
+            if last_discovery and datetime.fromisoformat(last_discovery) > observed_at:
+                raise RuntimeError(f"city_already_rediscovered: {record['city']}")
+            candidates.update(record["candidates"])
+            save_state("candidates", candidates)
+            entry["last_discovery_at"] = observed_at.isoformat()
+            entry["next_discovery_at"] = (observed_at + timedelta(days=int(entry["discovery_interval_days"]))).isoformat()
+            save_state("cities", cities)
     ids = sorted({by_place[key]["business_id"] for key in record["place_ids"] if key in by_place})
     record["business_ids"] = ids
     record["completed"] = True
     save_state("registration", record, batch)
     return {"status": "ready", "business_ids": ids}
+
+
+def _city_places(city: str, state: str) -> list[dict]:
+    args = argparse.Namespace(keyword=None, depth=1, max_time=900, wait_timeout=None)
+    return discover_city(scraper_client(), city, state, args)
+
+
+def _topic_places(batch: Path, record: dict) -> list[dict]:
+    """主题批次待注册的地点：各目标城市的 Google Maps 地点用于匹配搜索命中，只注册对上命中网站的诊所。
+    不限城市时没有城市地点，诊所全部来自按网站补查到的地点。"""
+    topic = record["topic"]
+    places = []
+    for city in topic["cities"]:
+        path = batch / "city_places" / f"{city}.json"
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(path, _city_places(city, topic["state"]))
+        places += json.loads(path.read_text(encoding="utf-8"))
+    return search_topic(batch / "topic", topic, places)["register"]
 
 
 def run_registration(batch: Path) -> dict:
@@ -130,8 +159,7 @@ def run_registration(batch: Path) -> dict:
         batch.mkdir(parents=True, exist_ok=True)
         save_state("registration", record, batch)
     if not (batch / "places.json").exists():
-        args = argparse.Namespace(keyword=None, depth=1, max_time=900, wait_timeout=None)
-        places = discover_city(scraper_client(), record["city"], record["state"], args)
+        places = _topic_places(batch, record) if record.get("topic") else _city_places(record["city"], record["state"])
         _write_json(batch / "places.json", places)
     root = pending_dir(PROJECT_ROOT / "state")
     if record.get("pending") and (root / APPLIED_DIR_NAME / record["pending"]).is_file():

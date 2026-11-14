@@ -72,6 +72,13 @@ def test_render_apply_requires_same_manifest_and_upserts_by_identity(tmp_path):
     assert text.index("raise exception 'stale_plan") < text.index("insert into public.clinic_promotions")
     assert "if v_inserted is distinct from true then raise exception" in text
     assert f"visibility manifest sha256 {plan['visibility_manifest_sha256']}" in text
+    # 执行时第一条语句核对页面抓取时间：超过证据时长即整体回滚
+    assert plan["evidence_at"] == "2026-10-29T00:00:00+00:00"
+    body = text.split("begin", 1)[1]
+    assert body.lstrip().startswith("if now() - '2026-10-29T00:00:00+00:00'::timestamptz > interval '24 hours' then "
+                                    "raise exception 'evidence_expired")
+    with pytest.raises(RuntimeError, match="plan_without_evidence_time"):
+        render_apply({**json.loads(json.dumps(plan)), "evidence_at": None}, manifest)
 
 
 def test_branches_sharing_a_page_each_get_a_promotion_written_in_one_loop(tmp_path):

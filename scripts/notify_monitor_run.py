@@ -31,7 +31,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--config", type=Path, help="monitor config; default: the queue of the state's database_snapshot.json")
-    parser.add_argument("--run-type", required=True, choices=["full_monitor", "failure_retry"])
+    parser.add_argument("--run-type", required=True, choices=["full_monitor", "failure_retry", "data_quality"])
     parser.add_argument("--started-at", required=True, help="ISO time the monitor run started")
     parser.add_argument("--exit-code", type=int, required=True)
     parser.add_argument("--log", type=Path, required=True)

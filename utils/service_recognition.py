@@ -149,8 +149,7 @@ class LlmServiceResolver:
             returned = sorted(entry["index"] for entry in results)
             if returned != sorted(request["index"] for request in batch):
                 raise RuntimeError(f"llm_index_mismatch: expected {[r['index'] for r in batch]}, got {returned}")
+            # 备用模型（经 CPA）不保证遵守枚举：原样返回，由调用方把枚举外的答案记为未关联
             for entry in results:
-                if entry["service_name"] not in self.enum_values + [LLM_NONE, LLM_MULTIPLE]:
-                    raise RuntimeError(f"llm_invalid_service_name: {entry['service_name']}")
                 answers[ids[entry["index"]]] = entry["service_name"]
         return answers

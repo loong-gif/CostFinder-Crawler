@@ -72,12 +72,16 @@ def traceable(line: Any, evidence: str) -> bool:
 
 
 def comparison_key(text: Any) -> str:
-    """原文比对键：逐行渲染 markdown 后合并空白、忽略大小写与删除线记号。
+    """原文比对键：逐行渲染 markdown 后合并空白、忽略大小写与删除线记号，弯引号统一为直引号。
 
     页面证据、LLM 引文与内容行都按同一规则逐行处理，跨行的 markdown 结构在两侧得到相同结果。
     """
     lines = (plain_line(line) for line in str(text or "").splitlines())
-    return " ".join(" ".join(lines).split()).replace("~~", "").casefold()
+    return " ".join(" ".join(lines).split()).replace("~~", "").translate(_STRAIGHT_QUOTES).casefold()
+
+
+# 页面原文常用弯引号，LLM 回答常改写为直引号
+_STRAIGHT_QUOTES = str.maketrans({"‘": "'", "’": "'", "ʼ": "'", "“": '"', "”": '"'})
 
 
 # 行末的脚注符号只是指向条款的标记，条款原文由 linked_terms 追加到卡片；LLM 时保留时去掉，统一删除

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
-from config.discovery_filters import CONSECUTIVE_PASSES_TO_PROMOTE, passes_filter
+from config.discovery_filters import CONSECUTIVE_PASSES_TO_PROMOTE, MIN_REVIEW_COUNT, passes_filter
 from utils.monitor_source_binding import address_key
 
 
@@ -69,6 +69,7 @@ def classify_places(
     candidates: Mapping[str, Mapping[str, Any]],
     now: datetime,
     unlinked_masters: Iterable[Mapping[str, Any]] = (),
+    min_review_count: int = MIN_REVIEW_COUNT,
 ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, Any]]]]:
     """Return (updated candidates, actions). Existing master rows are only refreshed, never demoted.
 
@@ -91,7 +92,7 @@ def classify_places(
         place_id = str(place.get("google_place_id") or "").strip()
         if not place_id:
             continue
-        passed = passes_filter(place)
+        passed = passes_filter(place, min_review_count)
         prior = updated.get(place_id)
         entry = dict(prior or {"first_seen_at": stamp, "consecutive_passes": 0, "promoted_business_id": None})
         entry.update(

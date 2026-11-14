@@ -128,6 +128,9 @@ def build_plan_from_rows(*, items: list[dict[str, Any]], offers: list[dict[str, 
                 decisions[index] = {"service_name": None, "basis": "unresolved", "reason": "llm_none"}
             elif answer == LLM_MULTIPLE:
                 decisions[index] = {"service_name": None, "basis": "unresolved", "reason": "llm_multiple_services"}
+            elif answer not in resolver.enum_values:
+                # 枚举外的服务名不写入：与 NONE 一样保持未关联，原因里留下模型的答案，后续由 relink 处理
+                decisions[index] = {"service_name": None, "basis": "unresolved", "reason": f"llm_outside_enum:{answer}"}
             else:
                 decisions[index] = {"service_name": answer, "basis": "llm", "reason": "llm"}
         for item in pending:

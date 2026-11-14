@@ -21,6 +21,9 @@ from utils.service_recognition import recognize_deterministic
 REEXTRACT_RULES = frozenset({"independent_options", "unsupported_quantity", "H_member_nonmember_regular",
                              "F_from_price_dropped", "blanket_scope_components", "missing_items",
                              "G_units_in_text_not_delivered"})
+# 补丁值来自页面复查结果的规则：补丁带上复查时间，执行时按它核对证据时长
+CAPTURE_REPAIRS = frozenset({"expired_campaign", "missing_benefits", "membership_page_gone", "membership_removed",
+                             "service_area_evidence"})
 
 
 def reextract_sources(queue: dict) -> dict[str, list[int]]:
@@ -68,8 +71,10 @@ def audit_snapshot(snapshot: dict, captures: dict | None = None, *, protections:
         if values and not protected:
             patch = {k: v for k, v in values.items() if row.get(k) != v}
             if patch:
+                ev = captures.get(source_key(url)) if rule in CAPTURE_REPAIRS else None
                 report["repairs"].append({**issue, "values": patch, "before": dict(row),
-                                           "source_kind": kind or "promotion"})
+                                           "source_kind": kind or "promotion",
+                                           "evidence_at": ev["captured_at"] if ev else None})
         elif url and not protected and route != "relink":
             key = (source_key(url), kind or "promotion", source.get("business_id"))
             entry = queued.setdefault(key, {"source_url": url, "source_kind": kind or "promotion",

@@ -10,6 +10,8 @@ const task = await taskSpace("costfinder deep render review " + (shard.name || "
 const page = task.page("p1");
 console.log("taskSpaceId", task.spaceId);
 
+const BROWSER_PROMPT = /browser permission prompt|prompt for \w+ has appeared/i;
+let browserPrompt = false;
 const results = [];
 for (const item of shard.items) {
   const rec = { url: item.url, business_id: item.business_id, checked_at: new Date().toISOString() };
@@ -162,9 +164,22 @@ for (const item of shard.items) {
     rec.result.texts = [...new Set([...rec.result.texts, ...revealed])];
   } catch (e) {
     rec.error = String(e && e.message ? e.message : e).slice(0, 300);
+    if (BROWSER_PROMPT.test(rec.error)) browserPrompt = true;
   }
   results.push(rec);
   await fs.writeFile(RR.out, JSON.stringify({ space: task.spaceId, shard: shard.name, results }, null, 1));
 }
-await task.finish({ keep: [] });
+// 浏览器自己的提示（权限请求等）只能由人处理：不关闭任务空间，交给用户；已记下的页面结果照常使用
+if (!browserPrompt) {
+  try {
+    await task.finish({ keep: [] });
+  } catch (e) {
+    if (!BROWSER_PROMPT.test(String(e && e.message ? e.message : e))) throw e;
+    browserPrompt = true;
+  }
+}
+if (browserPrompt) {
+  await task.handOff();
+  console.log("HANDED_OFF browser prompt", task.spaceId);
+}
 console.log("DONE", results.length);

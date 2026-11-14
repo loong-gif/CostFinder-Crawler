@@ -25,9 +25,9 @@ Firecrawl Monitor 同步例外见 `AGENTS.md` 与 `docs/monitor_price_sync.md`�
 2. 将 expected Offers 与当前 active Offers 做语义 diff，而不是只比较记录数量。
 3. 当前页面不再支持的 Offer 设为 inactive；支持的 Offer 更新或创建，并补齐同 Business 的 `clinic_services` 映射和原子 `promo_offer_items`。
 4. 不同服务价格、不同资格或不同优惠口径拆开；只有共同套餐总价下的组成服务放在同一 Offer。
-5. 只有所有应有 Offer 都已处理、每个 active Item 都解析到 Service、价格口径自洽时，才设 `is_offer_extracted=true`。
+5. `is_offer_extracted` 由数据库触发器根据关联 Offer 行是否存在派生；服务映射和价格完整性单独检查。
 
-能够明确同步的部分可以落库，但只要仍有泛服务范围、会员 qualifying service、图片上下文或其他无法可靠原子化的内容，保持 `is_offer_extracted=false` 并说明剩余边界。
+能够明确同步的部分可以落库；仍有泛服务范围、会员 qualifying service、图片上下文或其他无法可靠原子化的内容时，说明剩余边界。
 
 ## 历史与停用
 
@@ -43,6 +43,6 @@ Firecrawl Monitor 同步例外见 `AGENTS.md` 与 `docs/monitor_price_sync.md`�
 - unsupported 旧 Offer 已 inactive；
 - active Offer 无 unresolved Service；
 - 价格、条件和 Item scope 均由对应证据支持；
-- `is_offer_extracted` 准确表达完整或未完整状态。
+- `is_offer_extracted` 与关联 Offer 行是否存在一致。
 
 报告中逐个 Promotion 标注“完成、部分完成、停用或待人工时效判断”，不要把上游内容更新描述成完整下游同步。

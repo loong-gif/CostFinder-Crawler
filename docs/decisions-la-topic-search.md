@@ -41,7 +41,7 @@
 
 ## 依据现有规则作出的判定
 
-- Los Feliz（4443）的「St. Patrick's Day Sale」页面仍在线、没有年份，按 AGENTS.md 写入，活动日期为空，下架后由 monitor 停用。
+- Los Feliz（4443）的「St. Patrick's Day Sale」页面当时仍在线，活动日期记录为空；当前规则对无年份的明确日期采用观察当年，无法辨读的日期保存 NULL。
 - LaserAway 洛杉矶三家分店（4439–4441）的来源页面是 `/savings` 与 `/bundles/laser-hair-removal-specials`。
 - Le Rêve（4442）重复的 New Client BOTOX 卡片合并为一条 offer。
 - batch-gate 检查条件（`utils/batch_gate_checks.py`）直接排除以下情形，不逐条登记：

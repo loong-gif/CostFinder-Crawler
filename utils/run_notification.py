@@ -15,7 +15,7 @@ import requests
 from utils.monitor_remediation_policy import REMOVAL_DAYS, classify
 
 FEISHU_API = "https://open.feishu.cn/open-apis"
-RUN_NAMES = {"full_monitor": "每日监控", "failure_retry": "失败重试", "event_processing": "事件处理"}
+RUN_NAMES = {"full_monitor": "每日监控", "failure_retry": "失败重试", "event_processing": "事件处理", "data_quality": "数据质量审计"}
 MAX_LISTED = 5
 MAX_HUMAN_LISTED = 2
 PACIFIC = ZoneInfo("America/Los_Angeles")

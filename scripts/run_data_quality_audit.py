@@ -31,7 +31,8 @@ def load_captures(root):
         try:
             browser = read_json(path)
             evidence = read_json(path.parent / "evidence.json", {})
-            coverage = browser.get("breakpoint_coverage", {})
+            # 由早期核验记录拼出的证据没有宽度覆盖，字段值为 null
+            coverage = browser.get("breakpoint_coverage") or {}
             screens_exist = bool(coverage) and all(Path(v.get("screenshot_path", "__missing__")).is_file() for v in coverage.values())
             image_done = not browser.get("image_review_required") or evidence.get("image_review_complete") is True
             url = browser.get("url") or evidence.get("url")

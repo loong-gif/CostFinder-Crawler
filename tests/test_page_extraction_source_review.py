@@ -84,6 +84,18 @@ def test_cached_los_angeles_cards_with_the_same_price_keep_their_service_names()
     assert _pair_with_source_cards(fixture["blocks"], fixture["promotion_quotes"]) == ([0, 1], {0, 1})
 
 
+def test_curly_and_straight_apostrophes_pair_the_same_card():
+    from utils.page_extraction_source_review import _pair_with_source_cards
+
+    # slatemedspa.com/botox-special：页面与复核引文用 ’，抽取写成 '；同价 $150 的卡片只能按标题配对
+    terms = "New clients only. Limit one voucher per patient."
+    quotes = [{"title": "CROW’S FEET", "lines": ["$150 for first 20 units in overall treatment.", terms]},
+              {"title": "BROW LIFT", "lines": ["$150 for first 20 units in overall treatment.", terms]}]
+    blocks = [["CROW'S FEET", "$150 for first 20 units in overall treatment", "New clients only"],
+              ["BROW LIFT", "$150 for first 20 units in overall treatment", "New clients only"]]
+    assert _pair_with_source_cards(blocks, quotes) == ([0, 1], {0, 1})
+
+
 def test_cached_alchemy43_rf_cards_with_different_content_are_not_merged():
     from utils.page_extraction_source_review import _pair_with_source_cards
 

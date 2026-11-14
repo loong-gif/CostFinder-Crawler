@@ -53,3 +53,8 @@ def test_same_benefit_in_different_membership_plans_is_not_a_duplicate():
 
 def test_buy_get_offers_share_their_quantity_and_are_not_undelivered_packs():
     assert r"\mbuy\s+\d+" in CHECKS["G_units_in_text_not_delivered"]
+
+
+def test_unit_ranges_are_dosing_guidance_and_not_undelivered_packs():
+    # 与 utils.data_quality_evidence._QUALIFIED_UNITS 相同：「15-30 units」是剂量范围
+    assert r"|\d+\s*(-|–|to)\s*\d+\s*(units?|sessions?|syringes?|treatments?)" in CHECKS["G_units_in_text_not_delivered"]

@@ -13,7 +13,7 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 
 from utils.ocr_rows import rows_from_detections
-from utils.paddle_ocr_markdown import OCR_SERVICE_URL, image_urls_from_markdown, ocr_lines
+from utils.paddle_ocr_markdown import OCR_SERVICE_URL, build_markdown_ocr, image_urls_from_markdown, ocr_lines
 from utils.rendered_visibility_gate import filter_visible_membership_benefits
 from utils.visibility_manifest import build_manifest, build_shard
 
@@ -84,6 +84,19 @@ def test_boxes_on_one_row_merge_into_one_line_and_rows_read_top_to_bottom():
 def test_service_and_price_on_one_image_row_stay_on_one_ocr_line():
     lines = ocr_lines(_png(_image([[(40, "Botox"), (800, "$12/unit")]])))
     assert "Botox $12/unit" in lines
+
+
+@requires_ocr_service
+def test_crawl_ocr_reads_gif_images_and_records_non_images_without_stopping(tmp_path):
+    _image([[(40, "Botox $11/unit")]]).save(tmp_path / "special.gif")
+    (tmp_path / "chart.jpg").write_text("<html><body>Not found</body></html>")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(tmp_path)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    markdown, meta = build_markdown_ocr([f"{base}/chart.jpg", f"{base}/special.gif"])
+    server.shutdown()
+    assert "Botox $11/unit" in markdown
+    assert meta[0]["error"] == "not_raster_image" and meta[1]["n_lines"] >= 1
 
 
 @requires_ocr_service

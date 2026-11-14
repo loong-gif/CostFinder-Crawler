@@ -36,7 +36,7 @@ active 数据至少满足：
 - `per_unit` Item 有与 Offer 口径一致的 `unit_price`；
 - Item 与 Service 不跨 Business、不名称错配、不在同一 Offer 内重复映射。
 
-`is_offer_extracted=true` 表示来源、Offer、Service 映射和原子 Items 已完成，而不是“模型已经运行”。部分可抽取、范围仍含糊或存在 unresolved Item 时保持 false。
+`is_offer_extracted` 由数据库触发器根据关联 Offer 行是否存在派生，与 Service 映射和 Item 是否完整无关；完整性通过质量检查单独判断。
 
 并发写入真实存在时，单次清理不算修复。沿实际写入顺序把已确认的不变量放到共享写入边界；例如既拦截 unresolved Item 写入，也拦截随后把 master 重新激活的路径。不要为未发生的并发或输入添加额外防御层。
 

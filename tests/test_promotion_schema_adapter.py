@@ -28,6 +28,7 @@ def test_build_client_from_env_prefers_gemini_for_gemini_model(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "gemini-3.1-flash-lite")
     monkeypatch.setenv("LLM_API_KEY", "test-key")
     monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("CPA_API_KEY", raising=False)
 
     from utils.offer_extraction_llm import GeminiNativeClient, build_client_from_env
 

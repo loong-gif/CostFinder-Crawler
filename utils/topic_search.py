@@ -10,19 +10,32 @@ from collections import defaultdict
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
+from utils.discovery_search import SearchHealth
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
 from utils.promo_page_discovery import is_aggregator, registrable_root, search_candidates
 
-DEFAULT_QUERY_TEMPLATES = ("botox specials {area}", "botox promotion {area} med spa", "botox $ per unit special {area}")
+# 默认查询不带地区：只搜 botox 价格与促销，命中按网站归到目标城市的诊所（模板里写 {area} 时按 --area 展开）
+DEFAULT_QUERY_TEMPLATES = ("botox price", "botox specials", "botox promotion")
+
+
+class SearchUnavailable(RuntimeError):
+    pass
 # Google Maps 类别明显不是医美诊所的地点：同域名的命中不算诊所（例如普拉提馆、理发店、公司总部）
 NON_CLINIC_CATEGORIES = frozenset({
     "physical fitness program", "gym", "yoga studio", "pilates studio", "hair salon", "barber shop", "nail salon",
-    "corporate office", "software company", "marketing agency", "pharmacy",
+    "corporate office", "software company", "marketing agency", "internet marketing service", "pharmacy",
+    "federal government office", "government office", "hospital", "medical center", "dentist", "dental clinic",
 })
 
 
 def expand_queries(templates: Iterable[str], areas: Iterable[str]) -> list[str]:
-    return [template.format(area=area) for area in areas for template in templates]
+    templates, areas = list(templates), list(areas)
+    if not areas:
+        with_area = [template for template in templates if "{area}" in template]
+        if with_area:
+            raise ValueError(f"query templates need --area: {with_area}")
+        return templates
+    return list(dict.fromkeys(template.format(area=area) for area in areas for template in templates))
 
 
 def site_root(url: str) -> str:
@@ -32,17 +45,38 @@ def site_root(url: str) -> str:
 
 def run_topic_search(search: Callable[[str, int], list[Mapping[str, Any]]], queries: Iterable[str], *,
                      limit: int, interval: float) -> list[dict[str, str]]:
-    """逐条查询；interval 是两次查询之间的最短间隔（自托管搜索的上游引擎会限制连续请求）。"""
+    """逐条查询；interval 是两次查询之间的最短间隔（自托管搜索的上游引擎会限制连续请求）。
+
+    搜索服务不可用时自托管 Firecrawl 只返回空结果和一条 warning：某条查询没有结果时用探测查询区分，
+    探测查询也没有结果即抛出 SearchUnavailable，不把服务故障当作没有命中。"""
     hits: list[dict[str, str]] = []
     for index, query in enumerate(queries):
         if index:
             time.sleep(interval)
-        for row in search(query, limit):
+        rows = search(query, limit)
+        if not rows:
+            time.sleep(interval)
+            if not search(SearchHealth.CANARY, 5):
+                raise SearchUnavailable(f"search backend returned nothing for {query!r} and the canary query")
+        for row in rows:
             url = canonical_scrape_url(str(row.get("url") or ""))
             if url:
                 hits.append({"query": query, "url": url, "title": str(row.get("title") or ""),
                              "description": str(row.get("description") or "")})
     return hits
+
+
+def site_host(url: str) -> str:
+    host = (urlsplit(url if "://" in url else "https://" + url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def owned_hits(place: Mapping[str, Any], root: str, hits: list[Mapping[str, str]]) -> list[Mapping[str, str]]:
+    """地点网站是整个域名（例如 carriespilatesplus.com）时，域名下所有子域名的命中都属于它；
+    网站在子域名上（例如 dss.glossgenius.com，预约平台上的一家店）时只认同一子域名的命中，
+    平台自己的页面（glossgenius.com/blog）不能归到平台上的商家。"""
+    host = site_host(str(place["website"]))
+    return [hit for hit in hits if host == root or host == site_host(hit["url"])]
 
 
 def match_hits(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]],
@@ -61,24 +95,32 @@ def match_hits(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]],
             hits_by_root[root].append(hit)
     clinics, out_of_area, unmatched = [], [], []
     for root, root_hits in sorted(hits_by_root.items()):
-        local = [p for p in places_by_root.get(root, []) if str(p.get("city") or "").casefold() in wanted]
+        owners = [(place, owned) for place in places_by_root.get(root, [])
+                  if (owned := owned_hits(place, root, root_hits))]
+        # 没有目标城市时任何城市的诊所都算；没有城市的地点无法核对页面城市，不登记
+        local = [(place, owned) for place, owned in owners
+                 if (not wanted and str(place.get("city") or "").strip())
+                 or str(place.get("city") or "").casefold() in wanted]
         if local:
-            website = str(local[0]["website"])
-            candidates = search_candidates(website, root_hits, limit=50)
-            queries = {hit["url"]: hit["query"] for hit in root_hits}
-            clinics.append({"root": root, "website": website, "places": local, "hits": root_hits,
+            website = str(local[0][0]["website"])
+            local_hits = list({hit["url"]: hit for _, owned in local for hit in owned}.values())
+            candidates = search_candidates(website, local_hits, limit=50)
+            queries = {hit["url"]: hit["query"] for hit in local_hits}
+            clinics.append({"root": root, "website": website, "places": [place for place, _ in local],
+                            "hits": local_hits,
                             "candidates": [{**c, "query": queries.get(c["url"], "")} for c in candidates]})
-        elif places_by_root.get(root):
-            out_of_area.append({"root": root, "cities": sorted({str(p.get("city")) for p in places_by_root[root]}),
+        elif owners:
+            out_of_area.append({"root": root, "cities": sorted({str(place.get("city")) for place, _ in owners}),
                                 "hits": root_hits})
         else:
             unmatched.append({"root": root, "hits": root_hits})
     return {"clinics": clinics, "out_of_area": out_of_area, "unmatched": unmatched}
 
 
-def lookup_keyword(root: str, city: str, state: str) -> str:
-    """Google Maps 补查关键词：网站域名主体加城市与州。"""
-    return f"{root.split('.')[0]} {city}, {state}"
+def lookup_keyword(root: str, city: str | None, state: str | None) -> str:
+    """Google Maps 补查关键词：网站域名主体加城市与州；不限城市时只用域名主体。"""
+    name = root.split(".")[0]
+    return f"{name} {city}, {state}" if city else name
 
 
 def match_with_lookups(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]], cities: Iterable[str],

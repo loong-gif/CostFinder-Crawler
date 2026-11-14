@@ -4,6 +4,8 @@
 
 ## 待执行 SQL
 
+本机执行前不做人工审阅：内容核对全部在写库事务内完成（写前检查与证据时长，见下文）。
+
 服务器把每个通过门禁（图片证据、证据不超过 24 小时）的冻结计划渲染为一个
 DO 块，写入 `state/pending_sql/<UTC 时间戳>_<事件ID>.sql`，事件状态为 `pending_sql`。
 DO 块是一条语句，执行失败整体回滚，不存在部分写入：
@@ -18,6 +20,20 @@ DO 块是一条语句，执行失败整体回滚，不存在部分写入：
 
 价格总额遵循现有触发器：Master 折后总价按 `coalesce(delivered_units,1)` 除到 Item，
 固定数量不能再次除法；套餐只给总价时 Item 单位价为 NULL。
+
+### 执行时的证据时长
+
+依据页面内容的写入在 DO 块第一条语句核对证据时长（`pipeline_db.do_block(evidence_at=...)`）：执行时 `now()` 距页面抓取时间
+超过 24 小时即 raise `evidence_expired`，整体回滚，文件移入 `rejected/`。服务器断连期间积压的文件因此不会按过期证据写入。
+
+| 写入 | 证据时间 | 被拒后 |
+| --- | --- | --- |
+| monitor 价格同步 | 计划的 `prepared_at`（页面渲染后立即规划） | 事件回到 retryable，缓存计划超过 24 小时即重新渲染 |
+| extract-pages（定时发现 pages 阶段） | 计划内最早的抓取记录 `updated_at`（`plan["evidence_at"]`） | 批次回到 crawl 阶段重新抓取，再规划 |
+| quality 修复 | 依据页面复查的补丁（`CAPTURE_REPAIRS`）中最早的复查时间 | 下次复查按新证据重新生成 |
+
+extract-offers、link-services、activate、deactivate-expired 与商家注册只依据数据库内容或日期，before 快照核对已保证计划仍然成立，
+不核对证据时长。
 
 ### 本机无人值守执行
 
@@ -34,6 +50,10 @@ DO 块是一条语句，执行失败整体回滚，不存在部分写入：
    - 已执行检查：`admin_audit_log` 中已有同一文件（`target_id` 为相对路径）、同一内容（`details.sql_sha256`）的
      `pending_sql_applied` 记录时 raise `pending_sql_already_applied`，文件内容不再执行；
    - 文件本身：DO 块自行核对 before 快照、保护项与写后不变量，任一不符整体回滚；
+   - 写前检查（`utils.batch_gate_checks.write_gate_sql`）：对本事务改动的 offer（offer 或其 item 的 `created_at` /
+     `updated_at` 等于事务时间 `now()`）执行批次闸门 B–J，排除 `output/data_quality_state/data_quality/gate_retained.json`
+     登记的行；有违规即 raise `batch_gate_failed` 并附违规行，整个事务回滚。检查跑在真实触发器之后，结果与实际写入一致；
+     批次闸门 A（public 下的临时表）与一次写入无关，不在其中。`quality` 的 Python 规则不阻断写入，写入后照常生成复查队列；
    - 登记行：`admin_audit_log`（`admin_id` 为 `automated_data_repair`，`action` 为 `pending_sql_applied`）。
    文件含事务控制语句（`begin`/`commit`）时终止，因为登记行与写入必须在同一事务提交。
 4. 执行成功或已执行检查命中时登记已执行：先在服务器上把同一文件移入 `applied/`（已在 `applied/` 时不变），
@@ -55,7 +75,7 @@ DO 块是一条语句，执行失败整体回滚，不存在部分写入：
 `utils/pending_sql.py`（`mark_applied`、`mark_rejected`）。
 
 定时：`pending-sql --install-schedule` 把仓库中的 `config/launchd/com.costfinder.pending-sql-apply.plist` 复制到
-`~/Library/LaunchAgents/` 并加载，每小时第 50 分钟运行 `pending-sql --apply`，输出写入
+`~/Library/LaunchAgents/` 并加载，每 5 分钟运行 `pending-sql --apply`，输出写入
 `output/launchd/pending_sql_apply.log`。
 
 会话中仍可手动执行：`pending-sql` 拉取并列出每个文件的头部摘要，经 Supabase MCP `execute_sql` 执行后用

@@ -196,7 +196,7 @@ def _choice_parts(raw: str) -> tuple[list[str], str, str] | None:
             choices, prefix, suffix = raw[: money.start()].strip(" :"), "", raw[money.start() :].strip()
             choices = re.sub(r"^choose\s+(?:one\s*:\s*)?", "", choices, flags=re.I)
             choices = re.sub(r"(?:优惠价|特价)\s*$", "", choices, flags=re.I).strip()
-            connector = re.search(r"\s+(?:for|at|only|just|now)\s*$", choices, re.I)
+            connector = re.search(r"\s+(?:[–—-]\s+)?(?:for|at|only|just|now|as low as)\s*$", choices, re.I)
             if connector:
                 suffix = f"{connector.group().strip()} {suffix}"
                 choices = choices[: connector.start()].strip()
@@ -208,13 +208,30 @@ def _choice_parts(raw: str) -> tuple[list[str], str, str] | None:
     return parts, prefix, suffix
 
 
+# 同一部位的不同叫法：可选项全部落在同一组时才是一个部位，其余并列部位都是可选的购买选项
+_AREA_SYNONYMS = (frozenset({"lip flip", "smile lift"}), frozenset({"jaw", "masseter"}))
+
+
+def _same_area(parts: list[str]) -> bool:
+    def groups(part: str) -> set[int]:
+        words = f" {_text(part)} "
+        return {index for index, group in enumerate(_AREA_SYNONYMS) if any(f" {term} " in words for term in group)}
+
+    found = [groups(part) for part in parts]
+    return all(found) and bool(set.intersection(*found))
+
+
 def _areas_of_one_treatment(offer: Mapping[str, Any], parts: list[str]) -> bool:
-    """唯一的 item 填了部位、且名称包含全部可选项（如 "Shoulder/Trap TOX"）：同一治疗的多个部位，不是可选的多个 offer。"""
+    """同一治疗的一个部位，不是可选的多个 offer：唯一的 item 填了部位，且名称包含全部可选项（如 "Shoulder/Trap TOX"），
+    或部位包含全部可选项且它们是同一部位的不同叫法（部位 "lip flip or smile lift"）。LLM 标为互斥选项时一律拆分。"""
     items = offer.get("items") or []
-    if len(items) != 1 or not str(items[0].get("service_area") or "").strip():
+    area = str(items[0].get("service_area") or "").strip() if len(items) == 1 else ""
+    if not area or offer.get("purchase_type") == "independent_options":
         return False
-    label = _text(_item_label(items[0]))
-    return all(_text(part) in label for part in parts)
+    label, area = _text(_item_label(items[0])), _text(area)
+    if all(_text(part) in label for part in parts):
+        return True
+    return all(_text(part) in area for part in parts) and _same_area(parts)
 
 
 def offer_has_unsplit_or(raw: str, *, is_package: bool | None, item_count: int) -> bool:

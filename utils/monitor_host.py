@@ -16,6 +16,14 @@ PULL_BATCH_BYTES = 1_000_000
 # 监控主机（Windows OpenSSH）连续新建连接时握手常超时：同一批调用复用一条连接，空闲 5 分钟后关闭
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ControlMaster=auto",
                "-o", "ControlPath=~/.ssh/cm-%C", "-o", "ControlPersist=300"]
+# 远程 PowerShell 从标准输入逐行读命令。主机的终端防护会结束带 -EncodedCommand 的进程（ssh 退出码 255、没有输出），
+# [Console]::In.ReadToEnd() 收不到结束而挂起，逐行执行又会让多行语句静默失效：整段脚本编码成一行再解码执行
+POWERSHELL_STDIN = "powershell -NoProfile -NonInteractive -Command -"
+
+
+def powershell_stdin_line(script: str) -> bytes:
+    encoded = base64.b64encode(script.encode()).decode()
+    return f"Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')))\n".encode()
 
 
 def remote_python(code: str, *, stdin: bytes = b"", timeout: int = 60, host: str = HOST) -> str:
@@ -26,6 +34,21 @@ def remote_python(code: str, *, stdin: bytes = b"", timeout: int = 60, host: str
     if result.returncode:
         raise RuntimeError("remote_operation_failed:" + result.stderr.decode(errors="replace")[-300:])
     return result.stdout.decode()
+
+
+def remote_venv_python(code: str, *, timeout: int = 60, base: str = BASE, host: str = HOST) -> str:
+    """在部署目录用部署的 venv 执行 Python，可以导入项目模块。"""
+    wrapper = ("import subprocess,sys\n"
+               f"sys.exit(subprocess.run([{base + '/.venv/bin/python'!r},'-c',{code!r}],cwd={base!r}).returncode)\n")
+    return remote_python(wrapper, timeout=timeout, host=host)
+
+
+def remote_powershell(script: str, *, timeout: int = 120, host: str = HOST) -> str:
+    result = subprocess.run(["ssh", *SSH_OPTIONS, host, POWERSHELL_STDIN],
+                            input=powershell_stdin_line(script), capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError("remote_operation_failed:" + result.stderr.decode(errors="replace")[-300:])
+    return result.stdout.decode(errors="replace")
 
 
 def _remote_pending(base: str) -> str:

@@ -13,11 +13,8 @@
 	</array>
 	<key>WorkingDirectory</key>
 	<string>/Users/wyl/BrandRap/costfinder</string>
-	<key>StartCalendarInterval</key>
-	<dict>
-		<key>Minute</key>
-		<integer>50</integer>
-	</dict>
+	<key>StartInterval</key>
+	<integer>300</integer>
 	<key>StandardOutPath</key>
 	<string>/Users/wyl/BrandRap/costfinder/output/launchd/pending_sql_apply.log</string>
 	<key>StandardErrorPath</key>

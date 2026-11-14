@@ -56,6 +56,36 @@ def test_slash_between_areas_of_one_treatment_is_not_split():
     assert offers[0]["offer_raw_text"] == raw and offers[0]["items"][0]["item_name"] == "Shoulder/Trap TOX"
 
 
+def test_area_named_with_or_and_slash_in_service_area_is_not_split():
+    # slatemedspa.com/botox-promo：卡片标题是一个部位的两种叫法，价格前接 "– as low as"
+    for raw, area in (("LIP FLIP OR SMILE LIFT – as low as $10 Get $50 off your Botox treatment for lip flip or smile lift",
+                       "lip flip or smile lift"),
+                      ("JAW/MASSETER REDUCTION – as low as $430 Get $50 off your Botox treatment for jaw/masseter reduction",
+                       "jaw/masseter reduction")):
+        item = {"item_name": "Botox", "service_name": "Botox", "service_area": area}
+        offers, reviews = normalize_purchase_offers(
+            [_offer(raw, discount_price=None, discount_amount=50, items=[item])], raw)
+        assert not reviews and len(offers) == 1
+        assert offers[0]["offer_raw_text"] == raw and offers[0]["items"][0]["item_name"] == "Botox"
+        # LLM 标为互斥选项时仍按选项拆分
+        options, _ = normalize_purchase_offers(
+            [_offer(raw, discount_price=None, discount_amount=50, purchase_type="independent_options", items=[item])],
+            raw)
+        assert len(options) == 2
+
+
+def test_different_areas_listed_in_service_area_remain_purchase_options():
+    # 两个不同部位共用一个价格：即使唯一 item 的部位写成 "Lip Flip or Brow Lift"，也是两个可选的 offer
+    raw = "$99 Lip Flip or Brow Lift (regular $200)"
+    item = {"item_name": "Botox", "service_name": "Botox", "service_area": "Lip Flip or Brow Lift"}
+    for purchase_type in ("single", "independent_options"):
+        offers, reviews = normalize_purchase_offers(
+            [_offer(raw, regular_price=200, purchase_type=purchase_type, items=[item])], raw)
+        assert not reviews and len(offers) == 2
+        for offer, option, other in zip(offers, ("Lip Flip", "Brow Lift"), ("Brow Lift", "Lip Flip")):
+            assert option in offer["offer_raw_text"] and other not in offer["offer_raw_text"]
+
+
 def test_slash_between_brands_still_splits():
     raw = "Botox/Dysport $10/unit (regular $14)"
     offers, reviews = normalize_purchase_offers(

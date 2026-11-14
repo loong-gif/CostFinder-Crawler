@@ -24,7 +24,7 @@ def snapshot():
 def repair(data, **changes):
     return {"table": "promo_offer_master", "id": 1, "business_id": 7, "rule": "unsupported_price",
             "source_url": "https://clinic.example/specials", "before": deepcopy(data["offers"][0]),
-            "values": {"is_active": False}, **changes}
+            "values": {"is_active": False}, "evidence_at": None, **changes}
 
 
 def render(data, repairs, tmp_path, protections=None):
@@ -94,12 +94,16 @@ def test_catalog_scalar_patch_keeps_other_fields_and_plan_ids(tmp_path):
     data["memberships"] = [{"plan_id": 461, "business_id": 7, "membership_price": 120,
                             "benefits": None, "is_offer_extracted": False, "updated_at": STAMP}]
     patch = {"table": "clinic_memberships", "id": 461, "business_id": 7, "rule": "benefits",
-             "before": deepcopy(data["memberships"][0]), "values": {"benefits": ["10% off products"]}}
+             "before": deepcopy(data["memberships"][0]), "values": {"benefits": ["10% off products"]},
+             "evidence_at": "2026-11-12T08:00:00+00:00"}
     sql = sql_text(render(data, [patch], tmp_path))
     assert """update public.clinic_memberships set benefits = '["10% off products"]'::jsonb where plan_id = 461;""" in sql
     assert "membership_price = " not in sql.split("set constraints all immediate;")[0].split("update public.clinic_memberships")[1].split(";")[0]
     assert """(to_jsonb(t) -> 'benefits') = '["10% off products"]'::jsonb""" in sql
     assert "stale_plan: target_changed clinic_memberships 461" in sql
+    # 补丁值来自页面复查：执行时按复查时间核对证据时长
+    assert "now() - '2026-11-12T08:00:00+00:00'::timestamptz > interval '24 hours'" in sql
+    assert "evidence_expired" in sql
 
 
 def test_rendering_does_not_mutate_the_snapshot_or_the_report(tmp_path):
@@ -117,8 +121,10 @@ def test_repairs_of_one_business_share_one_block_and_businesses_get_separate_fil
     data["offers"].append({"id": 2, "business_id": 8, "promotion_id": 2, "membership_plan_id": None, "is_active": True,
                            "updated_at": STAMP})
     second = {"table": "promo_offer_master", "id": 2, "business_id": 8, "rule": "r", "values": {"is_active": False},
+              "evidence_at": None,
               "before": deepcopy(data["offers"][1])}
     item = {"table": "promo_offer_items", "id": 101, "business_id": 7, "rule": "r", "values": {"item_name": "Botox "},
+            "evidence_at": None,
             "before": deepcopy(data["items"][0])}
     result = render(data, [repair(data), item, second], tmp_path)
     assert [r["business_id"] for r in result["rendered"]] == [7, 8] and result["rendered"][0]["repairs"] == 2
@@ -150,7 +156,7 @@ def test_closure_of_a_promotion_repair_covers_children_and_the_rest_is_version_c
     data = snapshot()
     data["offers"].append({"id": 2, "business_id": 7, "promotion_id": None, "membership_plan_id": None,
                            "is_active": True, "updated_at": STAMP})
-    patch = {"table": "clinic_promotions", "id": 1, "business_id": 7, "values": {"is_active": False},
+    patch = {"table": "clinic_promotions", "id": 1, "business_id": 7, "values": {"is_active": False}, "evidence_at": None,
              "before": deepcopy(data["promotions"][0])}
     sql = render_business(7, [patch], scope(data, 7))
     offers = next(l for l in sql.splitlines() if "unexpected_row_or_trigger_change: promo_offer_master" in l)

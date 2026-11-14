@@ -6,11 +6,13 @@ from typing import Any
 
 from utils.monitor_price_writer_plan import normalize_source_url, WriterError
 
-# Thresholds ("minimum 40 units", "50+ units", "up to 4 treatments") are not delivered pack sizes.
+# Thresholds ("minimum 40 units", "50+ units", "up to 4 treatments") and dosing ranges ("15-30 units")
+# are not delivered pack sizes.
 _UNIT_WORDS = r"(?:units?|sessions?|syringes?|treatments?)"
 _QUALIFIED_UNITS = re.compile(r"(?:minimum|min\.?|at least|up to|maximum|max\.?)\s+(?:of\s+)?\d+"
                               rf"|\d+\s*\+|\d+\s*{_UNIT_WORDS}\s*(?:or more|minimum|min\.?|\+)"
-                              rf"|\d+[- ]?{_UNIT_WORDS}[- ]minimum", re.I)
+                              rf"|\d+[- ]?{_UNIT_WORDS}[- ]minimum"
+                              rf"|\d+\s*(?:-|–|to)\s*\d+\s*{_UNIT_WORDS}", re.I)
 _FIXED_UNITS = re.compile(r"\b([2-9]|[1-9]\d+)\s+(?:units|sessions|syringes|treatments)\b", re.I)
 
 TABLES = {

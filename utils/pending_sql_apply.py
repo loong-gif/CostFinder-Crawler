@@ -16,7 +16,9 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
 from pglast import ast, parse_sql
 
+from utils.batch_gate_checks import OUTPUT_STATE_DIR, RETAINED_FILE, write_gate_sql
 from utils.monitor_host import BASE, HOST, mark_applied_remote, mark_rejected_remote, pull_pending
+from utils.monitor_price_store import read_json
 from utils.pending_sql import list_pending, mark_applied, mark_rejected
 from utils.pipeline_run import PROJECT_ROOT
 
@@ -55,7 +57,8 @@ async def supabase_session(token: str, url: str = SUPABASE_MCP_URL) -> AsyncIter
 
 
 def guarded_sql(path: Path, root: Path) -> str:
-    """文件 SQL 前后加上已执行登记：已登记同一内容即 raise 并不执行；执行成功的同一事务写入登记行。"""
+    """文件 SQL 前后加上已执行登记：已登记同一内容即 raise 并不执行；文件之后执行写前 batch-gate 检查；
+    执行成功的同一事务写入登记行。"""
     name = Path(path).relative_to(root).as_posix()
     if not _NAME.match(name):
         raise ValueError(f"invalid_pending_sql_name: {name!r}")
@@ -66,9 +69,12 @@ def guarded_sql(path: Path, root: Path) -> str:
     digest = hashlib.sha256(text.encode()).hexdigest()
     match = (f"action = '{AUDIT_ACTION}' and target_type = '{AUDIT_TARGET}' and target_id = '{name}' "
              f"and details->>'sql_sha256' = '{digest}'")
+    retained = read_json(OUTPUT_STATE_DIR / RETAINED_FILE, {})
     return (f"do $applied$ begin if exists (select 1 from public.admin_audit_log where {match}) "
             f"then raise exception '{ALREADY_APPLIED}: {name}'; end if; end $applied$;\n"
             f"{text}\n;\n"
+            # 写前检查与写入同一事务：本事务改动的 offer 违反 batch-gate 即整体回滚
+            f"{write_gate_sql(retained)}"
             "insert into public.admin_audit_log (admin_id, action, target_type, target_id, details) values "
             f"('{AUDIT_ADMIN}', '{AUDIT_ACTION}', '{AUDIT_TARGET}', '{name}', "
             f"jsonb_build_object('sql_sha256', '{digest}'));\n")

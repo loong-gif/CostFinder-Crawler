@@ -40,12 +40,23 @@ def local_ssh(cmd, input=b"", capture_output=True, timeout=None):
     return REAL_RUN([sys.executable, "-c", code], input=input, capture_output=True, timeout=timeout)
 # 与生产 admin_audit_log 相同的列；prices 代表待执行 SQL 写入的业务表
 SCHEMA = """
-drop table if exists public.admin_audit_log, public.prices;
+drop table if exists public.admin_audit_log, public.prices, public.promo_offer_items, public.promo_offer_master,
+  public.clinic_services, public.clinic_promotions;
 create table public.admin_audit_log (id uuid primary key default gen_random_uuid(), admin_id text not null,
   admin_email text, action text not null, target_type text not null, target_id text, details jsonb,
   created_at timestamptz default now());
 create table public.prices (id int primary key, price int not null);
 insert into public.prices values (1, 100), (2, 200), (3, 300);
+create table public.clinic_promotions (promotion_id bigint primary key, promotion_content jsonb);
+create table public.clinic_services (service_id bigint primary key, service_name text);
+create table public.promo_offer_master (id bigint primary key, business_id bigint, promotion_id bigint,
+  membership_plan_id bigint, offer_raw_text text, conditions text[], price_model text, regular_price numeric,
+  discount_price numeric, discount_percent numeric, discount_amount numeric, is_package boolean,
+  is_membership_required boolean, is_active boolean, created_at timestamptz default now(),
+  updated_at timestamptz default now());
+create table public.promo_offer_items (offer_item_id bigint primary key, offer_id bigint, item_name text,
+  service_id bigint, delivered_units smallint, unit_price numeric, created_at timestamptz default now(),
+  updated_at timestamptz default now());
 """
 
 
@@ -116,7 +127,64 @@ def run(supabase, local, base):
 @pytest.fixture
 def host(tmp_path, monkeypatch):
     monkeypatch.setattr(monitor_host.subprocess, "run", local_ssh)
+    # 写前检查的保留登记读自本机数据质量目录：测试使用空目录
+    monkeypatch.setattr(apply, "OUTPUT_STATE_DIR", tmp_path / "data_quality_state")
     return server(tmp_path)
+
+
+def offer_sql(offer_id, text, *, price_model="total"):
+    """写入一条 active offer 与一个 item 的文件，形状同 extract-offers 的 DO 块。"""
+    return (f"do $pipeline$ begin\n  insert into public.promo_offer_master (id, offer_raw_text, price_model, "
+            f"discount_price, is_package, is_membership_required, is_active) values ({offer_id}, '{text}', "
+            f"'{price_model}', 99, false, false, true);\n  insert into public.promo_offer_items (offer_item_id, "
+            f"offer_id, item_name, delivered_units) values ({offer_id}0, {offer_id}, 'Facial', 1);\nend\n$pipeline$;\n")
+
+
+def offers(database):
+    return [row[0] for row in query(database, "select id from public.promo_offer_master order by id")]
+
+
+def test_offer_violating_the_batch_gate_is_rolled_back_and_rejected(tmp_path, host, supabase, database):
+    bad = remote_file(host, "evt1", offer_sql(1, "Facials from $99"))
+    good = remote_file(host, "evt2", offer_sql(2, "Facial $99", price_model="total"))
+    local = tmp_path / "pending_sql"
+    report = run(supabase, local, host)
+    assert report["applied"] == [local / good.name]
+    assert report["rejected"] == [(local / bad.name, "batch_gate_failed")]
+    error = (host / "state" / "pending_sql" / "rejected" / (bad.name + ".error.txt")).read_text()
+    assert "F_from_price_dropped" in error
+    # 违规文件整体回滚：offer、item 与登记行都没有写入
+    assert offers(database) == [2]
+    assert query(database, "select target_id from public.admin_audit_log") == [(good.name,)]
+
+
+def test_existing_violations_outside_the_file_do_not_block_it(tmp_path, host, supabase, database):
+    execute(database, "insert into public.promo_offer_master (id, offer_raw_text, price_model, discount_price, "
+                      "is_active, created_at, updated_at) values (5, 'Peels from $50', 'total', 50, true, "
+                      "now() - interval '2 days', now() - interval '2 days')")
+    path = remote_file(host, "evt1", offer_sql(2, "Facial $99"))
+    local = tmp_path / "pending_sql"
+    assert run(supabase, local, host)["applied"] == [local / path.name]
+    assert offers(database) == [2, 5]
+
+
+def test_retained_row_does_not_block_the_file(tmp_path, host, supabase, database):
+    retained = tmp_path / "data_quality_state" / "data_quality" / "gate_retained.json"
+    retained.parent.mkdir(parents=True)
+    retained.write_text(json.dumps({"F_from_price_dropped": {"1": "rendered page states one fixed price"}}))
+    path = remote_file(host, "evt1", offer_sql(1, "Facials from $99"))
+    local = tmp_path / "pending_sql"
+    assert run(supabase, local, host)["applied"] == [local / path.name]
+    assert offers(database) == [1]
+
+
+def test_expired_page_evidence_is_rejected_at_execution(tmp_path, host, supabase, database):
+    from utils.pipeline_db import do_block
+    old = remote_file(host, "evt1", do_block(["update public.prices set price = 1 where id = 1;"],
+                                              evidence_at="2026-01-01T00:00:00+00:00"))
+    local = tmp_path / "pending_sql"
+    report = run(supabase, local, host)
+    assert report["rejected"] == [(local / old.name, "evidence_expired")] and prices(database)[1] == 100
 
 
 def test_pulled_files_run_in_filename_order_and_are_marked_applied_on_both_sides(tmp_path, host, supabase, database):
@@ -295,7 +363,7 @@ def test_session_connects_directly_even_when_the_shell_sets_a_proxy(monkeypatch)
     assert received and received[0] == "Bearer token"
 
 
-def test_launchd_agent_runs_the_apply_hourly_at_minute_50_with_logs_in_the_repository():
+def test_launchd_agent_runs_the_apply_every_5_minutes_with_logs_in_the_repository():
     path = ROOT / "config" / "launchd" / f"{apply.LAUNCHD_LABEL}.plist"
     assert subprocess.run(["plutil", "-lint", str(path)], capture_output=True).returncode == 0
     agent = plistlib.loads(path.read_bytes())
@@ -303,7 +371,8 @@ def test_launchd_agent_runs_the_apply_hourly_at_minute_50_with_logs_in_the_repos
     assert agent["ProgramArguments"] == [str(ROOT / ".venv" / "bin" / "python3"),
                                          str(ROOT / "scripts" / "promo_pipeline.py"), "pending-sql", "--apply"]
     assert agent["WorkingDirectory"] == str(ROOT)
-    assert agent["StartCalendarInterval"] == {"Minute": 50}
+    assert agent["StartInterval"] == 300
+    assert "StartCalendarInterval" not in agent
     log_dir = ROOT / "output" / "launchd"
     assert agent["StandardOutPath"] == str(log_dir / "pending_sql_apply.log")
     assert agent["StandardErrorPath"] == str(log_dir / "pending_sql_apply.log")

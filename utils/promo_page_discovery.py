@@ -33,9 +33,12 @@ SALE_PRICE_RE = re.compile(
     r"(?:regular|original|compare[- ]at)\s+price.{0,40}\$\s?\d+.{0,60}\b(?:sale|now)\b", re.I)
 BOGO_RE = re.compile(r"\bbuy\s+\d+.{0,30}\bget\b|\bbogo\b|\b2\s?for\s?1\b", re.I)
 UNIT_PRICE_RE = re.compile(r"\$\s?\d+(?:\.\d{2})?\s?(?:/|per|each|a)\s?(?:unit|syringe|vial|session|treatment|area|month|mo|visit|"
-                           r"cc|ml|week|yr|year)|\b(?:starting|starts?|from|only|just)\s+(?:at\s+)?\$\s?\d+", re.I)
+                           r"cc|ml|week|yr|year)|\b(?:starting|starts?|from|only|just)\s+(?:at\s+)?\$\s?\d+|"
+                           # 数量打包价："20 Units of TOXIN for $150"、"$150 for first 20 units"
+                           r"\b\d+\s+units?\b[^$\n]{0,30}\bfor\s+(?:only\s+)?\$\s?\d+|"
+                           r"\$\s?\d+\s+for\s+(?:the\s+|your\s+)?(?:first\s+)?\d+\s+units?\b", re.I)
 MONTHLY_RE = re.compile(r"\$\s?\d+(?:\.\d{2})?\s?(?:/|per|a)\s?(?:month|mo)\b|\bmonthly\b.{0,40}\$\s?\d+|\$\s?\d+.{0,40}\bmonthly\b", re.I)
-SERVICE_RE = re.compile(r"botox|dysport|xeomin|jeuveau|filler|juvederm|restylane|laser|hydrafacial|facial|peel|microneedl|"
+SERVICE_RE = re.compile(r"botox|dysport|xeomin|jeuveau|daxxify|letybo|toxin|filler|juvederm|restylane|laser|hydrafacial|facial|peel|microneedl|"
                         r"coolsculpt|emsculpt|prp|vampire|hair removal|ipl|photofacial|weight|semaglutide|tirzepatide|"
                         r"massage|waxing|lip|sculptra|kybella|body contouring|iv therapy|vitamin", re.I)
 MIN_PLAUSIBLE_AMOUNT = 5

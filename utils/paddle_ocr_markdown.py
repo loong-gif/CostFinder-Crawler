@@ -1,12 +1,14 @@
 """Download relevant promotion and membership images and assemble OCR markdown."""
 from __future__ import annotations
 
+import io
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
 from markdown_it import MarkdownIt
+from PIL import Image, UnidentifiedImageError
 
 from utils.service_endpoints import OCR_URL
 
@@ -110,6 +112,13 @@ def ocr_lines(image_bytes: bytes, *, attempts: int = OCR_ATTEMPTS, backoff: floa
     return _ocr_request(image_bytes)
 
 
+def raster_png(data: bytes) -> bytes:
+    """OCR 服务只解码常见位图格式：图片（GIF、AVIF 等）统一转成 PNG 再识别；不是位图时抛出 UnidentifiedImageError。"""
+    png = io.BytesIO()
+    Image.open(io.BytesIO(data)).convert("RGB").save(png, "PNG")
+    return png.getvalue()
+
+
 def _ocr_request(image_bytes: bytes) -> list[str]:
     response = requests.post(f"{OCR_SERVICE_URL}/ocr", data=image_bytes, timeout=300,
                              headers={"Content-Type": "application/octet-stream"},
@@ -130,7 +139,13 @@ def build_markdown_ocr(image_urls: Sequence[str]) -> tuple[str, list[dict]]:
         except requests.RequestException as exc:
             meta.append({"url": url, "file": name, "error": str(exc)})
             continue
-        lines = ocr_lines(data)
+        try:
+            png = raster_png(data)
+        except UnidentifiedImageError:
+            # 链接返回的不是位图（SVG、网页等）：与下载失败一样记下原因，不提供 OCR 文字
+            meta.append({"url": url, "file": name, "bytes": len(data), "error": "not_raster_image"})
+            continue
+        lines = ocr_lines(png)
         meta.append({"url": url, "file": name, "bytes": len(data), "n_lines": len(lines), "engine": "paddleocr"})
         if not lines:
             continue

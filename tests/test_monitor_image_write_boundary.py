@@ -20,7 +20,7 @@ def test_shadow_keeps_parent_fields_and_image_siblings_while_text_price_updates(
     graph['services'].append({'service_id':97,'business_id':7,'service_name':'Dysport','service_area':None})
     raw=_offer(discount_price=400,offer_raw_text=_offer()['offer_raw_text'].replace('$350','$400'))
     evidence=_evidence([raw],complete=False,image_policy={'version':1,'depends_on_images':False,'hold_parent_fields':True})
-    plan=build_plan(SOURCE,graph,evidence,{})
+    plan={**build_plan(SOURCE,graph,evidence,{}),'prepared_at':now()}
     assert plan['status']=='ready'
     assert not any(op['table']=='clinic_promotions' for op in plan['operations'])
     sql=render_apply(plan,{})
@@ -62,9 +62,9 @@ def test_image_writes_are_on_by_default_and_only_an_explicit_switch_off_stops_th
 
 
 def test_text_plan_renders_pending_sql_without_any_control_file(tmp_path):
-    plan=rest_plan();plan['image_policy']={'depends_on_images':False};plan['event_id']='first'
+    plan={**rest_plan(),'prepared_at':now()};plan['image_policy']={'depends_on_images':False};plan['event_id']='first'
     receipt=render_pending(plan,{},tmp_path)
-    assert receipt['status']=='pending_sql' and Path(receipt['sql_path']).is_file()
+    assert receipt['status']=='pending_sql' and all(Path(path).is_file() for path in receipt['sql_paths'])
 
 
 def test_hidden_iframe_skips_subtree_and_query_failure_stays_partial():
@@ -183,11 +183,11 @@ def test_independent_text_offer_preserves_protected_image_sibling(tmp_path):
     data['offers'].append(sibling)
     item=deepcopy(data['items'][0]);item.update(offer_item_id=31,offer_id=21,item_name='Other')
     data['items'].append(item)
-    plan=rest_plan(data)
+    plan={**rest_plan(data),'prepared_at':now()}
     plan['image_policy']={'version':1,'depends_on_images':False,'hold_parent_fields':True}
     receipt=render_pending(plan,{'offer_ids':[21]},tmp_path)
     assert receipt['status']=='pending_sql',receipt
-    sql=Path(receipt['sql_path']).read_text()
+    [sql]=[Path(path).read_text() for path in receipt['sql_paths']]
     # The protected sibling and its item are snapshotted before and compared after the batch.
     assert "v_protected := " in sql and "raise exception 'protected_row_changed'" in sql
     assert "promo_offer_master where id = any('{21}'::bigint[])" in sql
