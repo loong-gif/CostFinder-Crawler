@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 
 from utils.clinic_services_search import PAGE_KIND_SCORES, url_path_score
 from utils.page_decisions import PRICING, SERVICE, url_kinds
+from utils.price_decisions import REGULAR, price_roles
 from utils.clinic_service_taxonomy import service_name_enum_hint
 from utils.offer_field_normalize import normalize_service_area
 
@@ -44,11 +45,6 @@ FALLBACK_EVIDENCE_PATTERNS = {
 }
 ALLOWED_UNITS = {"unit", "syringe", "vial", "session", "treatment", "area", "shot"}
 UNSPECIFIED_VALUES = {"", "n/a", "na", "none", "not applicable", "not specified", "unknown", "unspecified"}
-PROMOTIONAL_PRICE_TOKENS = re.compile(
-    r"\b(?:special|promo(?:tional)?|sale|discount|member(?:ship)?|new\s+(?:patient|client|guest)|"
-    r"first\s+(?:time|visit)|limited\s+time|save\s+|off\s+)\b|\b(?:from|starting\s+at)\b",
-    re.IGNORECASE,
-)
 PRICE_TOKEN = re.compile(r"\$\s*(\d+(?:\.\d{1,2})?)\b")
 UNIT_TOKEN = re.compile(r"\b(?:per|/)\s*(unit|units|syringe|vial|treatment|session|area|shot)\b", re.IGNORECASE)
 
@@ -71,20 +67,26 @@ def extract_rule_based_services(evidence: str) -> list[dict[str, Any]]:
 
     This is only a quota-outage fallback. It does not infer a price: a positive
     price must occur on the same evidence line as precisely one target entity,
-    and common promotional/from-price language is excluded.
+    and the decision model must judge it the clinic's regular price.
     """
-    services: dict[str, dict[str, Any]] = {}
+    lines = []
     for raw_line in re.split(r"[\r\n]+", evidence or ""):
         line = re.sub(r"\s+", " ", raw_line).strip()
         if not line or len(line) > 900:
             continue
         matches = [(name, pattern) for name, pattern in FALLBACK_EVIDENCE_PATTERNS.items() if pattern.search(line)]
-        unique = {name.casefold(): (name, pattern) for name, pattern in matches}
+        lines.append((line, {name.casefold(): (name, pattern) for name, pattern in matches}))
+    # A line listing multiple individual products with one price is ambiguous.
+    priced = [(line, float(match.group(1))) for line, unique in lines
+              if len(unique) == 1 and (match := PRICE_TOKEN.search(line))]
+    regular = {line for (line, _amount), role in zip(priced, price_roles([(line, amount, None) for line, amount in priced]))
+               if role == REGULAR}
+    services: dict[str, dict[str, Any]] = {}
+    for line, unique in lines:
         for canonical_name, _pattern in unique.values():
             price: float | None = None
             unit_type = None
-            # A line listing multiple individual products with one price is ambiguous.
-            if len(unique) == 1 and not PROMOTIONAL_PRICE_TOKENS.search(line):
+            if line in regular:
                 price_match = PRICE_TOKEN.search(line)
                 if price_match:
                     price = float(price_match.group(1))

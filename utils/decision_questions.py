@@ -128,8 +128,8 @@ def promo_price_question(text: str) -> dict[str, Any]:
                                              + _quoted("Offer text", text, None))}
 
 
-def answers(questions: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """一组问题合成请求（相同的问题只问一次），按输入顺序返回回答。"""
+def answers(questions: Sequence[dict[str, Any]], state: str = OFFER_STATE) -> list[dict[str, Any]]:
+    """同一状态文本的一组问题合成请求（相同的问题只问一次），按输入顺序返回回答。"""
     unique: dict[str, dict[str, Any]] = {}
     names = []
     for question in questions:
@@ -137,7 +137,7 @@ def answers(questions: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         unique.setdefault(name, question)
         names.append(name)
     keyed = {f"q{index}": name for index, name in enumerate(unique)}
-    replies = ask(OFFER_STATE, {key: unique[name] for key, name in keyed.items()}) if keyed else {}
+    replies = ask(state, {key: unique[name] for key, name in keyed.items()}) if keyed else {}
     by_name = {name: replies[key] for key, name in keyed.items()}
     return [by_name[name] for name in names]
 

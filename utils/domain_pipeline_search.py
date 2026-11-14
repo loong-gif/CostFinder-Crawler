@@ -143,22 +143,12 @@ def pick_primary_search_raw_id(search_raw_ids: dict[str, int]) -> int:
     return next(iter(search_raw_ids.values()))
 
 
-def pick_search_raw_id_for_scrape(source_url: str, search_raw_ids: dict[str, int]) -> int:
-    url = str(source_url or "").lower()
-    if "membership" in url:
-        for query, row_id in search_raw_ids.items():
-            if "membership" in query.lower():
-                return row_id
-    if any(token in url for token in ("botox", "dysport", "daxxify", "tox", "neurotoxin")):
-        for query, row_id in search_raw_ids.items():
-            q = query.lower()
-            if any(token in q for token in ("botox", "dysport", "daxxify", "injectable", "tox")):
-                return row_id
-    if any(token in url for token in ("special", "promo", "offer", "deal")):
-        for query, row_id in search_raw_ids.items():
-            if any(token in query.lower() for token in ("special", "promo", "offer", "deal")):
-                return row_id
-    return pick_primary_search_raw_id(search_raw_ids)
+def search_raw_id_for_url(source_url: str, search_raw_ids: dict[str, int],
+                          query_urls: dict[str, Sequence[str]]) -> int | None:
+    """抓取页面来自哪次搜索：结果中含有该页面（规范化网址相同）的第一个搜索的 raw id；没有搜索返回过它时为 None。"""
+    canon = canonical_scrape_url(source_url)
+    return next((search_raw_ids[query] for query, urls in query_urls.items()
+                 if query in search_raw_ids and canon in {canonical_scrape_url(url) for url in urls}), None)
 
 
 def pick_scrape_urls(pages: Sequence[SearchPage], domain: str) -> List[str]:
@@ -181,10 +171,16 @@ def scrape_and_persist(
     urls: Sequence[str],
     *,
     search_raw_ids: dict[str, int],
+    query_pages: dict[str, Sequence[SearchPage]],
 ) -> List[Dict[str, Any]]:
+    """抓取网址都选自搜索结果（pick_scrape_urls），每个抓取记录指向返回它的那次搜索。"""
     fc = get_firecrawl_client()
+    query_urls = {query: [page.url for page in pages] for query, pages in query_pages.items()}
     out: List[Dict[str, Any]] = []
     for url in urls:
+        search_raw_id = search_raw_id_for_url(url, search_raw_ids, query_urls)
+        if search_raw_id is None:
+            raise ValueError(f"scrape url not returned by any saved search: {url}")
         fp = scrape_request_fingerprint(url, only_main_content=True)
         try:
             md, body = scrape_page_markdown(fc, url)
@@ -193,7 +189,7 @@ def scrape_and_persist(
                 fp,
                 url,
                 body,
-                search_raw_id=pick_search_raw_id_for_scrape(url, search_raw_ids),
+                search_raw_id=search_raw_id,
                 success=True,
             )
             row = rows[0]
@@ -210,7 +206,7 @@ def scrape_and_persist(
                 fp,
                 url,
                 None,
-                search_raw_id=pick_search_raw_id_for_scrape(url, search_raw_ids),
+                search_raw_id=search_raw_id,
                 success=False,
                 error_message=str(exc),
             )

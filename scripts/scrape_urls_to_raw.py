@@ -17,7 +17,9 @@ from utils.linked_terms import collect_linked_terms
 from utils.raw_file_store import RawFileStore
 from utils.scrape_markdown import banner_offer_line, prepare_scrape_markdown, site_banner_blocks
 from utils.source_url import is_hub_url
-from utils.paddle_ocr_markdown import build_markdown_ocr, filter_promo_image_urls, image_urls_from_markdown
+from utils.paddle_ocr_markdown import (build_markdown_ocr, filter_promo_image_urls, image_urls_from_markdown,
+                                       promo_image_kinds)
+from utils.price_decisions import MEMBERSHIP_IMAGE
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -97,12 +99,10 @@ def main() -> int:
             payload["linked_terms"] = linked_terms
             print(f"linked terms {url}: {len(linked_terms)}")
         raw_images = data.get("images") or image_urls_from_markdown(markdown)
-        image_urls = filter_promo_image_urls([
-            str(image.get("url") or image.get("src") or "") if isinstance(image, dict) else str(image)
-            for image in raw_images
-        ])
-        membership_image = any(any(term in image.lower() for term in ("membership", "benefit", "plan"))
-                               for image in image_urls)
+        listed = [str(image.get("url") or image.get("src") or "") if isinstance(image, dict) else str(image)
+                  for image in raw_images]
+        image_urls = filter_promo_image_urls(listed)
+        membership_image = MEMBERSHIP_IMAGE in promo_image_kinds(listed).values()
         record = decisions_by_url[url]
         if record.get("kind") == "membership" or membership_image or record.get("ocr_required") is True:
             markdown_ocr, ocr_meta = build_markdown_ocr(image_urls) if image_urls else ("", [])

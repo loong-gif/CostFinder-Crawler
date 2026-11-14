@@ -18,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from utils.supabase_rest import SupabaseRestClient
 from utils.supabase_access import load_supabase_client
 from utils.domain_pipeline_persist import link_item_services
+from utils.domain_pipeline_search import search_raw_id_for_url
 from utils.domain_pipeline_report import build_actual_trace
 from utils.firecrawl_scrape_raw_db import save_scrape_response, scrape_request_fingerprint, scrape_response_to_row_fields
 from utils.scrape_markdown import prepare_scrape_markdown
@@ -252,24 +253,6 @@ def iter_search_entries(bundle: dict[str, Any]) -> list[tuple[str, list[dict[str
     return [(query, web_rows_from_search_payload(sr.get("response_json"))) for query in queries]
 
 
-def pick_search_raw_id_for_scrape(source_url: str, search_raw_ids: dict[str, int]) -> int:
-    url = str(source_url or "").lower()
-    if "membership" in url:
-        for query, row_id in search_raw_ids.items():
-            if "membership" in query.lower():
-                return row_id
-    if any(token in url for token in ("botox", "dysport", "daxxify", "tox", "neurotoxin")):
-        for query, row_id in search_raw_ids.items():
-            q = query.lower()
-            if any(token in q for token in ("botox", "dysport", "daxxify", "injectable", "tox")):
-                return row_id
-    if any(token in url for token in ("special", "promo", "offer", "deal")):
-        for query, row_id in search_raw_ids.items():
-            if any(token in query.lower() for token in ("special", "promo", "offer", "deal")):
-                return row_id
-    return next(iter(search_raw_ids.values()))
-
-
 def apply_bundle(bundle_path: Path, *, trace_out: Path | None = None) -> dict[str, Any]:
     os.environ.setdefault("ALLOW_SERVICE_ROLE_WRITES", "true")
     bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
@@ -290,6 +273,8 @@ def apply_bundle(bundle_path: Path, *, trace_out: Path | None = None) -> dict[st
     )
     membership_query = next((q for q in search_raw_ids if "membership" in q.lower()), None)
     search_raw_id = search_raw_ids.get(membership_query or next(iter(search_raw_ids)))
+    # 抓取记录指向结果中含有该页面的那次搜索；bundle 自带、没有出现在任何搜索结果中的页面指向主搜索记录
+    query_urls = {query: [str(row.get("url") or "") for row in rows] for query, rows in search_entries}
 
     scrape_rows: List[dict[str, Any]] = []
     for scrape in bundle.get("scrapes") or []:
@@ -303,7 +288,7 @@ def apply_bundle(bundle_path: Path, *, trace_out: Path | None = None) -> dict[st
             scrape_request_fingerprint(str(scrape["source_url"]), only_main_content=True),
             str(scrape["source_url"]),
             scrape_body(scrape),
-            search_raw_id=pick_search_raw_id_for_scrape(scrape["source_url"], search_raw_ids),
+            search_raw_id=search_raw_id_for_url(str(scrape["source_url"]), search_raw_ids, query_urls) or search_raw_id,
             success=True,
         )
         row = rows[0]

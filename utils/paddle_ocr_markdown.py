@@ -10,10 +10,9 @@ import requests
 from markdown_it import MarkdownIt
 from PIL import Image, UnidentifiedImageError
 
+from utils.price_decisions import OFFER_IMAGE_KINDS, OTHER_IMAGE, image_kinds
 from utils.service_endpoints import OCR_URL
 
-SKIP_IMG_KEYWORDS = ("icon", "logo", "svg", "widget", "spin", "avatar", "favicon", "emoji")
-PROMO_IMG_KEYWORDS = ("special", "promo", "offer", "deal", "discount", "sale", "banner", "flyer", "monthly", "fill", "membership", "benefit", "plan")
 _LAST_DOWNLOAD_SPEED = 0.0
 
 
@@ -21,30 +20,23 @@ def _image_name(url: str) -> str:
     return Path(urlparse(url).path).name or "image"
 
 
+def _uploaded_raster(url: str) -> bool:
+    """站点上传目录里的位图：文件名看不出内容时也做 OCR。"""
+    lower = url.lower()
+    return any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")) and (
+        "upload" in lower or "wixstatic.com/media" in lower)
+
+
+def promo_image_kinds(urls: Sequence[str]) -> dict[str, str]:
+    """去重后的图片网址 -> 决策模型按网址判断的图片种类（utils/price_decisions.IMAGE_KINDS），一次请求。"""
+    unique = list(dict.fromkeys(url for url in (str(raw or "").strip() for raw in urls) if url))
+    return dict(zip(unique, image_kinds([(None, url, None) for url in unique])))
+
+
 def filter_promo_image_urls(urls: Sequence[str]) -> list[str]:
-    picked: list[str] = []
-    for raw in urls:
-        url = str(raw or "").strip()
-        if not url:
-            continue
-        lower = url.lower()
-        if any(k in lower for k in SKIP_IMG_KEYWORDS):
-            continue
-        if any(k in lower for k in PROMO_IMG_KEYWORDS):
-            picked.append(url)
-            continue
-        if any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")) and (
-            "upload" in lower or "wixstatic.com/media" in lower
-        ):
-            picked.append(url)
-    seen: set[str] = set()
-    out: list[str] = []
-    for url in picked:
-        if url in seen:
-            continue
-        seen.add(url)
-        out.append(url)
-    return out
+    """要做 OCR 的图片：促销或会员图，以及文件名看不出内容的上传位图。"""
+    return [url for url, kind in promo_image_kinds(urls).items()
+            if kind in OFFER_IMAGE_KINDS or (kind == OTHER_IMAGE and _uploaded_raster(url))]
 
 
 def image_urls_from_markdown(markdown: str) -> list[str]:

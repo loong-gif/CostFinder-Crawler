@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
-from urllib.parse import urlsplit
+
+from utils.price_decisions import (
+    DEAL_ROLES,
+    FROM_OR_PACKAGE,
+    MARKET_AVERAGE,
+    NOT_PRICE,
+    REGULAR,
+    holds,
+    page_about_service_question,
+    price_roles,
+)
 
 # service_name -> alias regexes (first match wins among candidate lines)
 SERVICE_ALIASES: dict[str, list[str]] = {
@@ -26,16 +36,6 @@ SERVICE_ALIASES: dict[str, list[str]] = {
     ],
 }
 
-PROMO_RE = re.compile(
-    r"\b(member|membership|vip|special|promo|promotion|sale|discount|off\b|"
-    r"new\s*client|first\s*time|intro|flash|limited|coupon|deal)\b",
-    re.I,
-)
-REGULAR_HINT_RE = re.compile(
-    r"\b(regular|standard|menu|list\s*price|retail|non[- ]?member|"
-    r"original\s*price|everyday)\b",
-    re.I,
-)
 FROM_RE = re.compile(r"\bfrom\b", re.I)
 UNIT_HINT_RE = re.compile(
     r"\b(per\s+)?(unit|syringe|vial|area|treatment|session|ml|mg)\b", re.I
@@ -49,11 +49,6 @@ PRICE_RE = re.compile(
 RANGE_RE = re.compile(
     r"\$\s*(\d+(?:\.\d+)?)\s*[-–—to]+\s*\$?\s*(\d+(?:\.\d+)?)", re.I
 )
-NAV_NOISE_RE = re.compile(
-    r"^(skip to|search this|embedded files|cookie|privacy|terms|"
-    r"book now|call us|follow us|instagram|facebook)\b",
-    re.I,
-)
 
 
 @dataclass
@@ -61,11 +56,20 @@ class PriceHit:
     amount: Decimal
     line_idx: int
     line: str
-    is_promo: bool
     is_from: bool
     has_unit: bool
-    has_regular_hint: bool
     is_range: bool
+    # 价格行周围的文字（价格行本身没有写服务名时）与决策模型判断的价格角色（utils/price_decisions.PRICE_ROLES）
+    context: str = ""
+    role: str = ""
+
+    @property
+    def is_promo(self) -> bool:
+        return self.role in DEAL_ROLES
+
+    @property
+    def starting_price(self) -> bool:
+        return self.is_from or self.role == FROM_OR_PACKAGE
 
 
 @dataclass
@@ -118,38 +122,15 @@ def line_matches_service(line: str, service_name: str) -> bool:
     return False
 
 
-def classify_line(line: str) -> tuple[bool, bool, bool]:
-    is_promo = bool(PROMO_RE.search(line))
-    is_from = bool(FROM_RE.search(line))
-    has_regular = bool(REGULAR_HINT_RE.search(line))
-    return is_promo, is_from, has_regular
-
-
-def parse_price_hits_on_line(
-    line: str,
-    line_idx: int,
-    *,
-    is_promo: bool,
-    is_from: bool,
-    has_regular: bool,
-) -> list[PriceHit]:
+def parse_price_hits_on_line(line: str, line_idx: int, context: str = "") -> list[PriceHit]:
+    """行内的价格（区间取下限）；价格角色由 with_roles 判断。"""
     hits: list[PriceHit] = []
     for m in RANGE_RE.finditer(line):
         a, b = parse_decimal(m.group(1)), parse_decimal(m.group(2))
         if a is None or b is None:
             continue
-        hits.append(
-            PriceHit(
-                amount=a,
-                line_idx=line_idx,
-                line=line.strip(),
-                is_promo=is_promo,
-                is_from=True,
-                has_unit=bool(UNIT_HINT_RE.search(line)),
-                has_regular_hint=has_regular,
-                is_range=True,
-            )
-        )
+        hits.append(PriceHit(amount=a, line_idx=line_idx, line=line.strip(), is_from=True,
+                             has_unit=bool(UNIT_HINT_RE.search(line)), is_range=True, context=context))
     if hits:
         return hits
     for m in PRICE_RE.finditer(line):
@@ -158,64 +139,34 @@ def parse_price_hits_on_line(
             continue
         unit = (m.group(2) or "").lower()
         has_unit = bool(unit) or bool(UNIT_HINT_RE.search(line))
-        hits.append(
-            PriceHit(
-                amount=amt,
-                line_idx=line_idx,
-                line=line.strip(),
-                is_promo=is_promo and not has_regular,
-                is_from=is_from,
-                has_unit=has_unit,
-                has_regular_hint=has_regular,
-                is_range=False,
-            )
-        )
+        hits.append(PriceHit(amount=amt, line_idx=line_idx, line=line.strip(), is_from=bool(FROM_RE.search(line)),
+                             has_unit=has_unit, is_range=False, context=context))
     return hits
+
+
+def with_roles(hits: list[PriceHit]) -> list[PriceHit]:
+    """一次请求判断全部价格的角色；去掉市场均价与不是价格的命中。"""
+    roles = price_roles([(h.line, h.amount, h.context or None) for h in hits])
+    return [replace(h, role=role) for h, role in zip(hits, roles) if role not in (MARKET_AVERAGE, NOT_PRICE)]
 
 
 def extract_hits_from_line(line: str, line_idx: int, service_name: str) -> list[PriceHit]:
     if not line_matches_service(line, service_name):
         return []
-    is_promo, is_from, has_regular = classify_line(line)
-    return parse_price_hits_on_line(
-        line, line_idx, is_promo=is_promo, is_from=is_from, has_regular=has_regular
-    )
+    return parse_price_hits_on_line(line, line_idx)
 
 
 def page_implies_service(url: str, lines: list[str], service_name: str) -> bool:
-    """True when URL path or top heading clearly centers this service."""
-    path = urlsplit(url).path.lower()
-    for rx in service_alias_res(service_name):
-        # strip regex noise for crude path check
-        token = re.sub(r"[\\^$?*+\[\](){}.|]", "", rx.pattern)
-        token = token.replace("b", "").strip()
-        # use first literal-ish alias word
-    alias_words: list[str] = []
-    for raw in SERVICE_ALIASES.get(service_name, [service_name]):
-        # pick simple word tokens from alias patterns
-        alias_words.extend(re.findall(r"[a-zA-Z]{4,}", raw))
-    alias_words.append(service_name.lower().replace("é", "e"))
-    for w in alias_words:
-        w = w.lower()
-        if w and w in path.replace("-", "").replace("_", ""):
-            return True
-        if w and re.search(rf"/{re.escape(w)}\b", path):
-            return True
-    head = "\n".join(lines[:25])
-    return line_matches_service(head, service_name) and not any(
-        line_matches_service(head, other)
-        for other in SERVICE_ALIASES
-        if other != service_name and other not in ("Dermal Filler",)
-        and service_name not in ("Dermal Filler",)
-    )
+    """页面（URL 与开头的行）是否以这个服务为主。"""
+    return holds([page_about_service_question(url, [line for line in lines[:25] if line], service_name)])[0]
 
 
 def score_hit(h: PriceHit) -> tuple:
     """Higher is better for regular-price selection."""
     return (
         0 if h.is_promo else 1,
-        1 if h.has_regular_hint else 0,
-        0 if h.is_from else 1,
+        1 if h.role == REGULAR else 0,
+        0 if h.starting_price else 1,
         1 if h.has_unit else 0,
         0 if h.is_range else 1,
         # prefer typical tox unit prices over huge package totals when unit present

@@ -19,10 +19,9 @@ from utils.crawler_visibility_rules import (
 )
 from utils.crawler_visibility_sheets import parse_document
 from utils.crawler_visibility_values import VALUE_UNDECIDABLE, Box, compute_boxes
+from utils.price_decisions import OFFER_IMAGE_KINDS, image_kinds
 
 DESKTOP_WIDTH = 1440
-PROMO_IMAGE_HINT = re.compile(r"special|promo|offer|sale|deal|discount|off\b|%|\$\d|save|membership|package|"
-                              r"banner|coupon|limited", re.I)
 # 轮播组件在加载时由 JavaScript 重排、克隆和隐藏幻灯片，层叠计算回答不了它们的静止状态
 JS_WIDGET_CLASS = re.compile(r"(?:^|[-_])(?:swiper|slick|carousel|splide|flickity|glide|owl)(?:$|[-_])", re.I)
 # 滚动动画库在加载后由 JavaScript 先隐藏、进入视口时再显示内容
@@ -74,17 +73,26 @@ def _visible_text(soup, boxes: Dict[int, Box]) -> str:
     return re.sub(r"\s+", " ", " ".join(chunks)).strip()
 
 
+def _image_hint(element) -> Tuple[str, str, str]:
+    """图片的 (alt, 网址, title)；内嵌 data: 网址不含文件名，不作依据。"""
+    srcset = str(element.get("srcset", "")).strip()
+    url = str(element.get("src", "")).strip() or (srcset.split(",")[0].split()[0] if srcset else "")
+    url = "" if url.startswith("data:") else url
+    return str(element.get("alt", "")).strip(), url, str(element.get("title", "")).strip()
+
+
 def _markup_reasons(elements: List, boxes: Dict[int, Box]) -> Set[str]:
     reasons: Set[str] = set()
+    # 可见图片由决策模型按 alt、title 与网址判断是否是促销或会员图，一次请求
+    hints = [hint for element in elements if not boxes[id(element)].hidden and element.name in ("img", "source")
+             and any(hint := _image_hint(element))]
+    if OFFER_IMAGE_KINDS & set(image_kinds(hints)):
+        reasons.add("image_promo_candidate")
     for element in elements:
         box = boxes[id(element)]
         if box.hidden:
             continue
-        if element.name in ("img", "source"):
-            hint = " ".join(str(element.get(k, "")) for k in ("alt", "src", "srcset", "title"))
-            if PROMO_IMAGE_HINT.search(hint):
-                reasons.add("image_promo_candidate")
-        elif element.name in EMBEDDED_TAGS:
+        if element.name in EMBEDDED_TAGS:
             reasons.add("embedded_content")
         classes = element.get("class", [])
         if any(JS_WIDGET_CLASS.search(name) for name in classes):

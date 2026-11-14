@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Iterable
 
+from utils.price_decisions import REGULAR, price_roles
+
 CANONICAL_SERVICES = (
     "Botox", "Dysport", "Daxxify", "Xeomin", "Jeuveau", "Letybo",
     "Dermal Filler", "Juvéderm", "Radiesse", "Sculptra",
@@ -22,7 +24,6 @@ _UNITS = {
     "session": r"(?:per|/)\s*session\b", "area": r"(?:per|/)\s*area\b",
     "shot": r"(?:per|/)\s*shot\b",
 }
-_PROMO = re.compile(r"\b(?:special|promo(?:tion)?|sale|discount|member(?:ship)?|new\s+(?:patient|client)|limited\s+time|starting\s+at|from)\b", re.I)
 _PRICE = re.compile(r"\$\s*(\d+(?:\.\d{1,2})?)\b")
 
 
@@ -63,18 +64,14 @@ def evaluate_service(service_name: str, evidence_texts: Iterable[str]) -> Eviden
     A price line must name exactly one target service; this prevents a Botox
     record from borrowing Dysport's amount in a shared pricing list.
     """
-    fallback = ""
-    for text in evidence_texts:
-        for line in _lines(str(text or "")):
-            mentioned = service_mentions(line)
-            if service_name not in mentioned:
-                continue
-            fallback = fallback or line
-            unit_type = _unit(line)
-            prices = _PRICE.findall(line)
-            if len(mentioned) != 1 or len(prices) != 1 or unit_type is None or _PROMO.search(line):
-                continue
-            return EvidenceDecision(Decimal(prices[0]), unit_type, line, True, "priced_evidence")
+    lines = [line for text in evidence_texts for line in _lines(str(text or "")) if service_name in service_mentions(line)]
+    priced = [(line, prices[0]) for line in lines
+              if len(service_mentions(line)) == 1 and len(prices := _PRICE.findall(line)) == 1 and _unit(line)]
+    roles = price_roles([(line, amount, None) for line, amount in priced])
+    for (line, amount), role in zip(priced, roles):
+        if role == REGULAR:
+            return EvidenceDecision(Decimal(amount), _unit(line), line, True, "priced_evidence")
+    fallback = lines[0] if lines else ""
     if fallback:
         return EvidenceDecision(None, _unit(fallback), fallback, True, "service_existence_evidence")
     return EvidenceDecision(None, None, "", False, "missing_service_evidence")

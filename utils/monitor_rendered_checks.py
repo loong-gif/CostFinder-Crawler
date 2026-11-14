@@ -1,21 +1,21 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
-PROMO_PRICE_TEXT = re.compile(r"\$\s*\d|\d\s*%\s*off|\b(?:\w+\s+off|save\s+\$?\d+|discount\w*|bogo)\b", re.I)
-PROMO_ALT = re.compile(r"\b(?:promo\w*|special\w*|offers?|sale|deals?|discount\w*|save|savings|off|free|bogo|packages?|bundles?|"
-                       r"black\s*friday|cyber\s*monday|holiday|christmas|valentine\w*|mother'?s\s*day|"
-                       r"new\s*year|limited[- ]time|event)\b|\$\s*\d|\d\s*%", re.I)
+from utils.price_decisions import OFFER_IMAGE_KINDS, image_kinds, states_promotion
+from utils.scrape_markdown import banner_offer_line
 
 
 def text_has_promotion(text: str) -> bool:
-    return bool(PROMO_PRICE_TEXT.search(text or ""))
+    """页面文字写明促销：写明折扣的行（% off、$ off、save $）直接成立，否则由决策模型读全部文字判断。"""
+    return any(banner_offer_line(line) for line in (text or "").splitlines()) or states_promotion(text)
 
 
 def promotion_images(frames: list[dict]) -> list[dict]:
-    """Images whose alt text suggests a promotion; they are checked only when the page text has none."""
-    return [image for frame in frames for image in frame.get("images", []) if PROMO_ALT.search(image.get("alt") or "")]
+    """alt 文字表明是促销或会员图的图片；页面文字没有促销时才检查它们。"""
+    images = [image for frame in frames for image in frame.get("images", []) if str(image.get("alt") or "").strip()]
+    kinds = image_kinds([(image["alt"], None, None) for image in images])
+    return [image for image, kind in zip(images, kinds) if kind in OFFER_IMAGE_KINDS]
 
 
 def resources_complete(frames: list[dict], text: str = "") -> bool:

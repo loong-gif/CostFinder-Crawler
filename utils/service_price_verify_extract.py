@@ -4,20 +4,28 @@ import re
 from decimal import Decimal
 from typing import Optional
 
+from utils.price_decisions import boilerplate
 from utils.service_price_verify_hits import (
-    NAV_NOISE_RE,
     SERVICE_ALIASES,
     UNIT_HINT_RE,
     ExtractResult,
     PriceHit,
-    classify_line,
     extract_hits_from_line,
     line_matches_service,
     page_implies_service,
     parse_price_hits_on_line,
     prices_equal,
     score_hit,
+    with_roles,
 )
+
+
+def _boilerplate_lines(lines: list[str], center_idxs: list[int]) -> set[int]:
+    """命中行附近（证据可能取用的范围）中属于网站模板文字（导航、通知、按钮等）的行号，一次请求判断。"""
+    near = sorted({j for idx in center_idxs for j in range(max(0, idx - 4), min(len(lines), idx + 5))
+                   if lines[j].strip()})
+    flags = boilerplate([(lines[j].strip(), None) for j in near])
+    return {j for j, flag in zip(near, flags) if flag}
 
 
 def normalize_evidence(
@@ -28,12 +36,13 @@ def normalize_evidence(
         return ""
     chosen: list[str] = []
     seen = set()
+    noise = _boilerplate_lines(lines, center_idxs)
 
     def add_idx(j: int) -> None:
         if j < 0 or j >= len(lines) or j in seen:
             return
         s = lines[j].strip()
-        if not s or NAV_NOISE_RE.search(s):
+        if not s or j in noise:
             return
         seen.add(j)
         chosen.append(s)
@@ -49,7 +58,7 @@ def normalize_evidence(
             if j < 0 or j >= len(lines) or j in seen:
                 continue
             s = lines[j].strip()
-            if not s or NAV_NOISE_RE.search(s):
+            if not s or j in noise:
                 continue
             score = 0
             if "$" in s:
@@ -74,7 +83,7 @@ def normalize_evidence(
                 if j in seen:
                     continue
                 s = lines[j].strip()
-                if s and line_matches_service(s, service_name) and not NAV_NOISE_RE.search(s):
+                if s and line_matches_service(s, service_name) and j not in noise:
                     chosen.append(s)
                     seen.add(j)
                     break
@@ -120,14 +129,13 @@ def extract_for_service(
         return ExtractResult(None, "", "not_found", False, ["empty markdown"])
     raw_lines = markdown.splitlines()
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw_lines]
-    all_hits: list[PriceHit] = []
-    for i, line in enumerate(lines):
-        if not line or NAV_NOISE_RE.search(line):
-            continue
-        all_hits.extend(extract_hits_from_line(line, i, service_name))
+    # 每种取价方式的命中一次请求判断价格角色；市场均价与不是价格的命中（导航、电话等）不算
+    all_hits: list[PriceHit] = with_roles(
+        [hit for i, line in enumerate(lines) if line for hit in extract_hits_from_line(line, i, service_name)])
 
     # Nearby context: price on a line, service name within ±3 lines
     if not all_hits:
+        nearby_hits: list[PriceHit] = []
         for i, line in enumerate(lines):
             if not line or "$" not in line:
                 continue
@@ -136,16 +144,15 @@ def extract_for_service(
             )
             if not line_matches_service(ctx, service_name):
                 continue
-            is_promo, is_from, has_regular = classify_line(ctx)
-            nearby = parse_price_hits_on_line(
-                line, i, is_promo=is_promo, is_from=is_from, has_regular=has_regular
-            )
+            nearby = parse_price_hits_on_line(line, i, ctx)
             # Prefer unit-linked prices in neighborhood mode
             nearby = [h for h in nearby if h.has_unit or h.amount < 100 or "syringe" in line.lower() or "vial" in line.lower()]
-            all_hits.extend(nearby)
+            nearby_hits.extend(nearby)
+        all_hits = with_roles(nearby_hits)
 
     # Page-scoped: /botox URL or Botox H1 + "$14/unit" lines without other brands on the price line
     if not all_hits and source_url and page_implies_service(source_url, lines, service_name):
+        page_hits: list[PriceHit] = []
         for i, line in enumerate(lines):
             if "$" not in line:
                 continue
@@ -159,16 +166,14 @@ def extract_for_service(
                     break
             if other_named:
                 continue
-            is_promo, is_from, has_regular = classify_line(line)
-            hits = parse_price_hits_on_line(
-                line, i, is_promo=is_promo, is_from=is_from, has_regular=has_regular
-            )
+            hits = parse_price_hits_on_line(line, i)
             # On a single-service page, require unit/syringe/vial cue for toxins/fillers
             for h in hits:
                 if h.has_unit or UNIT_HINT_RE.search(
                     " ".join(lines[max(0, i - 1) : i + 2])
                 ):
-                    all_hits.append(h)
+                    page_hits.append(h)
+        all_hits = with_roles(page_hits)
 
     if not all_hits:
         return ExtractResult(None, "", "not_found", False, [])
@@ -192,7 +197,7 @@ def extract_for_service(
     if any(h.is_range for h in pool):
         needs_review = True
         notes.append("price range on page")
-    if any(h.is_from for h in pool):
+    if any(h.starting_price for h in pool):
         needs_review = True
         notes.append("from-price")
 

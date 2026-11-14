@@ -6,20 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from utils.clinic_services_search import url_path_score, url_path_scores
+from utils.price_decisions import MARKET_AVERAGE, PROMOTIONAL, answers, price_role_question, subtreatment_question
 
 _CURRENCY_RE = re.compile(r"\$\s*(\d+(?:\.\d+)?)")
 _UNIT_COUNT_RE = re.compile(
     r"(?:up\s+to\s+)?(\d+)\s*(?:u\b|units?\b)",
-    re.IGNORECASE,
-)
-_PROMO_PRICE_SIGNAL = re.compile(
-    r"\b(?:special|promo|promotion|july\s+special|limited\s+time|new\s+patient\s+offer|"
-    r"first\s+\d+\s+units?\s+for|regular\s+\$?\d+.*special)\b",
-    re.IGNORECASE,
-)
-_MARKET_AVERAGE_SIGNAL = re.compile(
-    r"\b(?:typically\s+ranges?|on\s+average|market\s+average|regional\s+range|"
-    r"industry\s+standard|costa\s+mesa\s+residents|orange\s+county\s+residents)\b",
     re.IGNORECASE,
 )
 _PER_UNIT_SIGNAL = re.compile(
@@ -189,6 +180,36 @@ def derive_offer_item_pricing(
     return items
 
 
+def _evidence_text(item: dict[str, Any], evidence: str) -> str:
+    """Only the service's quoted line can establish anatomy, units or counts."""
+    evidence_text = str(evidence or "")
+    quoted = str(item.get("service_name_raw") or "").strip()
+    if quoted and quoted.casefold() in evidence_text.casefold():
+        return quoted
+    return evidence_text
+
+
+def _catalog_questions(item: dict[str, Any], evidence: str) -> list[dict[str, Any]]:
+    """价格行的价格角色；价目行名称与归入的服务名不同时，再问它是否是具名小治疗。"""
+    price = _positive(item.get("regular_price"))
+    raw_name = str(item.get("service_name_raw") or item.get("service_name") or "").strip()
+    if price is None or not raw_name:
+        return []
+    evidence_text = _evidence_text(item, evidence)
+    line = evidence_text if evidence_text != str(evidence or "") else _price_window(evidence_text, price)
+    questions = [price_role_question(line, price)]
+    std_name = str(item.get("service_name") or "").strip()
+    if std_name and raw_name.casefold() != std_name.casefold():
+        questions.append(subtreatment_question(raw_name, std_name))
+    return questions
+
+
+def prefetch_catalog_items(items: list[dict[str, Any]], evidence: str, source_url: str) -> None:
+    """一批价目行的问题合成一次请求，之后逐行判断时读缓存；来源网址不能作价目来源时不提问。"""
+    if not is_catalog_ineligible_url(normalize_source_url(source_url)):
+        answers([question for item in items for question in _catalog_questions(item, evidence)])
+
+
 def normalize_service_catalog_item(
     item: dict[str, Any],
     *,
@@ -209,21 +230,17 @@ def normalize_service_catalog_item(
     if not raw_name:
         return ServiceCatalogDecision(False, "missing_service_or_price")
 
-    raw_cf = raw_name.casefold()
-    std_name = str(normalized.get("service_name") or "").strip()
-    if std_name == "Botox" and "lip flip" in raw_cf:
+    replies = answers(_catalog_questions(normalized, evidence))
+    role = replies[0]["choice"]
+    if len(replies) > 1 and replies[1]["noul"] >= 0.5:
         return ServiceCatalogDecision(False, "named_subtreatment_not_unit_catalog")
 
-    # Only the service's quoted line can establish anatomy, units or counts.
-    evidence_text = str(evidence or "")
-    quoted = str(normalized.get("service_name_raw") or "").strip()
-    if quoted and quoted.casefold() in evidence_text.casefold():
-        evidence_text = quoted
+    evidence_text = _evidence_text(normalized, evidence)
     from utils.offer_field_normalize import normalize_service_area
     claimed_area = normalize_service_area(normalized.get("service_area"))
     if claimed_area is None or claimed_area != normalize_service_area(evidence_text):
         normalized.pop("service_area", None)
-    if _MARKET_AVERAGE_SIGNAL.search(evidence_text):
+    if role == MARKET_AVERAGE:
         return ServiceCatalogDecision(False, "market_average_not_clinic_price")
 
     unit_type = str(normalized.get("unit_type") or "").strip().lower() or None
@@ -236,9 +253,7 @@ def normalize_service_catalog_item(
     if unit_type is not None and not re.search(r"\b" + re.escape(unit_type) + r"s?\b", evidence_text, re.IGNORECASE):
         unit_type = None
 
-    if unit_type in {"session", "area", "treatment", "package"} or _PROMO_PRICE_SIGNAL.search(
-        evidence_text
-    ):
+    if unit_type in {"session", "area", "treatment", "package"} or role == PROMOTIONAL:
         count, _upper = infer_unit_count(
             "\n".join(part for part in (raw_name, evidence_text) if part),
             price,

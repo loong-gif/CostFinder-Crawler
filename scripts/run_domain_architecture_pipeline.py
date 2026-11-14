@@ -218,7 +218,7 @@ def main() -> None:
         client, website=website, domain=domain, query_pages=query_pages
     )
     search_raw_id = pick_primary_search_raw_id(search_raw_ids)
-    scrapes = scrape_and_persist(client, scrape_urls, search_raw_ids=search_raw_ids)
+    scrapes = scrape_and_persist(client, scrape_urls, search_raw_ids=search_raw_ids, query_pages=query_pages)
 
     membership_schema = load_schema("membership_extraction_schema.json")
     service_schema = load_schema("clinic_services_firecrawl_extraction_schema.json")

@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from typing import List
 
+from utils.price_decisions import states_bare_price
+
 
 @dataclass(frozen=True)
 class PriceSignal:
@@ -44,37 +46,13 @@ PRICE_SIGNAL_PATTERNS = [
         ),
     ),
     (
-        "price_keyword",
-        re.compile(
-            r"\b(?:from|starting at|as low as|now|only|just)\s+[$€£]?\s?\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
         "per_unit_price",
         re.compile(
             r"(?:(?:[$€£]\s?\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?)|(?:\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?\s*(?:usd|dollars?)))\s*(?:/|per)\s*(?:unit|u|syringe|half syringe|session|treatment|area|ml|month|weekly|week|year|package|laser session|vial)\b",
             re.IGNORECASE,
         ),
     ),
-    (
-        "membership_price",
-        re.compile(
-            r"\b(?:membership|member price|members only|join for)\b[^.\n]{0,40}[$€£]?\s?\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?",
-            re.IGNORECASE,
-        ),
-    ),
 ]
-
-TEMPORAL_CONTINUATION_PATTERN = re.compile(
-    r"^\s*(?:"
-    r"(?:-|–|to)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|"
-    r"day|days|hour|hours|hr|hrs|minute|minutes|min|mins|"
-    r"week|weeks|wk|wks|month|months|year|years|yr|yrs|"
-    r"am|pm|session|sessions|left|remaining|countdown|spots?"
-    r")\b",
-    re.IGNORECASE,
-)
 
 
 def normalize_caption_text(text: str) -> str:
@@ -96,10 +74,6 @@ def extract_price_signals(text: str) -> List[PriceSignal]:
             snippet = match.group(0).strip(" ,.;:()[]{}")
             if not snippet:
                 continue
-            if label == "price_keyword":
-                trailing_text = normalized[match.end() : match.end() + 24]
-                if TEMPORAL_CONTINUATION_PATTERN.match(trailing_text):
-                    continue
             dedupe_key = (label, snippet.lower())
             if dedupe_key in seen:
                 continue
@@ -110,4 +84,7 @@ def extract_price_signals(text: str) -> List[PriceSignal]:
 
 
 def caption_contains_price_info(text: str) -> bool:
-    return bool(extract_price_signals(text))
+    """写明货币、百分比折扣或按单位计价的价格；只有不带货币符号的数字时，由决策模型判断其中是否有价格。"""
+    if extract_price_signals(text):
+        return True
+    return bool(re.search(r"\d", text or "")) and states_bare_price(text)

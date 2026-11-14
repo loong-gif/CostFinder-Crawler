@@ -13,8 +13,8 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from bs4 import BeautifulSoup, NavigableString, Tag
 from markdown_it import MarkdownIt
 
-TERMS_LINK_TEXT_RE = re.compile(r"\b(?:offer terms|terms(?: and | & )conditions|terms|conditions|restrictions|"
-                                r"disclaimers?|fine print|see details)\b", re.IGNORECASE)
+from utils.price_decisions import link_texts_to_terms
+
 HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 NON_TEXT_TAGS = {"script", "style", "noscript", "template", "svg"}
 MAX_SECTION_CHARS = 3000
@@ -25,8 +25,9 @@ def _host(url: str) -> str:
 
 
 def terms_links(markdown: str, page_url: str) -> list[tuple[str, str, str]]:
-    """页面上指向同站条款锚点的链接，按出现顺序去重：(条款页 URL，锚点，链接之前最近的标题)。"""
-    found: list[tuple[str, str, str]] = []
+    """页面上指向同站条款锚点的链接，按出现顺序去重：(条款页 URL，锚点，链接之前最近的标题)。
+    同站带锚点的链接中，链接文字是否指向优惠条款由决策模型一次请求判断。"""
+    candidates: list[tuple[tuple[str, str, str], str]] = []
     heading = ""
     tokens = MarkdownIt().parse(markdown)
     for index, token in enumerate(tokens):
@@ -44,11 +45,14 @@ def terms_links(markdown: str, page_url: str) -> list[tuple[str, str, str]]:
             elif child.type == "link_close" and href is not None:
                 absolute = urljoin(page_url, href)
                 target, fragment = urldefrag(absolute)
-                link = (target, fragment, heading)
-                if (fragment and TERMS_LINK_TEXT_RE.search(" ".join(text))
-                        and _host(target) == _host(page_url) and link not in found):
-                    found.append(link)
+                link_text = " ".join(" ".join(text).split())
+                if fragment and link_text and _host(target) == _host(page_url):
+                    candidates.append(((target, fragment, heading), link_text))
                 href = None
+    found: list[tuple[str, str, str]] = []
+    for (link, _text), is_terms in zip(candidates, link_texts_to_terms([text for _link, text in candidates])):
+        if is_terms and link not in found:
+            found.append(link)
     return found
 
 

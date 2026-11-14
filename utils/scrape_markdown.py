@@ -4,19 +4,13 @@ from __future__ import annotations
 import os
 import re
 
+from utils.price_decisions import boilerplate
+
 DEFAULT_SCRAPE_MARKDOWN_MAX_CHARS = int(os.getenv("FIRECRAWL_SCRAPE_MAX_MARKDOWN_CHARS", "120000"))
 
 _SKIP_LINE_PREFIXES = (
     "[skip to content]",
     "[call now button]",
-)
-
-_NOISE_SECTION_HEADING = re.compile(
-    r"^(?:growth99\+?|tracking debug|lead capture form|recaptcha|"
-    r"how could we have made your experience|captcha verification failed|"
-    r"any questions\?|thank you!|unable to submit form|cookie preferences|"
-    r"privacy preferences|subscribe to (?:our )?newsletter|newsletter signup|footer)$",
-    re.IGNORECASE,
 )
 
 _TRAILING_CUT_MARKERS = (
@@ -103,15 +97,15 @@ def _drop_noise_sections(text: str) -> str:
     parts = re.split(r"(?m)(?=^#{1,6}\s+)", text)
     if len(parts) <= 1:
         return text
-    kept: list[str] = []
-    for part in parts:
-        if not part.strip():
-            continue
-        heading = part.lstrip("#").split("\n", 1)[0].strip()
-        if _NOISE_SECTION_HEADING.match(heading):
-            continue
-        kept.append(part)
-    return _normalize_blank_lines("".join(kept))
+    sections = [part for part in parts if part.strip()]
+    headed = [part for part in sections if part.startswith("#")]
+    # 各小标题连同段落开头一次请求判断是否是网站模板文字（表单、cookie、订阅、页脚、调试输出等）
+    entries = []
+    for part in headed:
+        heading, _, body = part.lstrip("#").strip().partition("\n")
+        entries.append((heading.strip(), " ".join(body.split())[:300]))
+    noise = {id(part) for part, flag in zip(headed, boilerplate(entries)) if flag}
+    return _normalize_blank_lines("".join(part for part in sections if id(part) not in noise))
 
 
 def _drop_skip_lines(text: str) -> str:

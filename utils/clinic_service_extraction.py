@@ -15,6 +15,7 @@ from utils.recent_raw_extraction import validate_service
 from utils.schema_contract import TABLE_CLINIC_SERVICES
 from utils.service_price_guard import (
     normalize_source_url,
+    prefetch_catalog_items,
     prepare_service_catalog_write,
     should_replace_source_url,
 )
@@ -132,6 +133,7 @@ def pick_best_service_items(
 ) -> list[dict[str, Any]]:
     """Keep one row per canonical service_name; prefer unit/syringe/vial list prices over packages."""
     best: dict[str, dict[str, Any]] = {}
+    prefetch_catalog_items(items, evidence, source_url)
     for item in items:
         decision = validate_service(item, evidence, source_url=source_url)
         if not decision.accepted:
