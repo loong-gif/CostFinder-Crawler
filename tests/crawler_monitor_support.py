@@ -60,16 +60,14 @@ def without_ego_browser(monkeypatch) -> None:
     monkeypatch.setenv("PATH", os.pathsep.join(kept))
 
 
-def monitor_once(state_dir: Path, firecrawl: str, *urls: str, catchup: bool = True) -> dict:
+def monitor_once(state_dir: Path, firecrawl: str, *urls: str, check_id: str | None = "check-1") -> dict:
+    """抓取 urls；check_id 不为空时这些页面按 Firecrawl 判定的同一次变化入队（utils/monitor_changes 的变化说明）。"""
     from scripts.firecrawl_self_hosted_monitor import run_monitor
 
     config = {"monitors": {"daily": {"targets": [{"urls": list(urls)}]}}}
+    changes = {url: {"change_type": "firecrawl_changed", "check_id": check_id} for url in urls} if check_id else {}
     return run_monitor(config, "daily", api_url=firecrawl, api_key="", state_dir=state_dir, timeout=10, limit=None,
-                       workers=1, send_notifications=False, catchup=catchup, scan_images=True)
-
-
-def snapshot_pages(state_dir: Path) -> dict:
-    return json.loads((state_dir / "daily.json").read_text())
+                       workers=1, scan_images=True, changes=changes)
 
 
 def artifact(state_dir: Path) -> dict:

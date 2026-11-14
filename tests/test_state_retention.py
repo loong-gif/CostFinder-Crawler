@@ -78,12 +78,13 @@ def build(base):
     for name, stage in (("20261001T000000Z_open", "pages"), ("20261001T000000Z_done", "done")):
         put(s / "scheduled_discovery" / name / "pages" / "decisions.json")
         put(s / "scheduled_discovery" / name / "state.json", {"stage": stage})
-    put(s / "due_monitor" / "rendered" / "old" / "browser.json")
-    os.utime(s / "due_monitor" / "rendered" / "old", (OLD, OLD))
-    put(s / "due_monitor" / "events" / "old.json", {"status": "pending"})
-    put(s / "due_monitor" / "events" / "today.json", {"status": "pending"}, at=NOW)
+    # 改由 Firecrawl 监控判定变化之后不再使用的文件（今天写的也删除）；工作状态文件保留
     folder(s / "due_monitor" / "rendered" / "today", at=NOW)
-    put(s / "due_monitor" / "costfinder_due_20261001_01.json")
+    put(s / "daily_01.json", at=NOW)
+    put(s / "membership_02.json", at=NOW)
+    put(s / "poll_schedule.json", at=NOW)
+    put(s / "retry_limits.json")
+    put(s / "firecrawl_monitors.json")
     for index in range(7):
         folder(base / "price_sync_backups" / f"2026100{index}_000000", at=OLD + index * 86400)
     # 名字排在最后但最旧的备份
@@ -105,8 +106,7 @@ def test_retention_keeps_everything_still_read_and_lists_the_rest(tmp_path):
         "state/scheduled_discovery/20261001T000000Z_done",
         "state/scheduled_discovery/20261001T000000Z_done/state.json",
         "state/sync/docs-only",
-        "state/due_monitor/rendered/old", "state/due_monitor/costfinder_due_20261001_01.json",
-        "state/due_monitor/events/old.json",
+        "state/due_monitor", "state/daily_01.json", "state/membership_02.json", "state/poll_schedule.json",
         "price_sync_backups/20261000_000000", "price_sync_backups/20261001_000000",
         "price_sync_backups/endpoint_20260901_000000",
     }
@@ -125,8 +125,9 @@ def test_apply_deletes_the_plan_and_records_it(tmp_path, monkeypatch, capsys):
     assert state_docs.listing(s / "sync" / "older") == [] and state_docs.listing(s / "sync" / "docs-only") == []
     assert [path.name for path, _ in state_docs.items(s / "events")] == ["live.json", "new-done.json"]
     assert state_docs.get(s / "scheduled_discovery" / "20261001T000000Z_done" / "state.json") is None
-    assert [path.name for path, _ in state_docs.items(s / "due_monitor" / "events")] == ["today.json"]
+    assert not (s / "due_monitor").exists() and (s / "retry_limits.json").exists()
+    assert (s / "firecrawl_monitors.json").exists()
     record = latest_record(s, "state_retention")
-    assert record["paths"] == 19 and "state/sync/older" in record["deleted"]
+    assert record["paths"] == 20 and "state/sync/older" in record["deleted"]
     # 再运行一次没有可删的
     assert plan(tmp_path) == []

@@ -32,6 +32,27 @@ EMBEDDED_TAGS = ("iframe", "object", "embed", "canvas")
 CSS_UNCERTAIN_REASONS = frozenset({STYLESHEET_UNAVAILABLE, SELECTOR_UNDECIDABLE, CONDITION_UNDECIDABLE,
                                    VALUE_UNDECIDABLE})
 MIN_VISIBLE_CHARS = 200
+# 抓取正文里带价格的行：每一行的数字都必须出现在 CSS 判定可见的文字里，否则改用浏览器渲染核验
+PRICE_LINE_RE = re.compile(
+    r"(?:\$\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*%|"
+    r"\b\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|per\s+unit|/\s*unit|units?|syringes?|areas?|sessions?))",
+    re.IGNORECASE,
+)
+PRICE_CONTEXT_RE = re.compile(
+    r"\b(?:price|pricing|special|promotion|offer|discount|sale|regular|original|"
+    r"membership|package|unit|syringe|area|session|save|free\s+units?)\b",
+    re.IGNORECASE,
+)
+
+
+def price_lines(markdown: str) -> Tuple[str, ...]:
+    """正文里带价格的行（小写、空白归一），排序去重。"""
+    lines: Set[str] = set()
+    for raw_line in str(markdown or "").splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip().lower()
+        if line and PRICE_LINE_RE.search(line) and PRICE_CONTEXT_RE.search(line):
+            lines.add(line)
+    return tuple(sorted(lines))
 
 
 @dataclass(frozen=True)

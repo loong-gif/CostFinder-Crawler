@@ -47,7 +47,6 @@ def test_clean_text_page_is_processed_and_planned_from_crawler_content_without_a
     evidence = artifact(tmp_path)["rendered"]["browser"]
     assert evidence["visibility_source"] == CRAWLER_SOURCE and QUOTE in evidence["text"]
     assert "rawHtml" not in artifact(tmp_path)["raw_response"]["data"]
-    assert json.loads((tmp_path / "daily.json").read_text())["pages"][url]["visibility_source"] == CRAWLER_SOURCE
 
     result = process_events(tmp_path, snapshot_for(url, css_site.base))
     assert not (tmp_path / "rendered").exists() and not list(tmp_path.glob("sync/*/desktop"))
@@ -101,30 +100,6 @@ def test_product_and_gone_pages_keep_the_browser(tmp_path, css_site, monkeypatch
     row = report["visibility"][0]
     assert row["crawler_reasons"] == [reason] and row["accessible"] is False and row["complete"] is False
     assert (tmp_path / "rendered").is_dir()
-
-
-def events(state_dir: Path) -> list[str]:
-    return sorted(event["change_type"] for _, event in state_docs.items(state_dir / "events"))
-
-
-def test_unchanged_clean_page_enqueues_nothing_on_the_next_capture(tmp_path, css_site, monkeypatch):
-    without_ego_browser(monkeypatch)
-    url = css_site.add("specials", page_html(f"<p>{QUOTE}</p>"), content_type="text/html")
-    firecrawl = local_firecrawl(css_site)
-    monitor_once(tmp_path, firecrawl, url)
-    report = monitor_once(tmp_path, firecrawl, url)
-    assert report["visibility"][0]["visibility_source"] == CRAWLER_SOURCE
-    assert events(tmp_path) == ["catchup"] and not (tmp_path / "rendered").exists()
-
-
-def test_page_whose_render_fails_asks_for_a_new_browser_capture_every_run(tmp_path, css_site, monkeypatch):
-    without_ego_browser(monkeypatch)
-    url = css_site.add("specials", page_html(f'<div class="swiper"><p>{QUOTE}</p></div>'), content_type="text/html")
-    firecrawl = local_firecrawl(css_site)
-    monitor_once(tmp_path, firecrawl, url)
-    report = monitor_once(tmp_path, firecrawl, url)
-    assert report["visibility"][0]["accessible"] is False
-    assert events(tmp_path) == ["browser_capture_required", "catchup"]
 
 
 def crawler_evidence(**changes) -> dict:

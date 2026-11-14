@@ -131,7 +131,6 @@ def test_daily_capture_includes_paused_sources(tmp_path):
     for _ in range(3):
         limits.failed("processing", URL, "page_not_accessible")
     config = {"monitors": {"daily": {"targets": [{"urls": [URL]}]}}}
-    from utils.monitor_frequency import SCHEDULE_FILE, record_check
     started = datetime.now(timezone.utc)
-    atomic_json(tmp_path / SCHEDULE_FILE, {URL: record_check(None, at=started, ok=True, changed=False)})
-    assert capture_urls(tmp_path, config, set(), retry_only=False, capture_all=False, started=started) == {URL}
+    # Firecrawl 没有判定变化，暂停处理的来源仍每天抓取一次以续跑
+    assert capture_urls(tmp_path, config, set(), {}, retry_only=False, capture_all=False, started=started) == {URL}

@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Turn one monitor run's state directory into ``crawl_scheduler.py record`` results.
+"""Turn Firecrawl monitor checks into ``crawl_scheduler.py record`` results for the businesses in ``due.json``.
 
-For every business in ``due.json``: ``ok`` is true when at least one of its URLs was captured since
-``--since`` and ``changed`` when any captured URL reports ``changed`` or has a content-change event.
-A business is reported ``ok=false`` only when one of its URLs was attempted and failed; a business
-none of whose URLs were attempted (for example a ``--limit`` run) produces no result and stays due.
-Read-only on the monitor state; writes only ``--out``.
+Reads the checks finished since the last collection (utils/monitor_changes.collect), then for every due business:
+``ok`` is true when the latest check of at least one of its pages fetched it, false when every checked page failed;
+``changed`` is true when Firecrawl judged a meaningful change on any of its pages after the business's last crawl.
+A business none of whose pages has been checked yet (pages enter the crawl monitors on the day they are scheduled)
+produces no result and stays due. Writes only ``--out``.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -20,91 +19,50 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from utils import state_docs  # noqa: E402
-from utils.firecrawl_scrape_raw_db import canonical_scrape_url  # noqa: E402
-
-CHANGE_EVENT_STATUSES = {"content_changed", "visible_content_changed"}
+from utils.monitor_changes import collect, load  # noqa: E402
+from utils.monitor_price_writer_plan import WriterError, normalize_source_url  # noqa: E402
 
 
-def _canon(urls: Iterable[str]) -> set[str]:
-    return {canonical_scrape_url(url) for url in urls if canonical_scrape_url(url)}
+def _key(url: str) -> str | None:
+    try:
+        return normalize_source_url(url)
+    except WriterError:
+        return None
 
 
-def results_from_monitor(
-    due_businesses: Iterable[Mapping[str, Any]],
-    *,
-    captured_pages: Mapping[str, Mapping[str, Any]],
-    event_urls: set[str],
-    failed_urls: set[str] = frozenset(),  # type: ignore[assignment]
-) -> list[dict[str, Any]]:
-    """``captured_pages`` maps canonical URL to its monitor page entry (only URLs captured this run)."""
+def results_from_pages(due_businesses: Iterable[Mapping[str, Any]],
+                       pages: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """pages 为 URL -> utils/monitor_changes 记录的页面状态。监控队列的页面沿用数据库里的写法，
+    到期商户的页面是规范化的抓取地址，两边按 normalize_source_url 对上。"""
+    by_key = {_key(url): page for url, page in pages.items() if page.get("status")}
     results = []
     for business in due_businesses:
-        urls = _canon(business.get("urls", ()))
-        captured = [url for url in urls if url in captured_pages]
-        if not captured and not (urls & failed_urls):
-            continue  # never attempted this run: leave the business due, do not count a failure
-        changed = any(
-            captured_pages[url].get("last_status") == "changed" or url in event_urls for url in captured
-        )
-        results.append({"business_id": int(business["business_id"]), "ok": bool(captured), "changed": changed})
+        checked = [by_key[key] for key in {_key(url) for url in business.get("urls", ())} if key in by_key]
+        if not checked:
+            continue  # 页面还没被 Firecrawl 检查过：留到下次再判定，不算失败
+        since = business.get("last_crawled_at")
+        changed = any(page.get("last_change") and (since is None or page["last_change"]["finished_at"] > since)
+                      for page in checked)
+        results.append({"business_id": int(business["business_id"]),
+                        "ok": any(page["status"] != "error" for page in checked), "changed": changed})
     return results
-
-
-def _since_ts(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
-def load_monitor_run(
-    state_dir: Path, monitor_names: Iterable[str], since: datetime
-) -> tuple[dict, set[str], set[str]]:
-    """Pages from snapshots updated since ``since``, URLs with change events and URLs that failed."""
-    pages: dict[str, dict[str, Any]] = {}
-    for name in monitor_names:
-        path = state_dir / f"{name}.json"
-        if not path.exists():
-            continue
-        snapshot = json.loads(path.read_text(encoding="utf-8"))
-        updated = snapshot.get("updated_at")
-        if not updated or _since_ts(updated) < since:
-            continue
-        for url, entry in (snapshot.get("pages") or {}).items():
-            pages[canonical_scrape_url(url)] = entry
-    event_urls: set[str] = set()
-    for _, event in state_docs.items(state_dir / "events"):
-        if not event.get("created_at") or _since_ts(event["created_at"]) < since:
-            continue
-        # monitor_capture_record.enqueue 把变化类型存在 change_type，status 是事件的处理状态
-        if event.get("change_type") in CHANGE_EVENT_STATUSES and event.get("url"):
-            event_urls.add(canonical_scrape_url(event["url"]))
-    failed_urls: set[str] = set()
-    for _, record in state_docs.items(state_dir / "failed_evidence"):
-        captured_at = record.get("captured_at")
-        if record.get("url") and captured_at and _since_ts(captured_at) >= since:
-            failed_urls.add(canonical_scrape_url(record["url"]))
-    return pages, event_urls, failed_urls
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state-dir", type=Path, required=True, help="monitor --state-dir of the run")
     parser.add_argument("--due", type=Path, required=True, help="due.json from crawl_scheduler.py plan --apply")
-    parser.add_argument("--monitors", required=True, help="comma-separated monitor names that were run")
-    parser.add_argument("--since", required=True, help="ISO timestamp of the run start")
+    parser.add_argument("--monitor-state-dir", type=Path, default=PROJECT_ROOT / "state",
+                        help="state directory holding firecrawl_monitors.json (the monitor host's state/)")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-
+    counts = collect(args.monitor_state_dir)
     due = json.loads(args.due.read_text(encoding="utf-8"))
-    pages, event_urls, failed_urls = load_monitor_run(args.state_dir, args.monitors.split(","), _since_ts(args.since))
-    results = results_from_monitor(
-        due.get("businesses", []), captured_pages=pages, event_urls=event_urls, failed_urls=failed_urls
-    )
+    results = results_from_pages(due.get("businesses", []), load(args.monitor_state_dir)["pages"])
     args.out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-    ok = sum(1 for r in results if r["ok"])
+    ok = sum(1 for result in results if result["ok"])
     skipped = len(due.get("businesses", [])) - len(results)
-    print(f"businesses={len(results)} ok={ok} failed={len(results) - ok} "
-          f"changed={sum(1 for r in results if r['changed'])} not_attempted={skipped}")
+    print(f"firecrawl_checks={counts['checks']} businesses={len(results)} ok={ok} failed={len(results) - ok} "
+          f"changed={sum(1 for result in results if result['changed'])} not_checked_yet={skipped}")
     return 0
 
 

@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from utils import monitor_rendered_browser
-from utils.crawler_visibility import assess_page
+from utils.crawler_visibility import assess_page, price_lines
 from utils.crawler_visibility_fetch import fetch_stylesheets
 from utils.monitor_price_store import atomic_json
 from utils.monitor_visibility_evidence import CRAWLER_WIDTH, CrawlerVisibility, visibility_source
@@ -44,7 +44,7 @@ def _visibility(url: str, page, data: dict, raw_html: str, state_dir: Path) -> d
     if not reasons:
         metadata = data["metadata"]
         final_url = metadata.get("url") or url
-        assessment = assess_page(page.markdown, raw_html, page.facts, page_url=final_url,
+        assessment = assess_page(page.markdown, raw_html, price_lines(page.markdown), page_url=final_url,
                                  stylesheets=fetch_stylesheets(final_url, raw_html), width=CRAWLER_WIDTH)
         if not assessment.needs_browser:
             evidence = CrawlerVisibility(url=url, final_url=final_url, http_status=metadata["statusCode"],

@@ -9,8 +9,7 @@
 | `schedule.json` | 以 `business_id` 为键：`tier`、`interval_days`、`last_crawled_at`、`next_crawl_at`、`consecutive_failures`、`pinned` 等 |
 | `cities.json` | 以 `城市\|州` 为键：`status`(candidate/onboarding/active)、发现间隔、`parked_until` |
 | `candidates.json` | 以 `google_place_id` 为键：低于过滤线的候选，用于识别越线 |
-| `due.json` | `crawl_scheduler.py plan --apply` 生成的到期商户、URL 与 50 个一组的 bucket |
-| `due_monitor.json` | 同一次 `plan --apply` 生成的监控格式候选配置（`costfinder_due_<日期>_NN`），不会自动并入静态配置 |
+| `due.json` | `crawl_scheduler.py plan --apply` 生成的到期商户、URL 与上次抓取时间 |
 
 ## 命令
 
@@ -48,7 +47,7 @@ python scripts/crawl_report.py                                  # 汇总
 - 新城市：每周一个，最多 2 个同时 onboarding；评分 = 3×同州活跃城市数(上限 5) + 2×注册用户数 + 预期供给/10 − 5×失败试点；
   试点达标商户 ≥15 才转 active，否则搁置 90 天。
 - 主监控的页面队列由 `clinic_promotions` / `clinic_memberships` 的 source_url 动态生成，见 `docs/monitor_price_sync.md`「监控队列」；
-  页面轮询节奏由 `utils/monitor_frequency.py` 的页面档位决定（促销页 7/15/30 天，会员页 60/90 天），实际运行时间取决于服务器 Windows 任务。
+  页面每天由 Firecrawl 监控检查，判定有意义变化的页面才抓取处理（同一文档「页面变化由 Firecrawl 监控判定」）。
 
 ## 服务器部署（2026-10-15）
 
@@ -58,26 +57,28 @@ read-snapshot，服务器上需要已登录并 `supabase link` 到生产项目�
 ## 到期抓取闭环
 
 ```bash
-python scripts/crawl_scheduler.py plan --apply        # 生成 due.json / due_monitor.json
-# 只抓取：独立 state-dir，记录页面变化，不生成计划和待执行 SQL
-python scripts/run_monitor_price_sync.py --config state/crawl_schedule/due_monitor.json \
-    --state-dir state/due_monitor --capture-only
-python scripts/crawl_record_from_monitor.py --state-dir state/due_monitor --due state/crawl_schedule/due.json \
-    --monitors <本次运行的监控名,逗号分隔> --since <运行开始时间 ISO> --out state/crawl_schedule/results.json
-python scripts/crawl_scheduler.py record --results state/crawl_schedule/results.json --apply
+python scripts/promo_pipeline.py crawl-schedule plan --apply --monitor-state-dir state   # 生成 due.json，同步 crawl 监控
+python scripts/promo_pipeline.py crawl-record --due state/crawl_schedule/due.json --monitor-state-dir state \
+    --out state/crawl_schedule/results.json
+python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_schedule/results.json --apply
 ```
 
-首次运行某个监控只建立基线（不产生变化事件）；`record` 之后 `next_crawl_at` 才会推进。
+- 页面不再由本任务抓取。全部排期商户中不在监控队列里的页面（官网、服务页）放进 Firecrawl 监控 `costfinder:crawl_NN`
+  （每桶 50 页，桶的划分与监控队列一样保持稳定，`utils/monitor_queue.assign_buckets`），与监控队列的监控一起每天
+  UTC 06:00 检查；页面因此在商户到期之前就有基线。
+- `crawl-record` 读取上次之后结束的检查（`utils/monitor_changes.collect`，与每日监控共用 `state/firecrawl_monitors.json`），
+  对每个到期商户：页面最新一次检查成功即 `ok`，全部失败为 `ok=false`；上次抓取之后 Firecrawl 判定过有意义的变化即 `changed`。
+  页面还没被检查过（当天才进入 crawl 监控）的商户不出结果，留到下次。
+- `record` 之后 `next_crawl_at` 才会推进。
 
 ## 服务器上的运行（2026-10-15 起）
 
 - 主机 `72.52.161.65`（SSH 别名 `firecrawl`，WSL Ubuntu），目录 `/home/loong/costfinder_monitor`。
 - Windows 任务 `CostFinderCrawlDue`：每天 03:30（服务器太平洋时间）运行部署目录的 `run_crawl_due.sh`，它经 `run-task --task crawl_due`
-  执行 `scripts/run_crawl_due.sh`，运行与输出记入 `state/costfinder.db`（见 `docs/monitor_price_sync.md`「运行记录」）。
-  流程：`crawl_scheduler.py plan --apply --cap 30` → `monitor --capture-only`（独立 `state/due_monitor/`，
-  只抓取，不生成计划和待执行 SQL，不发通知）→ `crawl_record_from_monitor.py` →
-  `crawl_scheduler.py record --apply`。单次上限用环境变量 `CRAWL_DUE_CAP` 调整。
-- 该任务只更新 `state/crawl_schedule/`，不会写数据库；每日监控（按页面 7/15/30 天档期抓取，见 `docs/monitor_price_sync.md`）与每小时重试任务不变。
+  执行 `scripts/run_crawl_due.sh`，运行与输出记入 `state/costfinder.db`（见 `docs/monitor_run_records.md`）。
+  流程：`crawl-schedule plan --apply --cap 30`（同步 crawl 监控）→ `crawl-record` → `crawl-schedule record --apply`。
+  单次上限用环境变量 `CRAWL_DUE_CAP` 调整。
+- 该任务只更新 `state/crawl_schedule/` 与 Firecrawl 的 crawl 监控，不会写数据库。
 - 停用：`schtasks /delete /tn CostFinderCrawlDue /f`。
 - 抓取服务（google-maps-scraper v1.18.1）在 Firecrawl 服务器 `72.52.161.65` 上，监听 `0.0.0.0:8081`（本机经 Tailscale 访问），
   Windows 任务 `CostFinderGmapsScraper`（登录时启动，程序与日志在 `C:\Users\loong\gmaps-scraper\`）。服务器直连谷歌，

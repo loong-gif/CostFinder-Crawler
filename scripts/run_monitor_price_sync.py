@@ -25,7 +25,8 @@ from utils.monitor_price_writer_plan import normalize_source_url, source_graph
 from utils.monitor_pending_sql import plan_write_block, render_pending, settle
 from utils.monitor_image_gate import capture_is_current, image_writes_enabled
 from utils.monitor_rendered_checks import confirmed_not_found
-from utils.monitor_queue import build_config, config_urls
+from utils.monitor_queue import BUCKET_PREFIX, build_config, config_urls
+from utils.monitor_changes import collect, pending, summary, sync
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_review_policy import event_status, failure_item, gate_status, needs_review
 from utils.monitor_price_visual_receipts import stored_browser
@@ -42,6 +43,8 @@ from utils.monitor_source_binding import (
 from utils.pending_sql import pending_dir
 from utils import state_docs
 from utils.state_db import add_record
+
+MONITORED = tuple(BUCKET_PREFIX.values())
 
 
 def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> dict:
@@ -233,7 +236,6 @@ def main() -> int:
     parser.add_argument("--state-dir",type=Path,default=ROOT / "output/self_hosted_monitor_state")
     parser.add_argument("--database-snapshot",type=Path)
     parser.add_argument("--skip-scrape",action="store_true")
-    parser.add_argument("--capture-only",action="store_true",help="Capture pages and record changes; plan nothing and render no SQL (scheduled crawl observation)")
     parser.add_argument("--event-limit",type=int)
     parser.add_argument("--limit",type=int)
     parser.add_argument("--monitor",action="append")
@@ -243,7 +245,7 @@ def main() -> int:
     args = parser.parse_args()
     root = args.state_dir
     with run_lock(root):
-        reports = []
+        reports, firecrawl = [], {}
         if not args.skip_scrape:
             snapshot_for_scrape = (
                 read_json(args.database_snapshot) if args.database_snapshot else database_snapshot()
@@ -251,27 +253,29 @@ def main() -> int:
             config = load_config(args.config) if args.config else build_config(snapshot_for_scrape, root)
             quality_urls = data_quality_recheck_urls(root)
             quality_urls.update(expired_active_promotion_urls(snapshot_for_scrape))
+            if not (args.config or args.recheck_data_quality_only or args.retry_transient_only):
+                # 页面是否变化由 Firecrawl 监控判定：先让监控与队列一致，再读取上次之后结束的检查
+                sync(root, {name: (monitor["kind"], config_urls({"monitors": {name: monitor}}))
+                            for name, monitor in config["monitors"].items()}, prefixes=MONITORED)
+                firecrawl = collect(root)
+            changes = pending(root, MONITORED)
             if getattr(args, "recheck_data_quality_only", False):
                 config = {"monitors":{"data_quality":{"targets":[{"urls":sorted(quality_urls)}]}}}
-            elif quality_urls and not args.capture_only:
+            elif quality_urls:
                 configured_urls = {url for definition in config["monitors"].values()
                                    for target in definition.get("targets", []) for url in target.get("urls", [])}
                 extra = quality_urls - configured_urls
                 if extra:
                     config["monitors"]["data_quality"] = {"targets":[{"urls":sorted(extra)}]}
             # 健康检查失败时本轮的失败记为基础设施故障，不计入来源的站点失败天数
-            health = [] if args.capture_only else service_failures()
+            health = service_failures()
             # 抓取前已暂停的来源不属于「上一次抓取成功」的来源，不进入基础设施故障的比例
             paused_before = RetryLimits(root).paused_urls()
             started = datetime.now(timezone.utc)
-            selected_urls = capture_urls(root, config, quality_urls, retry_only=args.retry_transient_only,
-                                         capture_all=args.recheck_data_quality_only or args.all_pages or args.capture_only,
-                                         started=started)
+            selected_urls = capture_urls(root, config, quality_urls, changes, retry_only=args.retry_transient_only,
+                                         capture_all=args.recheck_data_quality_only or args.all_pages, started=started)
             reports = capture(root, config, args.monitor or list(config["monitors"]), selected_urls, limit=args.limit,
-                              catchup=not args.retry_transient_only, started=started, run_monitor=run_monitor)
-        if args.capture_only:
-            # 到期抓取闭环只观察页面变化，计划与待执行 SQL 归每日监控
-            return 2 if any(row["error"] for row in reports) else 0
+                              changes=changes, run_monitor=run_monitor)
         snapshot = read_json(args.database_snapshot) if args.database_snapshot else database_snapshot()
         atomic_json(root / "database_snapshot.json",snapshot)
         if reports and not args.retry_transient_only:
@@ -287,6 +291,7 @@ def main() -> int:
         report = process_events(root,snapshot,event_limit=args.event_limit,
                                 retryable_only=args.retry_transient_only, retry_probe_urls=probe_urls)
         report["monitors"] = reports
+        report["firecrawl"] = {**firecrawl, **summary(root, MONITORED)}
         report["expiry_checks_enqueued"] = expiry_checks
         report["quality_checks_enqueued"] = quality_checks
         report["scrape_failed_pages"] = sum(row["error"] for row in reports)

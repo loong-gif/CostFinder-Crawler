@@ -9,7 +9,6 @@ from monitor_health_support import monitor_services  # noqa: F401
 from scripts import run_monitor_price_sync as runner
 from scripts.firecrawl_self_hosted_monitor import run_monitor
 from utils.monitor_event_queue import retry_failed_scrape_urls
-from utils.monitor_frequency import SCHEDULE_FILE, record_check
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
 from utils.state_db import latest_record
@@ -41,16 +40,16 @@ def test_three_failed_runs_pause_hourly_fetch_and_weekly_success_resets(tmp_path
         failing = True
         calls = 0
         def __init__(self, *args): pass
-        def scrape(self, url):
+        def scrape_document(self, url):
             Monitor.calls += 1
             if Monitor.failing:
                 raise TimeoutError("page_timeout")
-            return "Botox $12/unit"
+            return {"success": True, "data": {"markdown": "Botox $12/unit"}}
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor", Monitor)
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep", lambda _: None)
     def capture():
         return run_monitor(CONFIG, "daily", api_url="x", api_key="", state_dir=tmp_path,
-                           timeout=1, limit=None, workers=1, send_notifications=False, catchup=True)
+                           timeout=1, limit=None, workers=1)
     for count in range(1, 4):
         assert capture()["error"] == 1
         selected = retry_failed_scrape_urls(tmp_path, CONFIG)
@@ -122,7 +121,7 @@ def test_failed_weekly_capture_does_not_reopen_processing_pause(tmp_path, monkey
     config = tmp_path / "config.json"; atomic_json(config, CONFIG)
     class Monitor:
         def __init__(self, *args): pass
-        def scrape(self, url): raise ScrapeFailure("firecrawl_empty_markdown", {})
+        def scrape_document(self, url): raise ScrapeFailure("firecrawl_empty_markdown", {})
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor", Monitor)
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep", lambda _: None)
     monkeypatch.setattr(runner, "render_page", lambda *a, **k: pytest.fail("No successful weekly capture"))
@@ -207,13 +206,12 @@ def test_weekly_main_success_rechecks_paused_processing_with_new_artifact(tmp_pa
     limits = RetryLimits(tmp_path)
     for _ in range(3): limits.failed("processing", URL, "page_not_accessible")
     event_path = setup_event(tmp_path)
-    # 上次抓取已超过 7 天档期，今天的到期抓取会取得新正文
-    atomic_json(tmp_path / SCHEDULE_FILE, {URL: record_check(
-        None, at=datetime.now(timezone.utc) - timedelta(days=8), ok=True, changed=False)})
+    old_artifact = read_json(event_path)["artifact_path"]
+    # 暂停处理的来源每天照常抓取：抓到新正文即用它重新处理原事件
     config = tmp_path / "config.json"; atomic_json(config, CONFIG)
     class Monitor:
         def __init__(self, *args): pass
-        def scrape(self, url): return "Fresh Botox $12/unit"
+        def scrape_document(self, url): return {"success": True, "data": {"markdown": "Fresh Botox $12/unit"}}
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor", Monitor)
     monkeypatch.setattr(runner, "database_snapshot", lambda: SNAPSHOT)
     monkeypatch.setattr(runner, "enqueue_expired_campaign_checks", lambda *a: 0)
@@ -226,7 +224,7 @@ def test_weekly_main_success_rechecks_paused_processing_with_new_artifact(tmp_pa
     assert runner.main() == 0
     assert seen == ["Fresh Botox $12/unit"]
     assert not RetryLimits(tmp_path).paused("processing", URL)
-    assert read_json(event_path)["status"] == "superseded"
+    assert read_json(event_path)["artifact_path"] != old_artifact
 
 
 def test_stale_recovery_stage_is_dropped_and_first_failure_time_is_kept(tmp_path):

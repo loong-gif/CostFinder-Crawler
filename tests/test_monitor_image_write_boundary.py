@@ -140,26 +140,6 @@ def test_shadow_images_reactivate_the_parent_without_touching_its_other_fields()
     assert not any(op['action']=='insert' for op in plan['operations'])
 
 
-def test_same_image_url_changed_pixels_enqueues_even_with_identical_markdown(tmp_path,monkeypatch):
-    from scripts.firecrawl_self_hosted_monitor import run_monitor
-    class Monitor:
-        def __init__(self,*a):pass
-        def scrape_document(self,url):return {'success':True,'data':{'markdown':'![poster](same.png)'}}
-    captured=[]
-    def render(url,directory):
-        captured.append(url)
-        return {'url':url,'accessible':True,'complete':True,'text':'Specials','visual_digest':str(len(captured)),
-                'context_digest':'same terms','http_status':200,'image_review_required':True}
-    monkeypatch.setattr('scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor',Monitor)
-    monkeypatch.setattr('utils.monitor_rendered_browser.render_page',render)
-    config={'monitors':{'daily':{'targets':[{'urls':['https://test/specials']}]}}}
-    for i in range(2):run_monitor(config,'daily',api_url='x',api_key='',state_dir=tmp_path,timeout=1,
-                limit=None,workers=2,send_notifications=False,scan_images=True)
-    events=[event for _, event in state_docs.items(tmp_path/'events')]
-    assert len(events)==2 and all(e['change_type']=='visible_content_changed' for e in events)
-    assert json.loads((tmp_path/'daily.json').read_text())['pages']['https://test/specials']['visual_digest']=='2'
-
-
 def test_firecrawl_failure_falls_back_to_complete_pure_image_page(tmp_path,monkeypatch):
     from scripts.firecrawl_self_hosted_monitor import run_monitor, ScrapeFailure
     class Monitor:
@@ -171,7 +151,8 @@ def test_firecrawl_failure_falls_back_to_complete_pure_image_page(tmp_path,monke
         'complete':True,'text':'','http_status':200,'visual_digest':'pixels','context_digest':'empty','image_review_required':True})
     config={'monitors':{'daily':{'targets':[{'urls':['https://test/image']}]}}}
     report=run_monitor(config,'daily',api_url='x',api_key='',state_dir=tmp_path,timeout=1,limit=None,
-                       workers=2,send_notifications=False,scan_images=True)
+                       workers=2,scan_images=True,
+                       changes={'https://test/image':{'change_type':'firecrawl_unreachable','check_id':None}})
     assert report['error']==0 and report['visibility'][0]['complete']
     [(_, artifact)]=state_docs.items(tmp_path/'evidence')
     assert artifact['browser_fallback'] and artifact['markdown']=='' and len(artifact['failed_attempts'])==2

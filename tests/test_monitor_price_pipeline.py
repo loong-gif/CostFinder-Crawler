@@ -15,12 +15,12 @@ from utils.monitor_price_store import atomic_json, manual_protections, read_json
 from utils.monitor_rendered_checks import resources_complete
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Others"]
+# Firecrawl 监控判定的一次变化（utils/monitor_changes 的变化说明）
+CHANGE = {"change_type": "firecrawl_changed", "check_id": "check-1"}
 
 
-def test_empty_response_and_retry_payloads_saved_without_event_or_snapshot_change(tmp_path,monkeypatch):
+def test_empty_response_and_retry_payloads_saved_without_event(tmp_path,monkeypatch):
     from scripts.firecrawl_self_hosted_monitor import ScrapeFailure
-    original={"pages":{"https://a.test":{"facts":["offer $10"]}}}
-    atomic_json(tmp_path / "daily.json",original)
     class Monitor:
         calls=0
         def __init__(self,*args): pass
@@ -30,9 +30,9 @@ def test_empty_response_and_retry_payloads_saved_without_event_or_snapshot_chang
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor",Monitor)
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep",lambda _:None)
     report=run_monitor({"monitors":{"daily":{"targets":[{"urls":["https://a.test"]}]}}},"daily",api_url="x",
-                       api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,send_notifications=False,catchup=True)
+                       api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,
+                       changes={"https://a.test":CHANGE})
     assert report["error"] == 1
-    assert json.loads((tmp_path / "daily.json").read_text())["pages"] == original["pages"]
     assert not state_docs.items(tmp_path / "events")
     [(_, captured)]=state_docs.items(tmp_path / "failed_evidence")
     assert [attempt["raw_response"]["attempt"] for attempt in captured["failed_attempts"]] == [1,2]
@@ -95,7 +95,7 @@ def test_expired_campaign_queues_one_check_only_after_fresh_scrape(tmp_path):
     assert event["artifact_path"] == str(artifact)
 
 
-def test_failed_retry_then_success_history_survives_unchanged_next_capture(tmp_path,monkeypatch):
+def test_a_change_whose_capture_failed_is_queued_by_the_next_successful_capture(tmp_path,monkeypatch):
     from scripts.firecrawl_self_hosted_monitor import ScrapeFailure
     class Monitor:
         calls=0
@@ -109,7 +109,7 @@ def test_failed_retry_then_success_history_survives_unchanged_next_capture(tmp_p
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep",lambda _:None)
     for _ in range(2):
         run_monitor({"monitors":{"daily":{"targets":[{"urls":["https://a.test"]}]}}},"daily",api_url="x",
-                    api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,send_notifications=False,catchup=True)
+                    api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,changes={"https://a.test":CHANGE})
     [(_, failure)]=state_docs.items(tmp_path / "failed_evidence")
     assert failure["failed_attempts"][0]["raw_response"]["attempt"] == 1
     successes=[body["raw_response"]["attempt"] for _, body in state_docs.items(tmp_path / "evidence")]
@@ -117,40 +117,26 @@ def test_failed_retry_then_success_history_survives_unchanged_next_capture(tmp_p
     assert len(state_docs.items(tmp_path / "events")) == 1
 
 
-def test_partial_baseline_does_not_hide_later_page_changes(tmp_path, monkeypatch):
-    atomic_json(tmp_path / "daily.json", {"baseline":True,"baseline_complete":False,
-                 "pages":{"https://a.test":{"facts":["botox special $10/unit"]}}})
+def test_a_change_stays_pending_when_its_event_cannot_be_written(tmp_path,monkeypatch):
+    from utils.monitor_capture import capture
+    from utils.monitor_changes import STATE_FILE, pending
+    url="https://a.test"
+    atomic_json(tmp_path / STATE_FILE, {"collected_through":{}, "buckets":{"daily_01":{
+        "monitor_id":"m1","kind":"promotion","urls":[url]}}, "pages":{url:{"status":"changed","last_change":{
+        "check_id":"c1","monitor_id":"m1","finished_at":"2026-11-15T06:01:00+00:00"}}}})
     class Monitor:
         def __init__(self,*args): pass
-        def scrape(self,url):
-            if "bad" in url: raise ValueError("failed")
-            return "Botox special $12/unit"
-    monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor",Monitor)
-    monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep",lambda _:None)
-    config={"monitors":{"daily":{"targets":[{"urls":["https://a.test","https://bad.test"]}]}}}
-    result=run_monitor(config,"daily",api_url="x",api_key="",state_dir=tmp_path,
-                       timeout=1,limit=None,workers=1,send_notifications=False,catchup=True)
-    assert result["meaningful_events"] == 1
-    assert result["error"] == 1
-    assert len(state_docs.items(tmp_path / "events")) == 1
-
-
-def test_event_persistence_failure_does_not_advance_snapshot(tmp_path,monkeypatch):
-    original={"pages":{"https://a.test":{"facts":["offer $10"]}}}
-    atomic_json(tmp_path / "daily.json", original)
-    class Monitor:
-        def __init__(self,*args): pass
-        def scrape(self,url): return "Botox special $12/unit"
+        def scrape_document(self,url): return {"success":True,"data":{"markdown":"Botox special $12/unit"}}
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor",Monitor)
     def fail(path,value):
         if path.parent.name == "events": raise OSError("disk full")
         atomic_json(path,value)
     monkeypatch.setattr("utils.monitor_capture_record.atomic_json",fail)
+    config={"monitors":{"daily_01":{"scan_images":False,"targets":[{"urls":[url]}]}}}
+    changes=pending(tmp_path,("daily",))
     with pytest.raises(OSError):
-        run_monitor({"monitors":{"daily":{"targets":[{"urls":["https://a.test"]}]}}},"daily",
-                    api_url="x",api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,
-                    send_notifications=False,catchup=True)
-    assert json.loads((tmp_path / "daily.json").read_text()) == original
+        capture(tmp_path,config,["daily_01"],{url},limit=None,changes=changes,run_monitor=run_monitor)
+    assert set(pending(tmp_path,("daily",))) == {url}
 
 
 def test_overlapping_run_rejected(tmp_path):
@@ -206,20 +192,6 @@ def test_prior_verified_records_are_recognized_without_replaying_or_hiding_new_d
     result=verified_batch_results(tmp_path,snapshot)[0]
     assert result["status"] == "changed_since_verification"
     assert result["changed_records"] == [{"group":"offers","id":4,"fields":["discount_price"]}]
-
-
-def test_returning_price_change_is_not_deduplicated_forever(tmp_path,monkeypatch):
-    class Monitor:
-        price=10
-        def __init__(self,*args):pass
-        def scrape(self,url):return f"Botox special ${self.price}/unit"
-    monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor",Monitor)
-    config={"monitors":{"daily":{"targets":[{"urls":["https://a.test"]}]}}}
-    for price in (10,12,10,12):
-        Monitor.price=price
-        run_monitor(config,"daily",api_url="x",api_key="",state_dir=tmp_path,timeout=1,
-                    limit=None,workers=1,send_notifications=False,catchup=True)
-    assert len(state_docs.items(tmp_path / "events")) == 4
 
 
 def test_images_matter_only_when_text_has_no_promotion():

@@ -9,20 +9,20 @@ from utils.state_db import add_record
 STARTED = "2026-11-07T08:30:00+00:00"
 REPORT = {
     "generated_at": "2026-11-07T09:12:00+00:00", "run_type": "full_monitor",
-    "monitors": [{"total_pages": 18, "changed": 2, "error": 1,
+    "monitors": [{"total_pages": 18, "meaningful_events": 2, "error": 1,
                   "page_errors": [{"url": "https://down.test/specials", "error": "firecrawl_empty_markdown"}]}],
+    "firecrawl": {"pages": 853, "checks": 18, "changed": 40, "meaningful": 6, "error": 29, "pending": 6},
     "selected_events": 3, "source_status_counts": {"pending_sql": 1, "review": 2},
     "sources": [{"url": "https://a.test/specials", "status": "pending_sql"}],
     "expiry_checks_enqueued": 1, "quality_checks_enqueued": 0, "paused_retries": [],
 }
-TIERS = {"by_tier_days": {"7": 37, "15": 200, "30": 0, "60": 120, "90": 65}, "untracked": 17}
 
 
 def test_summary_lists_captures_events_pending_sql_and_failed_pages():
-    text = report_message(REPORT, started_at=STARTED, exit_code=2, tiers=TIERS)
+    text = report_message(REPORT, started_at=STARTED, exit_code=2)
     assert "【CostFinder 每日监控】2026-11-07 00:30 PT，用时 42 分钟，退出码 2" in text
-    assert "抓取：18 页，成功 17，失败 1，价格变化 2" in text
-    assert "7 天 37 页 / 15 天 200 页 / 30 天 0 页；会员页 60 天 120 页 / 90 天 65 页，未建档 17 页" in text
+    assert "Firecrawl 监控：853 页，本轮读取检查 18 次，有变化 40，判定与促销或会员有关 6，抓不到 29" in text
+    assert "抓取：18 页，成功 17，失败 1，入队处理 2" in text
     assert "处理 3 个（pending_sql 1，review 2）" in text
     assert "待执行 SQL 1 个，需经 Supabase MCP 执行" in text and "https://a.test/specials" in text
     assert "写入开关" not in text
@@ -47,7 +47,7 @@ def test_summary_reports_the_day_of_automatic_remediation():
               {"url": "https://s.test", "retry_stage": "scrape", "last_reason": "ego_scrape_failed",
                "first_failed_at": "2026-11-01T08:00:00+00:00"}]
     text = report_message({**REPORT, "remediation": remediation, "paused_retries": paused},
-                          started_at=STARTED, exit_code=0, tiers=None)
+                          started_at=STARTED, exit_code=0)
     assert "自动处理：移出监控 1，恢复监控 0，复查未恢复 1，等待人工决定 3，已解决 1" in text
     assert "等待人工决定（列出 2/3）：" in text
     assert "  · https://h1.test/specials — ambiguous_offer_match" in text and "https://h2.test" not in text
@@ -58,17 +58,15 @@ def test_summary_reports_the_day_of_automatic_remediation():
 
 
 def test_summary_without_remediation_has_no_remediation_lines():
-    text = report_message(REPORT, started_at=STARTED, exit_code=0, tiers=None)
+    text = report_message(REPORT, started_at=STARTED, exit_code=0)
     assert "自动处理" not in text and "基础设施故障" not in text and "流水线问题" not in text
 
 
 def run(tmp_path, *, run_type, exit_code, report=None):
-    config = tmp_path / "config.json"
-    config.write_text(json.dumps({"schema_version": 1, "monitors": {"daily": {"targets": [{"urls": ["https://a.test"]}]}}}))
     if report is not None:
         add_record(tmp_path, "monitor_report", report, subject=report["run_type"])
     tail = ["line 1", "Traceback (most recent call last):", "KeyError: 'x'"]
-    return notify_monitor_run.notice(tmp_path, run_type, STARTED, exit_code, tail, config)
+    return notify_monitor_run.notice(tmp_path, run_type, STARTED, exit_code, tail)
 
 
 def test_crash_without_a_fresh_report_sends_the_log_tail(tmp_path):

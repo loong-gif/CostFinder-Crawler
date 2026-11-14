@@ -18,10 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.firecrawl_self_hosted_monitor import load_config  # noqa: E402
-from utils.monitor_frequency import SCHEDULE_FILE, tier_summary  # noqa: E402
-from utils.monitor_price_store import read_json  # noqa: E402
-from utils.monitor_queue import build_config, config_urls  # noqa: E402
 from utils.run_notification import crash_message, report_message, run_has_work, send_text  # noqa: E402
 from utils.run_records import output_tail, run_row  # noqa: E402
 from utils.state_db import latest_record  # noqa: E402
@@ -30,8 +26,7 @@ LOG_TAIL_LINES = 15
 RUN_TYPES = ("full_monitor", "failure_retry", "data_quality")
 
 
-def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_tail: list[str],
-           config: Path | None = None) -> str | None:
+def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_tail: list[str]) -> str | None:
     """Text of the notice, or None when the run sends nothing."""
     if run_type not in RUN_TYPES:
         raise ValueError(f"unknown run type: {run_type}")
@@ -45,12 +40,7 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
         return crash_message(run_type=run_type, started_at=started_at, exit_code=exit_code, log_tail=log_tail)
     if run_type == "failure_retry" and not run_has_work(report):
         return None
-    queue_config = (load_config(config) if config
-                    else build_config(read_json(state_dir / "database_snapshot.json"), state_dir))
-    schedule = read_json(state_dir / SCHEDULE_FILE)
-    tiers = (tier_summary(schedule, config_urls(queue_config), datetime.now(timezone.utc))
-             if schedule is not None else None)
-    return report_message(report, started_at=started_at, exit_code=exit_code, tiers=tiers)
+    return report_message(report, started_at=started_at, exit_code=exit_code)
 
 
 def notify(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_tail: list[str]) -> None:
@@ -63,7 +53,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--run-id", type=int, required=True, help="costfinder.db runs.id")
-    parser.add_argument("--config", type=Path, help="monitor config; default: the queue of the state's database_snapshot.json")
     parser.add_argument("--dry-run", action="store_true", help="print the message instead of sending it")
     args = parser.parse_args()
     run = run_row(args.state_dir, args.run_id)
@@ -74,7 +63,7 @@ def main() -> int:
         notify(args.state_dir, run["task"], run["started_at"], run["exit_code"], tail)
         return 0
     load_dotenv(ROOT / ".env")
-    print(notice(args.state_dir, run["task"], run["started_at"], run["exit_code"], tail, args.config))
+    print(notice(args.state_dir, run["task"], run["started_at"], run["exit_code"], tail))
     return 0
 
 

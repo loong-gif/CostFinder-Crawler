@@ -9,6 +9,7 @@ from pathlib import Path
 import pglast
 import pytest
 
+from firecrawl_monitor_api_support import MonitorApi
 from scripts import crawl_scheduler, gmaps_discovery, process_discovery_results, select_next_city
 from utils.crawl_schedule_state import load_state, save_state
 from utils.discovery_logic import classify_places
@@ -44,14 +45,26 @@ def run(monkeypatch, module, *args):
     return module.main()
 
 
-def test_plan_seeds_newly_registered_businesses_and_cities(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def monitor_api(monkeypatch):
+    server = MonitorApi()
+    monkeypatch.setattr("utils.firecrawl_monitor.FIRECRAWL_URL", server.url)
+    yield server
+    server.server.shutdown()
+
+
+def test_plan_seeds_newly_registered_businesses_and_cities(tmp_path, monkeypatch, capsys, monitor_api):
     save_state("schedule", {"1": {"tier": "A", "interval_days": 15, "next_crawl_at": (NOW + timedelta(days=3)).isoformat(),
                                   "consecutive_failures": 0}})
-    assert run(monkeypatch, crawl_scheduler, "plan", "--snapshot", str(catalogue(tmp_path / "s.json")), "--apply") == 0
+    assert run(monkeypatch, crawl_scheduler, "plan", "--snapshot", str(catalogue(tmp_path / "s.json")), "--apply",
+               "--monitor-state-dir", str(tmp_path / "monitor")) == 0
     schedule = load_state("schedule")
     assert set(schedule) == {"1", "2"} and schedule["2"]["tier"] == "B"
     assert load_state("cities")["Reno|NV"]["status"] == "active"
     assert "cities due for re-discovery: 1" in capsys.readouterr().out
+    # 不在监控队列里的商户页面（b.test 只有官网）交给 Firecrawl 的 crawl 监控；a.test 的促销页已在队列里
+    [crawl] = monitor_api.monitors.values()
+    assert crawl["name"] == "costfinder:crawl_01" and crawl["targets"][0]["urls"] == ["https://b.test/"]
 
 
 def test_plan_reads_the_catalogue_with_read_snapshot(tmp_path, monkeypatch):
@@ -67,10 +80,11 @@ def test_plan_reads_the_catalogue_with_read_snapshot(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not os.getenv("SUPABASE_READONLY_TOKEN"),
                     reason="export SUPABASE_READONLY_TOKEN to read the production database")
-def test_plan_on_the_monitor_host_reads_the_catalogue_over_the_management_api(tmp_path, monkeypatch):
+def test_plan_on_the_monitor_host_reads_the_catalogue_over_the_management_api(tmp_path, monkeypatch, monitor_api):
     monkeypatch.setattr("utils.pipeline_db.read_snapshot", lambda read_sql: pytest.fail("Supabase CLI used"))
     monkeypatch.setattr(crawl_scheduler, "OUTPUT_DIR", tmp_path / "runs")
-    assert run(monkeypatch, crawl_scheduler, "plan", "--management-api", "--apply") == 0
+    assert run(monkeypatch, crawl_scheduler, "plan", "--management-api", "--apply",
+               "--monitor-state-dir", str(tmp_path / "monitor")) == 0
     run_dir = next((tmp_path / "runs").iterdir())
     snapshot = json.loads((run_dir / "snapshot.json").read_text())
     assert "public.master_business_info" in (run_dir / "read.sql").read_text()

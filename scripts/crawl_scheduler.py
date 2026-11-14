@@ -3,7 +3,8 @@
 
 ``plan``   reads the catalogue with read-sql + read-snapshot (``--management-api`` on the monitor host, or ``--snapshot``), adds schedule and city entries
            for businesses registered since the last run, lists businesses due now (bounded by ``--cap``) and cities
-           due for re-discovery; with ``--apply`` writes the state files, ``due.json`` and monitor-style buckets.
+           due for re-discovery; with ``--apply`` writes the state files and ``due.json``, and keeps the Firecrawl crawl
+           monitors (``crawl_NN``) covering every scheduled business page outside the monitor queue.
 ``record`` applies crawl results (JSON list of ``{business_id, ok, changed}``) to the schedule.
 """
 from __future__ import annotations
@@ -21,16 +22,15 @@ if str(PROJECT_ROOT) not in sys.path:
 from utils.city_selection import due_for_rediscovery  # noqa: E402
 from utils.crawl_schedule_seed import SEED_TABLES, seed  # noqa: E402
 from utils.crawl_schedule_state import load_state, save_state, schedule_lock  # noqa: E402
-from utils.crawl_scheduler_logic import (  # noqa: E402
-    apply_result,
-    build_buckets,
-    collect_business_urls,
-    select_due,
-)
+from utils.crawl_scheduler_logic import apply_result, collect_business_urls, select_due  # noqa: E402
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url  # noqa: E402
+from utils.monitor_changes import sync  # noqa: E402
 from utils.monitor_database_snapshot import api_snapshot  # noqa: E402
+from utils.monitor_price_writer_plan import WriterError, normalize_source_url  # noqa: E402
+from utils.monitor_queue import assign_buckets  # noqa: E402
 from utils.pipeline_db import fresh_snapshot, load_snapshot  # noqa: E402
 
+CRAWL_PREFIX = "crawl"
 DEFAULT_CAP = 150
 OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "crawl_schedule"
 
@@ -43,18 +43,17 @@ def monitor_urls(snapshot: dict) -> set[str]:
     return found
 
 
-def monitor_config(buckets: list[list[str]], now: datetime) -> dict:
-    """Monitor-style config for the due URLs; a candidate file, never merged into the static config."""
-    stamp = now.strftime("%Y%m%d")
-    monitors = {}
-    for index, urls in enumerate(buckets, start=1):
-        name = f"costfinder_due_{stamp}_{index:02d}"
-        monitors[name] = {
-            "name": name,
-            "status": "active",
-            "targets": [{"id": f"{name}_scrape", "type": "scrape", "urls": urls}],
-        }
-    return {"schema_version": 1, "generated_at": now.isoformat(), "monitors": monitors}
+def sync_crawl_monitors(urls_by_business: dict, queue_urls: set[str], state_dir: Path) -> int:
+    """全部排期商户中不在监控队列里的页面交给 Firecrawl 监控（桶 crawl_NN）每天检查，到期时读取结果；返回页面数。"""
+    keyed = {}
+    for url in {url for urls in urls_by_business.values() for url in urls} - queue_urls:
+        try:
+            keyed[normalize_source_url(url)] = url
+        except WriterError:
+            continue
+    buckets = assign_buckets(keyed, state_dir, CRAWL_PREFIX)
+    sync(state_dir, {name: ("crawl", urls) for name, urls in buckets.items()}, prefixes=(CRAWL_PREFIX,))
+    return len(keyed)
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
@@ -79,10 +78,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
     if args.apply:
         save_state("schedule", schedule)
         save_state("cities", cities)
-        buckets = build_buckets(due_urls)
-        save_state("due", {"generated_at": now.isoformat(), "businesses": due, "buckets": buckets})
-        save_state("due_monitor", monitor_config(buckets, now))
-        print(f"wrote schedule.json, cities.json, due.json and due_monitor.json with {len(buckets)} bucket(s)")
+        save_state("due", {"generated_at": now.isoformat(), "businesses": due})
+        pages = sync_crawl_monitors(urls_by_business, monitor_urls(snapshot), args.monitor_state_dir)
+        print(f"wrote schedule.json, cities.json and due.json; Firecrawl crawl monitors cover {pages} page(s)")
     else:
         print("dry run: pass --apply to write the state files")
     return 0
@@ -123,6 +121,8 @@ def main() -> int:
     plan.add_argument("--management-api", action="store_true",
                       help="monitor host: run read.sql through the Supabase Management API (no Supabase CLI there)")
     plan.add_argument("--apply", action="store_true")
+    plan.add_argument("--monitor-state-dir", type=Path, default=PROJECT_ROOT / "state",
+                      help="state directory holding firecrawl_monitors.json (the monitor host's state/)")
     plan.set_defaults(func=cmd_plan)
     record = sub.add_parser("record")
     record.add_argument("--results", required=True)

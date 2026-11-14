@@ -65,9 +65,8 @@ def main() -> int:
                 path.unlink()
             # 记录（utils/state_docs）：单条记录，或目录下的全部记录
             state_docs.remove(path)
-    for directory in (state, state / "due_monitor"):
-        if db_path(directory).is_file():
-            vacuum(directory)
+    if db_path(state).is_file():
+        vacuum(state)
     add_record(state, "state_retention", {**result, "deleted": [str(path.relative_to(base)) for path in paths]})
     print(json.dumps(result, indent=1))
     return 0

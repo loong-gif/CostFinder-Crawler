@@ -30,22 +30,21 @@ def run_has_work(report: Mapping[str, Any]) -> bool:
     return bool(sum(row.get("total_pages", 0) for row in report.get("monitors", [])) or report.get("selected_events"))
 
 
-def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int,
-                   tiers: Mapping[str, Any] | None) -> str:
+def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int) -> str:
     monitors = report.get("monitors", [])
     pages = sum(row.get("total_pages", 0) for row in monitors)
     failed = sum(row.get("error", 0) for row in monitors)
-    changed = sum(row.get("changed", 0) for row in monitors)
+    enqueued = sum(row.get("meaningful_events", 0) for row in monitors)
     minutes = (datetime.fromisoformat(report["generated_at"]) - datetime.fromisoformat(started_at)).total_seconds() / 60
     counts = report.get("source_status_counts", {})
     lines = [f"【CostFinder {RUN_NAMES.get(report.get('run_type'), report.get('run_type'))}】{_local(started_at)}，"
-             f"用时 {minutes:.0f} 分钟，退出码 {exit_code}",
-             f"抓取：{pages} 页，成功 {pages - failed}，失败 {failed}，价格变化 {changed}"]
-    if tiers is not None:
-        by_tier = tiers["by_tier_days"]
-        lines.append(f"轮询档期：7 天 {by_tier['7']} 页 / 15 天 {by_tier['15']} 页 / 30 天 {by_tier['30']} 页；"
-                     f"会员页 60 天 {by_tier.get('60', 0)} 页 / 90 天 {by_tier.get('90', 0)} 页，"
-                     f"未建档 {tiers['untracked']} 页")
+             f"用时 {minutes:.0f} 分钟，退出码 {exit_code}"]
+    firecrawl = report.get("firecrawl")
+    if firecrawl:
+        lines.append(f"Firecrawl 监控：{firecrawl.get('pages', 0)} 页，本轮读取检查 {firecrawl.get('checks', 0)} 次，"
+                     f"有变化 {firecrawl.get('changed', 0)}，判定与促销或会员有关 {firecrawl.get('meaningful', 0)}，"
+                     f"抓不到 {firecrawl.get('error', 0)}")
+    lines.append(f"抓取：{pages} 页，成功 {pages - failed}，失败 {failed}，入队处理 {enqueued}")
     status_text = "，".join(f"{status} {count}" for status, count in sorted(counts.items())) or "无"
     lines.append(f"事件：处理 {report.get('selected_events', 0)} 个（{status_text}）；"
                  f"到期活动核验 {report.get('expiry_checks_enqueued', 0)}，数据质量复查 {report.get('quality_checks_enqueued', 0)}")

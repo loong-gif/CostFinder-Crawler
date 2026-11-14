@@ -1,57 +1,41 @@
-#!/usr/bin/env python3
-"""Run the migrated price monitors against a self-hosted Firecrawl API.
+"""Capture monitor pages through the self-hosted Firecrawl and save their evidence.
 
-The deployed Firecrawl instance exposes scrape/crawl endpoints but not the
-cloud Monitor API. This runner keeps an immutable-ish per-monitor snapshot,
-detects price-bearing changes, and only sends the configured webhook when
-notifications are explicitly enabled.
+Which pages changed is decided by Firecrawl's own /v2/monitor (utils/monitor_changes.py). This module only captures:
+it scrapes each selected page (Firecrawl fastMode, ego-lite when that yields no content), collects visibility evidence,
+saves the capture record and queues a processing event for the pages it is given as changed.
 """
 from __future__ import annotations
 
-import argparse
 import json
-import os
 import re
 import sys
 import time
-from uuid import uuid4
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Mapping
+from uuid import uuid4
 
 import requests
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from utils.ego_browser import BrowserScrapeFailed, ego_scrape
-from utils.firecrawl_client import fetched_content, page_gone
-from utils.service_endpoints import FIRECRAWL_URL
-from utils.monitor_capture_record import compare_facts, monitor_report, record_page
-from utils.monitor_page_visibility import page_visibility
-from utils.monitor_price_store import atomic_json, run_lock
-from utils.monitor_rendered_checks import confirmed_not_found
-DEFAULT_STATE_DIR = PROJECT_ROOT / "output" / "self_hosted_monitor_state"
 
-PRICE_LINE_RE = re.compile(
-    r"(?:\$\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*%|"
-    r"\b\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|per\s+unit|/\s*unit|units?|syringes?|areas?|sessions?))",
-    re.IGNORECASE,
-)
-PRICE_CONTEXT_RE = re.compile(
-    r"\b(?:price|pricing|special|promotion|offer|discount|sale|regular|original|"
-    r"membership|package|unit|syringe|area|session|save|free\s+units?)\b",
-    re.IGNORECASE,
-)
+from utils.ego_browser import BrowserScrapeFailed, ego_scrape  # noqa: E402
+from utils.firecrawl_client import fetched_content, page_gone  # noqa: E402
+from utils.monitor_capture_record import record_page  # noqa: E402
+from utils.monitor_page_visibility import page_visibility, visibility_row  # noqa: E402
+from utils.monitor_price_store import atomic_json  # noqa: E402
+from utils.monitor_rendered_checks import confirmed_not_found  # noqa: E402
 
 
 @dataclass(frozen=True)
 class PageResult:
     url: str
-    status: str
-    facts: tuple[str, ...]
+    status: str  # captured | error
     error: str | None = None
     markdown: str = ""
     response: dict[str, Any] | None = None
@@ -69,30 +53,10 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def normalize_line(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip().lower()
-
-
-def extract_price_facts(markdown: str) -> tuple[str, ...]:
-    """Return stable, price-bearing lines; ignore non-price copy changes."""
-    facts: set[str] = set()
-    for raw_line in str(markdown or "").splitlines():
-        line = normalize_line(raw_line)
-        if not line or not PRICE_LINE_RE.search(line):
-            continue
-        if PRICE_CONTEXT_RE.search(line):
-            facts.add(line)
-    return tuple(sorted(facts))
-
-
 def response_markdown(payload: dict[str, Any]) -> str:
     data = payload.get("data") if isinstance(payload, dict) else None
     body = data if isinstance(data, dict) else payload
     return str(body.get("markdown") or "") if isinstance(body, dict) else ""
-
-
-def safe_name(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("._") or "monitor"
 
 
 def fast_mode_result(response: requests.Response) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -144,9 +108,6 @@ class SelfHostedMonitor:
                                                       "ego_error": str(exc)}) from None
         return {"success": True, "data": rendered}
 
-    def scrape(self, url: str) -> str:
-        return response_markdown(self.scrape_document(url))
-
 
 def load_config(path: Path) -> dict[str, Any]:
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -157,218 +118,88 @@ def load_config(path: Path) -> dict[str, Any]:
     return payload
 
 
-def load_state(path: Path) -> dict[str, Any] | None:
-    if not path.exists():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def build_page_results(
-    monitor: SelfHostedMonitor,
-    urls: list[str],
-    old_pages: dict[str, Any],
-    workers: int = 5,
-) -> tuple[PageResult, ...]:
+def scrape_pages(monitor: SelfHostedMonitor, urls: list[str], workers: int = 5) -> tuple[PageResult, ...]:
+    """每页最多抓两次；每次失败的原始响应都留在 failed_attempts。"""
     def scrape_one(url: str) -> PageResult:
-        previous = old_pages.get(url) or {}
         last_error = "firecrawl_scrape_failed"
         failed_attempts = []
         for attempt in range(2):
             try:
-                if hasattr(monitor, "scrape_document"):
-                    payload = monitor.scrape_document(url)
-                    markdown = response_markdown(payload)
-                else:
-                    markdown, payload = monitor.scrape(url), None
-                facts = extract_price_facts(markdown)
-                status = "new" if not previous else ("changed" if tuple(previous.get("facts", [])) != facts else "same")
-                return PageResult(url=url, status=status, facts=facts, markdown=markdown, response=payload,
+                payload = monitor.scrape_document(url)
+                return PageResult(url=url, status="captured", markdown=response_markdown(payload), response=payload,
                                   failed_attempts=tuple(failed_attempts), captured_at=utc_now())
             except Exception as exc:  # one bad page must not stop the batch
                 last_error = str(exc)[:500]
                 if isinstance(exc, requests.RequestException):
                     last_error = type(exc).__name__
-                failed_attempts.append({"error":last_error,"raw_response":getattr(exc,"raw_response",None)})
+                failed_attempts.append({"error": last_error, "raw_response": getattr(exc, "raw_response", None)})
                 if attempt == 0:
                     time.sleep(1)
-        return PageResult(url=url, status="error", facts=tuple(), error=last_error,
-                          failed_attempts=tuple(failed_attempts))
+        return PageResult(url=url, status="error", error=last_error, failed_attempts=tuple(failed_attempts))
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         return tuple(executor.map(scrape_one, urls))
 
 
-def build_snapshot(
-    name: str,
-    pages: Iterable[PageResult],
-    *,
-    baseline: bool,
-    baseline_complete: bool,
-    old_pages: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    page_map = {url: dict(value) for url, value in (old_pages or {}).items()}
-    page_map.update({
-        page.url: {
-            "facts": list(page.facts),
-            "last_status": page.status,
-            "last_error": page.error,
-        }
-        for page in pages
-        if page.status != "error"
-    })
-    return {
-        "schema_version": 1,
-        "monitor_name": name,
-        "updated_at": utc_now(),
-        "baseline": baseline,
-        "baseline_complete": baseline_complete,
-        "pages": page_map,
-    }
-
-
-def build_events(name: str, pages: Iterable[PageResult], old_pages: dict[str, Any], *, baseline: bool) -> list[dict[str, Any]]:
-    if baseline:
-        return []
-    events: list[dict[str, Any]] = []
-    for page in pages:
-        if page.status not in {"new", "changed"}:
-            continue
-        diff = compare_facts((old_pages.get(page.url) or {}).get("facts", []), page.facts)
-        if not diff["added"] and not diff["removed"]:
-            continue
-        events.append({"monitor_name": name, "url": page.url, "status": page.status, "price_diff": diff})
-    return events
-
-
-def post_webhook(url: str, payload: dict[str, Any], timeout: float) -> None:
-    response = requests.post(url, json=payload, timeout=timeout)
-    response.raise_for_status()
-
-
-def run_monitor(
-    config: dict[str, Any],
-    name: str,
-    *,
-    api_url: str,
-    api_key: str,
-    state_dir: Path,
-    timeout: float,
-    limit: int | None,
-    workers: int,
-    send_notifications: bool,
-    catchup: bool = False,
-    urls_filter: set[str] | None = None,
-    scan_images: bool = False,
-    browser_cache: dict | None = None,
-) -> dict[str, Any]:
-    definition = config["monitors"][name]
-    urls = monitor_urls(definition, urls_filter, limit)
-    state_path = state_dir / f"{safe_name(name)}.json"
-    old_state = load_state(state_path)
-    old_pages = (old_state or {}).get("pages", {})
-    monitor = SelfHostedMonitor(api_url, api_key, timeout)
-    # 不核验可见性的监控组（会员页）只抓取，browser_results 为 None
-    pages, browser_results = (capture_visible_pages(monitor, urls, old_pages, state_dir, browser_cache) if scan_images
-                              else (build_page_results(monitor, urls, old_pages, workers=workers), None))
-    # Each successfully captured page establishes its own baseline. A failing
-    # sibling must not suppress future changes on pages already captured.
-    baseline = old_state is None
-    snapshot = build_snapshot(
-        name,
-        pages,
-        baseline=baseline,
-        baseline_complete=len(pages) == len(urls) and "error" not in {page.status for page in pages},
-        old_pages=old_pages,
-    )
-    events = build_events(name, pages, old_pages, baseline=baseline and not catchup)
-    state_dir.mkdir(parents=True, exist_ok=True)
-    record_pages(name, pages, browser_results, old_pages, snapshot, events, state_dir, catchup=catchup)
-    # Durable evidence + pending event must precede advancing the page snapshot.
-    atomic_json(state_path, snapshot)
-    notified = notify(definition, events, send_notifications, timeout)
-    return monitor_report(name, baseline, pages, events, notified, browser_results or {}, state_path)
-
-
-def monitor_urls(definition: dict[str, Any], urls_filter: set[str] | None, limit: int | None) -> list[str]:
-    urls = [url for target in definition.get("targets", []) for url in target.get("urls", [])]
-    if urls_filter is not None:
-        urls = [url for url in urls if url in urls_filter]
-    return urls[:limit] if limit else urls
-
-
-def record_pages(name: str, pages: list[PageResult], browser_results: dict[str, dict] | None,
-                 old_pages: dict[str, Any], snapshot: dict[str, Any], events: list[dict[str, Any]], state_dir: Path,
-                 *, catchup: bool) -> None:
-    event_by_url = {event["url"]: event for event in events}
-    for page in pages:
-        record_failed_attempts(page, state_dir)
-        if page.status != "error":
-            rendered = None if browser_results is None else browser_results[page.url]
-            record_page(name, page, rendered, old_pages.get(page.url) or {}, snapshot["pages"][page.url],
-                        state_dir, event_by_url.get(page.url), catchup=catchup)
-
-
-def record_failed_attempts(page: PageResult, state_dir: Path) -> None:
-    if page.failed_attempts:
-        atomic_json(state_dir / "failed_evidence" / (uuid4().hex+".json"),
-                    {"url":page.url,"captured_at":utc_now(),"error":page.error,
-                     "failed_attempts":list(page.failed_attempts)})
-
-
-def notify(definition: dict[str, Any], events: list[dict[str, Any]], send_notifications: bool, timeout: float) -> bool:
-    webhook = ((definition.get("webhook") or {}).get("url") or "").strip()
-    notified = bool(send_notifications and webhook and events)
-    if notified:
-        post_webhook(webhook, {"source": "costfinder_self_hosted_monitor", "events": events}, timeout)
-    return notified
-
-
-def capture_visible_pages(monitor: SelfHostedMonitor, urls: list[str], old_pages: dict[str, Any], state_dir: Path,
+def capture_visible_pages(monitor: SelfHostedMonitor, urls: list[str], state_dir: Path,
                           cache: dict | None) -> tuple[list[PageResult], dict[str, dict]]:
     """逐页抓取并取得可见性证据；抓取失败而渲染可访问（或确认 404）的页面改用渲染出的文字。
 
     cache 由同一轮运行的各监控组共用，同一地址只判定一次。
     """
     cache = {} if cache is None else cache
+
     def capture_one(url):
-        page = build_page_results(monitor, [url], old_pages, workers=1)[0]
+        page = scrape_pages(monitor, [url], workers=1)[0]
         result = page_visibility(url, page, state_dir, cache)
         browser = result.get("browser", {})
         if page.status == "error" and (browser.get("accessible") or confirmed_not_found(browser)):
-            text = browser.get("text", "")
-            page = replace(page, status="new", error=None, markdown=text, facts=extract_price_facts(text))
+            page = replace(page, status="captured", error=None, markdown=browser.get("text", ""))
         return page, result
     with ThreadPoolExecutor(max_workers=2) as executor:
         captured = list(executor.map(capture_one, urls))
     return [page for page, _ in captured], {page.url: result for page, result in captured}
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
-    parser.add_argument("--monitor", action="append", dest="monitors")
-    parser.add_argument("--limit", type=int)
-    parser.add_argument("--timeout", type=float, default=float(os.getenv("FIRECRAWL_HTTP_TIMEOUT_SECS", "120")))
-    parser.add_argument("--workers", type=int, default=int(os.getenv("FIRECRAWL_MONITOR_WORKERS", "5")))
-    parser.add_argument("--api-url", default=FIRECRAWL_URL)
-    parser.add_argument("--api-key", default=os.getenv("FIRECRAWL_SELF_HOSTED_API_KEY") or os.getenv("FIRECRAWL_API_KEY") or "")
-    parser.add_argument("--send-notifications", action="store_true")
-    return parser.parse_args()
+def run_monitor(config: dict[str, Any], name: str, *, api_url: str, api_key: str, state_dir: Path, timeout: float,
+                limit: int | None, workers: int, urls_filter: set[str] | None = None, scan_images: bool = False,
+                browser_cache: dict | None = None, changes: Mapping[str, Mapping[str, Any]] | None = None
+                ) -> dict[str, Any]:
+    """抓取监控组 name 里 urls_filter 选中的页面并保存证据；changes 里的页面（Firecrawl 判定的变化）入队处理。"""
+    definition = config["monitors"][name]
+    urls = [url for target in definition.get("targets", []) for url in target.get("urls", [])]
+    if urls_filter is not None:
+        urls = [url for url in urls if url in urls_filter]
+    urls = urls[:limit] if limit else urls
+    monitor = SelfHostedMonitor(api_url, api_key, timeout)
+    # 不核验可见性的监控组（会员页）只抓取，browser_results 为 None
+    pages, browser_results = (capture_visible_pages(monitor, urls, state_dir, browser_cache) if scan_images
+                              else (list(scrape_pages(monitor, urls, workers=workers)), None))
+    changes = changes or {}
+    enqueued = []
+    for page in pages:
+        if page.failed_attempts:
+            atomic_json(state_dir / "failed_evidence" / (uuid4().hex + ".json"),
+                        {"url": page.url, "captured_at": utc_now(), "error": page.error,
+                         "failed_attempts": list(page.failed_attempts)})
+        if page.status == "error":
+            continue
+        rendered = None if browser_results is None else browser_results[page.url]
+        if record_page(name, page, rendered, state_dir, changes.get(page.url)):
+            enqueued.append(page.url)
+    statuses = Counter(page.status for page in pages)
+    return {
+        "monitor_name": name,
+        "total_pages": len(pages),
+        "captured": statuses["captured"],
+        "error": statuses["error"],
+        "meaningful_events": len(enqueued),
+        "enqueued_urls": enqueued,
+        "page_errors": [{"url": page.url, "error": page.error} for page in pages if page.status == "error"],
+        "successful_urls": [page.url for page in pages if page.status != "error"],
+        "visibility": [visibility_row(url, row) for url, row in (browser_results or {}).items()],
+    }
 
 
-def main() -> int:
-    args = parse_args()
-    config = load_config(args.config)
-    names = args.monitors or list(config["monitors"])
-    unknown = sorted(set(names) - set(config["monitors"]))
-    if unknown:
-        raise SystemExit(f"unknown monitor(s): {', '.join(unknown)}")
-    with run_lock(args.state_dir):
-        reports = [run_monitor(config, name, api_url=args.api_url, api_key=args.api_key, state_dir=args.state_dir, timeout=args.timeout, limit=args.limit, workers=args.workers, send_notifications=args.send_notifications) for name in names]
-    print(json.dumps({"generated_at": utc_now(), "reports": reports}, ensure_ascii=False, indent=2))
-    return 0 if all(report["error"] == 0 for report in reports) else 2
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+def safe_name(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("._") or "monitor"

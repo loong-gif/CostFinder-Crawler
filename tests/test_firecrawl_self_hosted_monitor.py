@@ -2,38 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
-from scripts.firecrawl_self_hosted_monitor import (
-    build_events,
-    build_snapshot,
-    extract_price_facts,
-    response_markdown,
-    run_monitor,
-)
-
-
-def test_extract_price_facts_ignores_non_price_copy_changes() -> None:
-    before = extract_price_facts("""New navigation\nBotox special: $12/unit\nBook now""")
-    after = extract_price_facts("""Different navigation\nBotox special: $14/unit\nBook today""")
-    assert before == ("botox special: $12/unit",)
-    assert after == ("botox special: $14/unit",)
-
-
-def test_baseline_has_no_events() -> None:
-    page = Mock(url="https://example.com", status="new", facts=("botox: $12/unit",), error=None)
-    snapshot = build_snapshot("daily_01", [page], baseline=True, baseline_complete=True)
-    assert snapshot["baseline"] is True
-    assert snapshot["baseline_complete"] is True
-    assert build_events("daily_01", [page], {}, baseline=True) == []
-
-
-def test_price_change_emits_added_and_removed_facts() -> None:
-    page = Mock(url="https://example.com", status="changed", facts=("botox: $14/unit",), error=None)
-    events = build_events("daily_01", [page], {"https://example.com": {"facts": ["botox: $12/unit"]}}, baseline=False)
-    assert events[0]["price_diff"] == {"added": ["botox: $14/unit"], "removed": ["botox: $12/unit"]}
+from scripts.firecrawl_self_hosted_monitor import response_markdown, run_monitor
+from utils import state_docs
 
 
 def test_response_markdown_supports_v1_envelope() -> None:
@@ -77,7 +50,7 @@ def test_monitor_scrapes_with_fast_mode_only(monkeypatch) -> None:
     rendered: list[str] = []
     monitor, captured = _monitor(monkeypatch, _Response(200, {"success": True, "data": {
         "markdown": "price $12", "metadata": {"statusCode": 200}}}), rendered)
-    assert monitor.scrape("https://example.com") == "price $12"
+    assert response_markdown(monitor.scrape_document("https://example.com")) == "price $12"
     assert captured["json"] == {"url": "https://example.com", "formats": ["markdown", "rawHtml"], "onlyMainContent": True,
                                 "excludeTags": ["nav", "footer", "script", "style", "noscript"], "fastMode": True}
     assert rendered == []
@@ -120,17 +93,35 @@ def test_monitor_records_both_engines_when_ego_also_fails(monkeypatch) -> None:
         "fast_mode": {"http_status": 408, "body": {"success": False, "code": "SCRAPE_TIMEOUT"}}, "ego_error": "ego_timeout"}
 
 
-def test_runner_baselines_without_webhook(tmp_path: Path, monkeypatch) -> None:
+def test_capture_saves_evidence_for_every_page_and_queues_only_firecrawl_changes(tmp_path: Path, monkeypatch) -> None:
+    from scripts.firecrawl_self_hosted_monitor import ScrapeFailure
+
     class FakeMonitor:
         def __init__(self, *args, **kwargs):
             pass
 
-        def scrape(self, url: str) -> str:
-            return "Botox special: $12/unit"
+        def scrape_document(self, url: str) -> dict:
+            if "down" in url:
+                raise ScrapeFailure("ego_scrape_failed", {"ego_error": "timeout"})
+            return {"success": True, "data": {"markdown": f"Botox special: $12/unit at {url}"}}
 
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor", FakeMonitor)
-    config = {"monitors": {"daily_01": {"targets": [{"urls": ["https://example.com"]}], "webhook": {"url": "https://webhook.invalid"}}}}
-    report = run_monitor(config, "daily_01", api_url="http://local", api_key="", state_dir=tmp_path, timeout=1, limit=None, workers=1, send_notifications=False)
-    assert report["baseline"] is True
-    assert report["meaningful_events"] == 0
-    assert json.loads((tmp_path / "daily_01.json").read_text())["pages"]["https://example.com"]["facts"] == ["botox special: $12/unit"]
+    monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep", lambda _: None)
+    urls = ["https://a.test/specials", "https://b.test/specials", "https://down.test/specials"]
+    config = {"monitors": {"daily_01": {"targets": [{"urls": urls}]}}}
+    change = {"change_type": "firecrawl_changed", "check_id": "c1", "reason": "Botox price dropped"}
+    report = run_monitor(config, "daily_01", api_url="http://local", api_key="", state_dir=tmp_path, timeout=1,
+                         limit=None, workers=1, changes={"https://a.test/specials": change,
+                                                         "https://down.test/specials": change})
+    assert report["captured"] == 2 and report["error"] == 1 and report["enqueued_urls"] == ["https://a.test/specials"]
+    assert sorted(body["url"] for _, body in state_docs.items(tmp_path / "evidence")) == urls[:2]
+    [(_, event)] = state_docs.items(tmp_path / "events")
+    assert event["url"] == "https://a.test/specials" and event["change_type"] == "firecrawl_changed"
+    assert event["firecrawl"]["reason"] == "Botox price dropped" and event["status"] == "pending"
+    # 抓取失败的页面只留失败证据，不入队；变化页面留在待抓取清单里由下一轮处理
+    [(_, failure)] = state_docs.items(tmp_path / "failed_evidence")
+    assert failure["url"] == "https://down.test/specials"
+    # 同一次 Firecrawl 判定再抓一次也不重复入队
+    run_monitor(config, "daily_01", api_url="http://local", api_key="", state_dir=tmp_path, timeout=1, limit=None,
+                workers=1, changes={"https://a.test/specials": change}, urls_filter={"https://a.test/specials"})
+    assert len(state_docs.items(tmp_path / "events")) == 1

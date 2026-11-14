@@ -2,7 +2,6 @@
 
 规则来自各路径的读写方（docs/monitor_state_retention.md）：
 - 任何代码都不再读取的路径整体删除（RETIRED）；
-- 只当天使用的到期抓取产物（state/due_monitor）保留 3 天；
 - 事件工作目录 sync/<id> 与数据质量复查目录：未结束事件的、每个 URL 最新一次抓取的、近 7 天的、
   图片读取缓存引用的保留；
 - 渲染目录 rendered/<hex>：近 3 天的与被保留内容引用的保留；
@@ -31,10 +30,12 @@ RETIRED = (
     "state/nullable_policy_apply", "state/nullable_policy_event_backup", "state/nullable_policy_dryrun.json",
     "state/nullable_policy_apply_results.json", "state/runs", "state/sync_report.json", "state/review_queue.json",
     "state/sync_progress.json", "state/monitor_run_report.json", "state/data_quality/runs",
-    "state/data_quality/report.json", "state/due_monitor/sync", "state/due_monitor/runs",
-    "state/due_monitor/control.json", "state/due_monitor/monitor_run_report.json",
+    "state/data_quality/report.json",
+    # 页面变化改由 Firecrawl 监控判定（utils/monitor_changes.py）：到期抓取的抓取目录、轮询档期、各桶基线不再使用
+    "state/due_monitor", "state/poll_schedule.json", "state/crawl_schedule/due_monitor.json",
 )
-RETIRED_GLOBS = ("state/sync_report_before_*.json",)
+RETIRED_GLOBS = ("state/sync_report_before_*.json", "state/daily_[0-9][0-9]*.json",
+                 "state/membership_[0-9][0-9]*.json")
 
 
 def _seconds(stamp: str) -> float:
@@ -58,7 +59,7 @@ def _strings(value) -> Iterator[str]:
 
 def _children(strings: Iterable[str], parent: Path, base: Path) -> set[str]:
     """引用到 parent 下的第一级名称（目录名或文件名）。相对路径按部署目录解析：
-    任务在部署目录下运行，--state-dir 给相对路径时（如 state/due_monitor）记录的也是相对路径。"""
+    任务在部署目录下运行，--state-dir 给相对路径时记录的也是相对路径。"""
     names = set()
     for text in strings:
         path = Path(text) if text.startswith("/") else base / text
@@ -98,12 +99,6 @@ def plan(base: Path, now: float | None = None) -> list[Path]:
     state = base / "state"
     doomed = [base / relative for relative in RETIRED if (base / relative).exists()]
     doomed += [path for pattern in RETIRED_GLOBS for path in base.glob(pattern)]
-
-    due = state / "due_monitor"
-    doomed += [path for path in sorted((due / "rendered").glob("*")) if _age(path, now) > 3 * DAY]
-    for name in ("evidence", "events", "failed_evidence"):
-        doomed += _aged_documents(due / name, 3, now)
-    doomed += [path for path in sorted(due.glob("costfinder_due_*.json")) if _age(path, now) > 3 * DAY]
 
     events = state_docs.items(state / "events") if (state / "costfinder.db").is_file() else []
     updated = dict(state_docs.listing(state / "events"))

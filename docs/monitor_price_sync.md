@@ -32,42 +32,34 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
 - 出现在 `clinic_promotions` 的页面是促销页（同时出现在 `clinic_memberships` 的页面也按促销页处理），
   分桶 `daily_NN`，抓取后核验可见性：经 CSS 层叠判定完全可见的爬虫内容直接作为证据，爬虫判定不了的页面由 ego-lite
   渲染（见 [`rendered_visibility_qa.md`](rendered_visibility_qa.md)「监控中的爬虫可见性证据」）。
-- 只出现在 `clinic_memberships` 的页面是会员页，分桶 `membership_NN`，只做 Firecrawl 抓取检测内容变化，不渲染；
+- 只出现在 `clinic_memberships` 的页面是会员页，分桶 `membership_NN`，只做 Firecrawl 抓取，不渲染；
   它们的事件在处理阶段标为 `excluded`（会员页只进 `clinic_memberships`）。
-- 每桶最多 50 个页面。已有桶状态文件（`daily_NN.json` / `membership_NN.json`）里的页面保持原桶，新页面放进有空位的
-  第一个桶，桶满再开新桶，所以基线始终对应同一批页面。数据库里新增或删除的 URL 下次运行自动入队或出队。
-- `monitor --config <文件>` 仍可指定手写配置（到期抓取闭环用 `state/crawl_schedule/due_monitor.json`）。
+- 每桶最多 50 个页面，每桶对应一个 Firecrawl 监控（见下节）。已有的桶（`state/firecrawl_monitors.json` 的 `buckets`）
+  里的页面保持原桶，新页面放进有空位的第一个桶，桶满再开新桶：页面换桶会让 Firecrawl 失去这个页面的基线。
+  数据库里新增或删除的 URL 下次运行自动入队或出队。
+- `monitor --config <文件>` 可指定手写配置，此时不同步 Firecrawl 监控。
 
-### 动态轮询频率
+### 页面变化由 Firecrawl 监控判定
 
-每天的主任务只抓取轮询到期的页面（`utils/monitor_frequency.py`，状态文件 `state/poll_schedule.json`），
-另外总是抓取已过 `campaign_end_date` 仍 active 的促销来源和数据质量复查队列里的来源。
-每个页面按价格行实际变化的间隔分档：
+页面是否变化由自托管 Firecrawl 的 `/v2/monitor` 判定（部署见 [`firecrawl_monitor.md`](firecrawl_monitor.md)）：
 
-| 更新间隔 | 轮询间隔 |
-| --- | --- |
-| ≤ 21 天 | 7 天 |
-| 22–60 天 | 15 天 |
-| > 60 天 | 30 天 |
-
-会员页更新慢，只有两档：
-
-| 更新间隔 | 轮询间隔 |
-| --- | --- |
-| ≤ 90 天 | 60 天 |
-| > 90 天 | 90 天 |
-
-- 更新指页面状态为 `changed`（价格行集合变化）；只有正文摘要或截图摘要变化不算。
-- 更新间隔 = max(最近 6 次变化之间间隔的中位数, 距最近一次变化的天数)。观察起点算作第一个端点；
-  从未变化的页面取距首次观察的天数。所以新页面先每周查，持续不变就逐档放慢，一旦变得频繁就回到快档。
-- 抓取失败不记变化，下次到期顺延一个档期；失败页仍由每小时重试任务处理。
-- 文件不存在时，第一次运行从 `evidence/` 的抓取时间和 `events/` 里 `change_type=changed` 的事件重建档案。
-- 每次运行结束，`run-task --notify`（见下文「运行记录」）以「小扣」机器人（`FEISHU_APP_ID`）私信
-  `FEISHU_NOTIFY_OPEN_ID`：抓取、档期、事件、待执行 SQL、自动处理（见下文「自动处理」）和失败页面；
+- 每个桶一个监控（名称 `costfinder:<桶名>`），每天 UTC 06:00 检查全部页面（`fastMode`、只取正文、去掉导航与页脚，
+  与本项目抓取的参数一致）。正文有差异时由判定模型对照 goal（促销、价格、折扣、包含单位数、会员费与权益、活动起止日期；
+  忽略导航、倒计时、评价、博客等）判定变化是否有意义（`utils/firecrawl_monitor.py`）。
+- 每日任务（UTC 08:30）先让监控与队列一致，再读取上次之后结束的检查（`utils/monitor_changes.py`）。每个页面的最新状态、
+  最近一次有意义的变化与是否已处理存在 `state/firecrawl_monitors.json`；有意义的变化另存为 `firecrawl_change` 记录。
+- 只有判定为有意义的变化（判定缺失按有意义处理）才抓取并入队处理（`change_type=firecrawl_changed`，事件带 Firecrawl 的
+  判定理由与变化内容）；抓取失败的页面下一轮仍在清单里。第一次出现（`new`）只建立基线：页面进入队列时已由发现流程抽取过。
+- Firecrawl 抓不到的页面（`error`，约 3%）由本项目的抓取（fastMode 失败时改用 ego-lite）每 7 天处理一次
+  （`change_type=firecrawl_unreachable`）。
+- 另外总是抓取已过 `campaign_end_date` 仍 active 的促销来源、数据质量复查队列里的来源、暂停小时重试的来源与到复查时间的移出来源；
+  这些抓取只留证据，由各自的规则入队。
+- 已知限制：Firecrawl 比较的是正文。同名图片换了内容（正文里图片地址不变）不算变化。
+- 每次运行结束，`run-task --notify`（见 [`monitor_run_records.md`](monitor_run_records.md)）以「小扣」机器人（`FEISHU_APP_ID`）私信
+  `FEISHU_NOTIFY_OPEN_ID`：Firecrawl 检查结果、抓取、事件、待执行 SQL、自动处理（见下文「自动处理」）和失败页面；
   没有生成报告时发送本次运行输出的末尾 15 行。`notify-run --run-id N [--dry-run]` 对已记录的运行重发或预览。
   小时重试没有抓取页面也没有处理事件时不发送。凭据在服务器 `.env`（`FEISHU_APP_SECRET`）。
-- `promo_pipeline.py monitor-schedule [--pages]` 只读查看各档页面数和今天到期数；
-  `monitor --all-pages` 忽略档期抓取全部配置页面。
+- `monitor --all-pages` 抓取全部配置页面（只留证据；入队的仍只有 Firecrawl 判定有变化的页面）。
 
 `Last Result` 为 2 是设计内的退出码，不是崩溃：`run_monitor_price_sync.py` 在任一监控有页面抓取错误或存在 `retryable` 来源时返回 2
 （见脚本末尾 `return 2 if ...`），报告中 `failure_scope` 为 `page_or_source_only`，由每小时的 `CostFinderFirecrawlMonitorRetry` 重试。
@@ -129,39 +121,7 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 
 ## 证据与事件
 
-### 运行记录（`state/costfinder.db`）
-
-每个定时任务的启动脚本（`utils/monitor_launchers.py` 生成）经 `promo_pipeline.py run-task --task <名称>` 运行命令，
-不再写 `logs/*.log`。SQLite 库 `state/costfinder.db` 保存：
-
-| 表 | 内容 |
-| --- | --- |
-| `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`services`）、命令、起止时间、退出码；永久保留 |
-| `run_output` | 运行输出逐行（标准输出与标准错误合并），保留 90 天 |
-| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention` |
-| `documents` | 监控的记录，键为相对状态目录的路径（`utils/state_docs.locate`）：`events/<ID>.json`（事件与状态）、`evidence/<ID>.json`（每次抓取的原始响应、原文与可见性证据）、`failed_evidence/<ID>.json`、`sync/<事件ID>/*.json`（冻结计划、提取、OCR、可见性门禁、图片双读，`browser.json` 除外）、`data_quality/captures/<目录>/*.json`、`scheduled_discovery/<批次>/state.json` |
-
-命令自己的 `--state-dir` 不同时（如到期抓取的 `state/due_monitor`），`runs`、`run_output` 与 `records` 仍写入启动它的那次运行所在的库
-并带上运行 ID（`COSTFINDER_RUN_ID`、`COSTFINDER_RUN_STATE`）；不经 `run-task` 运行时写入 `<state-dir>/costfinder.db`。
-`documents` 总在记录所属状态目录的库里（到期抓取的在 `state/due_monitor/costfinder.db`）。代码照旧用
-`monitor_price_store.read_json` / `atomic_json` 读写这些路径，由它们转到库里；列出与判断存在用 `state_docs.items` / `exists`。
-磁盘上出现这类路径的文件即报 `document_file_on_disk`（有写入方绕过了 `atomic_json`）。部署前已有的文件用
-`promo_pipeline.py state-docs-import --state-dir <状态目录>` 一次性导入（保留文件修改时间作为 `updated_at`）。
-渲染产物（`rendered/`、`sync/<事件ID>/browser.json`、截图与区域图）由 ego-lite 按路径写入、OCR 按路径读取，仍是文件；
-`pending_sql/*.sql` 是交给本机执行的队列，仍是文件，执行或被拒时 SQL 全文记入 `pending_sql_status`。
-
-监控主机是 WSL1：WAL 跨进程报 `locking protocol`，SQLite 默认的字节范围锁并发写入会损坏库。所有读写都经
-`utils/state_db.transaction`：每个事务先对 `costfinder.db.lock` 加 flock 排他锁，SQLite 用 `unix-none` VFS；
-`tests/test_hard_rules_static.py` 禁止其他模块 `import sqlite3`。查询示例：
-
-```bash
-cd /home/loong/costfinder_monitor && .venv/bin/python -c "
-from pathlib import Path; from utils.state_db import transaction
-with transaction(Path('state')) as db:
-    for row in db.execute(\"select id, task, started_at, exit_code from runs where exit_code <> 0 order by id desc limit 20\"):
-        print(dict(row))"
-```
-
+运行、输出、报告与监控记录存在 `state/costfinder.db`，见 [`monitor_run_records.md`](monitor_run_records.md)；
 历史文件的保留规则见 [`monitor_state_retention.md`](monitor_state_retention.md)。
 
 ### 状态文件
@@ -171,7 +131,7 @@ with transaction(Path('state')) as db:
 
 | 文件 | 含义 |
 | --- | --- |
-| `daily_01.json` 至 `daily_04.json` | 每页独立基线，失败页保留旧值 |
+| `firecrawl_monitors.json` | 每个桶的 Firecrawl 监控 ID 与 URL、每个监控已读取到的检查、每个页面的最新检查状态与待处理的变化（`utils/monitor_changes.py`） |
 | `rendered/<ID>/browser.json` | 抓取阶段的 ego-lite 渲染结果；爬虫证据足够的页面没有渲染目录 |
 | `sync/<事件ID>/browser.json`、`screenshot.png` | 可见性证据（`visibility_source` 为 `crawler_html_filtered` 或 `browser_render`）与截图 |
 | `manual_protections.json` | 手工追加的保护条目和 ID 列表 |

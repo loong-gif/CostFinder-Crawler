@@ -97,6 +97,13 @@ def _css_server():
     server.shutdown()
 
 
+@pytest.fixture(autouse=True)
+def _no_production_firecrawl_monitor(monkeypatch):
+    """本机的 FIRECRAWL_URL 经 Tailscale 指向监控主机上正在运行的 Firecrawl：测试同步监控会改动、删除生产监控。
+    所有测试默认指向不监听的本机端口，没有启动 tests/firecrawl_monitor_api_support.MonitorApi 的测试一调用即失败。"""
+    monkeypatch.setattr("utils.firecrawl_monitor.FIRECRAWL_URL", "http://127.0.0.1:9")
+
+
 @pytest.fixture
 def css_site(_css_server, monkeypatch) -> CssSite:
     # 本机测试站点不经本机的 HTTP 代理

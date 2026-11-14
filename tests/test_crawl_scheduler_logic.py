@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 
 from utils.crawl_scheduler_logic import (
     apply_result,
-    build_buckets,
     collect_business_urls,
     jitter_days,
     select_due,
@@ -70,15 +69,3 @@ def test_next_crawl_uses_interval_and_jitter() -> None:
     assert -3 <= jitter_days(12345) <= 3
 
 
-def test_buckets_dedupe_and_split() -> None:
-    buckets = build_buckets([f"u{i % 120}" for i in range(300)], size=50)
-    assert [len(b) for b in buckets] == [50, 50, 20]
-
-
-def test_monitor_config_shape() -> None:
-    from scripts.crawl_scheduler import monitor_config
-
-    config = monitor_config([["u1", "u2"], ["u3"]], NOW)
-    assert list(config["monitors"]) == ["costfinder_due_20261015_01", "costfinder_due_20261015_02"]
-    first = config["monitors"]["costfinder_due_20261015_01"]
-    assert first["targets"][0]["urls"] == ["u1", "u2"] and first["targets"][0]["type"] == "scrape"

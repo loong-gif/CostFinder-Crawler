@@ -137,7 +137,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
     files = (list((ROOT / "utils").glob("*.py")) + list((ROOT / "schema").glob("*.json"))
              + list((ROOT / "config").glob("*.py")))
     files += [ROOT / relative for relative in (
-        "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py","scripts/monitor_schedule.py",
+        "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py",
         "scripts/notify_monitor_run.py","scripts/run_task.py","scripts/state_retention.py",
         "scripts/state_docs_import.py",
         "scripts/run_data_quality_audit.py",

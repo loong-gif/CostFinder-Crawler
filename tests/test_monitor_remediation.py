@@ -129,13 +129,15 @@ def configured(root):
 def test_capture_excludes_removed_sources_until_their_recheck_is_due(tmp_path):
     remove(tmp_path, START)
     config = configured(tmp_path)
-    selected = capture_urls(tmp_path, config, {SITE}, retry_only=False, capture_all=False, started=START)
+    # Firecrawl 判定两页都有变化，移出监控的来源仍不抓
+    changes = {url: {"change_type": "firecrawl_changed", "check_id": "c1"} for url in (SITE, OTHER)}
+    selected = capture_urls(tmp_path, config, {SITE}, changes, retry_only=False, capture_all=False, started=START)
     assert SITE not in selected and OTHER in selected
-    due = capture_urls(tmp_path, config, set(), retry_only=False, capture_all=False,
+    due = capture_urls(tmp_path, config, set(), {}, retry_only=False, capture_all=False,
                        started=START + timedelta(days=30))
     assert SITE in due
     atomic_json(tmp_path / "failed_evidence/1.json", {"url": SITE, "captured_at": START.isoformat(), "error": "x"})
-    assert capture_urls(tmp_path, config, set(), retry_only=True, capture_all=False, started=START) == set()
+    assert capture_urls(tmp_path, config, set(), {}, retry_only=True, capture_all=False, started=START) == set()
 
 
 def test_failed_recheck_waits_thirty_more_days_and_a_successful_one_restores(tmp_path):

@@ -1,0 +1,49 @@
+# 自托管 Firecrawl 的 /v2/monitor 所需服务，部署到 /home/loong/firecrawl/（docker compose 自动合并同目录的 override 文件）。
+# 由 scripts/deploy_firecrawl_monitor.py 部署；变量来自同目录 .env：MONITOR_PG_PASSWORD、MONITOR_JUDGE_API_KEY。
+# 监控主机是 WSL1：容器必须 privileged + host 网络；不能挂载到镜像里已存在的路径，所以数据目录挂到新路径。
+services:
+  monitor-postgres:
+    image: postgres:17.10
+    network_mode: host
+    privileged: true
+    # 与 nuq-postgres 相同：WSL1 下 /var/run 不能在容器里创建，套接字目录用 tmpfs，并直接以 postgres 用户运行
+    # （以 root 启动时入口脚本会重建 /var/run/postgresql）；数据目录由 deploy.sh 交给 postgres（uid 999）
+    user: postgres
+    ipc: host
+    tmpfs:
+      - /var/run/postgresql:rw,mode=1777
+    environment:
+      POSTGRES_USER: monitor
+      POSTGRES_PASSWORD: ${MONITOR_PG_PASSWORD:?MONITOR_PG_PASSWORD}
+      POSTGRES_DB: firecrawl_monitor
+      PGDATA: /monitor-pgdata
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=5434"]
+    volumes:
+      - /home/loong/firecrawl_monitor_data/pg:/monitor-pgdata
+    restart: unless-stopped
+
+  # 监控比较差异时按 scrape id 读取上一次抓取的结果；Firecrawl 只支持 GCS，这里用本机的 GCS 模拟服务
+  fake-gcs:
+    image: fsouza/fake-gcs-server:1.52.2
+    network_mode: host
+    privileged: true
+    command: ["-scheme", "http", "-host", "127.0.0.1", "-port", "4443", "-backend", "filesystem",
+              "-filesystem-root", "/storage", "-external-url", "http://127.0.0.1:4443"]
+    volumes:
+      - /home/loong/firecrawl_monitor_data/gcs:/storage
+    restart: unless-stopped
+
+  api:
+    image: costfinder/firecrawl-monitor:current
+    pull_policy: never
+    depends_on:
+      - monitor-postgres
+      - fake-gcs
+    environment:
+      DATABASE_URL: postgres://monitor:${MONITOR_PG_PASSWORD:?MONITOR_PG_PASSWORD}@127.0.0.1:5434/firecrawl_monitor
+      GCS_BUCKET_NAME: firecrawl-monitor
+      STORAGE_EMULATOR_HOST: http://127.0.0.1:4443
+      MONITOR_JUDGE_BASE_URL: http://127.0.0.1:8317/v1
+      MONITOR_JUDGE_API_KEY: ${MONITOR_JUDGE_API_KEY:?MONITOR_JUDGE_API_KEY}
+      MONITOR_JUDGE_MODEL: claude-haiku-5-5
+      ALLOW_LOCAL_WEBHOOKS: "true"

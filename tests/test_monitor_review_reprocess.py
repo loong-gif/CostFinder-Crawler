@@ -22,7 +22,7 @@ def daily_run(tmp_path, monkeypatch):
     atomic_json(config, {"schema_version": 1, "monitors": {"daily": {"targets": [{"urls": [URL]}]}}})
 
     def run_monitor(config, name, *, urls_filter, **kwargs):
-        return {"monitor_name": name, "error": 1, "total_pages": 1, "successful_urls": [],
+        return {"monitor_name": name, "error": 1, "total_pages": 1, "successful_urls": [], "enqueued_urls": [],
                 "page_errors": [{"url": URL, "error": "ego_scrape_failed"}]}
 
     monkeypatch.setattr(runner, "run_monitor", run_monitor)

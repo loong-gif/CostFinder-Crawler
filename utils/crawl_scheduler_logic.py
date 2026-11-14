@@ -11,7 +11,6 @@ TIER_ORDER = ("A", "B", "C")
 MAX_BACKOFF_DAYS = 180
 FAILURES_TO_BACKOFF = 3
 NO_CHANGE_TO_DEMOTE = 3
-BUCKET_SIZE = 50
 
 
 def jitter_days(business_id: int) -> int:
@@ -64,6 +63,7 @@ def select_due(
                 "business_id": business_id,
                 "tier": entry.get("tier", "B"),
                 "next_crawl_at": str(raw),
+                "last_crawled_at": entry.get("last_crawled_at"),
                 "urls": urls,
                 "_sort": (rank.get(entry.get("tier", "B"), 1), when, business_id),
             }
@@ -129,8 +129,3 @@ def apply_result(
     new["interval_days"] = interval
     new["next_crawl_at"] = (now + timedelta(days=interval + jitter_days(business_id))).isoformat()
     return new
-
-
-def build_buckets(urls: Iterable[str], size: int = BUCKET_SIZE) -> List[List[str]]:
-    ordered = sorted(dict.fromkeys(urls))
-    return [ordered[index:index + size] for index in range(0, len(ordered), size)]
