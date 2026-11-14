@@ -111,3 +111,9 @@ state/cpa_deploy/
 .scratch/
 .metrics/
 target/coverage/
+
+# 本机安装的第三方 skill（含 scripts/run.py 与超过 20,000 字节的文件），不进入仓库
+/.agents/skills/explore/
+/.agents/skills/maintain/
+/.agents/skills/transform/
+/.claude/skills/
