@@ -1,0 +1,30 @@
+# 监控主机的历史文件保留
+
+`promo_pipeline.py state-retention --base /home/loong/costfinder_monitor` 列出可删除的路径与字节数；加 `--apply`
+在持有 `.monitor.lock` 与 `state/scheduled_discovery/.lock` 时删除，删除清单存为 `costfinder.db` 的 `state_retention`
+记录。每日数据质量任务在 `quality` 之后运行一次（`utils/monitor_launchers.data_quality_launcher`）。规则在
+`utils/state_retention.py`，测试在 `tests/test_state_retention.py`。
+
+## 规则
+
+各路径的读写方见下表。保留期按文件或目录的修改时间计算。
+
+| 路径 | 谁在读 | 保留 |
+| --- | --- | --- |
+| `logs/`、`state/runs/`、`sync_report.json`、`review_queue.json`、`sync_progress.json`、`monitor_run_report.json`、`data_quality/runs/`、`data_quality/report.json` | 已迁入 `costfinder.db` | 删除 |
+| `state/journals/`、`visual_archive/`、`discovery_validation/`、`data_quality.json`、`nullable_policy_*`、`sync_report_before_*.json`、`due_monitor/{sync,runs,control.json}` | 没有代码读写 | 删除 |
+| `state/due_monitor/{rendered,evidence,events,failed_evidence}/*`、`costfinder_due_*.json` | 只有当天的 `crawl-record` | 3 天 |
+| `state/sync/<事件ID>/` | 处理中的事件；数据质量审计取每个 URL 最新的抓取；图片读取缓存 `visual_cache` 引用的区域图 | 未结束事件的、每个 URL 最新的、缓存引用的、7 天内的保留 |
+| `state/data_quality/captures/*/` | 数据质量审计取每个 URL 最新的复查 | 每个 URL 最新的、7 天内的保留 |
+| `state/rendered/<hex>/` | 保留的事件目录、证据与缓存里的截图和区域图路径 | 被引用的与 3 天内的保留 |
+| `state/evidence/*.json` | 未结束事件的 `artifact_path`；重试上限按最近成功抓取计算 | 被引用的、每个 URL 最新的与 30 天内的保留 |
+| `state/events/*.json` | 未结束的事件每次运行都处理 | 已结束（completed、superseded、excluded）且超过 30 天的删除 |
+| `state/failed_evidence/`、`state/visibility_ocr_images/` | 重试历史、OCR 缓存 | 30 天 |
+| `state/pending_sql/{applied,rejected}/` | `pending_sql` 状态事件按文件名核对；未完成批次按批次名前缀核对 | 被引用的与 30 天内的保留 |
+| `state/scheduled_discovery/<批次>/` | 每 5 分钟读取每个批次的 `state.json` | 未完成的保留；完成且超过 30 天的删除 |
+| `price_sync_backups/` | 部署前的旧文件 | 最近 5 次 |
+| `output/pipeline/crawl_schedule/` | 当次 `crawl-schedule plan` 的快照 | 14 天 |
+
+路径引用按 JSON 内所有字符串值查找；相对路径按部署目录解析（任务在部署目录下运行，`--state-dir state/due_monitor`
+这类相对路径会原样记录）。`visual_verifications.json`、`daily_*.json`、`poll_schedule.json`、`crawl_schedule/`、
+`retry_limits.json` 等工作状态文件不在规则内，一直保留。

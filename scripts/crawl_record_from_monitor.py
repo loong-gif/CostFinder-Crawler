@@ -77,7 +77,8 @@ def load_monitor_run(
             if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < since:
                 continue
             event = json.loads(path.read_text(encoding="utf-8"))
-            if event.get("status") in CHANGE_EVENT_STATUSES and event.get("url"):
+            # monitor_capture_record.enqueue 把变化类型存在 change_type，status 是事件的处理状态
+            if event.get("change_type") in CHANGE_EVENT_STATUSES and event.get("url"):
                 event_urls.add(canonical_scrape_url(event["url"]))
     failed_urls: set[str] = set()
     failed_dir = state_dir / "failed_evidence"

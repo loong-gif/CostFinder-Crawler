@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 
 from scripts import notify_monitor_run
-from utils.monitor_price_store import atomic_json
 from utils.run_notification import report_message
+from utils.state_db import add_record
 
 STARTED = "2026-11-07T08:30:00+00:00"
 REPORT = {
@@ -62,29 +62,23 @@ def test_summary_without_remediation_has_no_remediation_lines():
     assert "自动处理" not in text and "基础设施故障" not in text and "流水线问题" not in text
 
 
-def run(tmp_path, monkeypatch, capsys, *, run_type, exit_code, report=None):
+def run(tmp_path, *, run_type, exit_code, report=None):
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"schema_version": 1, "monitors": {"daily": {"targets": [{"urls": ["https://a.test"]}]}}}))
-    (tmp_path / "monitor.log").write_text("line 1\nTraceback (most recent call last):\nKeyError: 'x'\n")
     if report is not None:
-        atomic_json(tmp_path / "sync_report.json", report)
-    monkeypatch.setattr("sys.argv", ["notify", "--state-dir", str(tmp_path), "--config", str(config),
-                                     "--run-type", run_type, "--started-at", STARTED, "--exit-code", str(exit_code),
-                                     "--log", str(tmp_path / "monitor.log"), "--dry-run"])
-    assert notify_monitor_run.main() == 0
-    return capsys.readouterr().out
+        add_record(tmp_path, "monitor_report", report, subject=report["run_type"])
+    tail = ["line 1", "Traceback (most recent call last):", "KeyError: 'x'"]
+    return notify_monitor_run.notice(tmp_path, run_type, STARTED, exit_code, tail, config)
 
 
-def test_crash_without_a_fresh_report_sends_the_log_tail(tmp_path, monkeypatch, capsys):
+def test_crash_without_a_fresh_report_sends_the_log_tail(tmp_path):
     stale = {**REPORT, "generated_at": "2026-11-06T09:00:00+00:00"}
-    out = run(tmp_path, monkeypatch, capsys, run_type="full_monitor", exit_code=1, report=stale)
+    out = run(tmp_path, run_type="full_monitor", exit_code=1, report=stale)
     assert "运行异常终止，退出码 1" in out and "KeyError: 'x'" in out
 
 
-def test_idle_hourly_retry_sends_nothing_and_a_busy_one_is_reported(tmp_path, monkeypatch, capsys):
+def test_idle_hourly_retry_sends_nothing_and_a_busy_one_is_reported(tmp_path):
     idle = {**REPORT, "run_type": "failure_retry", "monitors": [], "selected_events": 0}
-    assert run(tmp_path, monkeypatch, capsys, run_type="failure_retry", exit_code=0,
-               report=idle).strip() == "idle retry run: no notification"
+    assert run(tmp_path, run_type="failure_retry", exit_code=0, report=idle) is None
     busy = {**REPORT, "run_type": "failure_retry"}
-    assert "【CostFinder 失败重试】" in run(tmp_path, monkeypatch, capsys, run_type="failure_retry", exit_code=2,
-                                           report=busy)
+    assert "【CostFinder 失败重试】" in run(tmp_path, run_type="failure_retry", exit_code=2, report=busy)

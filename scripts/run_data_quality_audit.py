@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -20,6 +21,7 @@ from utils.data_quality_writer import SNAPSHOT_TABLES, render_audit
 from utils.monitor_database_snapshot import api_snapshot
 from utils.monitor_price_store import atomic_json, manual_protections, now, read_json, run_lock
 from utils.pipeline_db import fresh_snapshot, load_snapshot
+from utils.state_db import add_record, record_body
 
 
 def load_captures(root):
@@ -175,6 +177,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=ROOT / "output/data_quality_state")
     parser.add_argument("--snapshot", type=Path, help="Saved snapshot.json (read_snapshot format) instead of reading now")
+    parser.add_argument("--snapshot-record", type=int,
+                        help="Replay the data_quality_snapshot record with this id from <state-dir>/costfinder.db")
     parser.add_argument("--management-api", action="store_true",
                         help="Run read.sql through the Supabase Management API read-only endpoint "
                              "(the monitor host has no Supabase CLI)")
@@ -187,24 +191,28 @@ def main():
                         help="Stop starting new rendered rechecks after this many seconds (0 = unlimited); "
                              "unfinished entries stay queued for the next run")
     args = parser.parse_args()
-    if args.snapshot and args.recheck:
+    if (args.snapshot or args.snapshot_record) and args.recheck:
         parser.error("offline snapshots cannot trigger external rechecks")
-    if args.snapshot and args.management_api:
+    if (args.snapshot or args.snapshot_record) and args.management_api:
         parser.error("--management-api reads the database now; it cannot be combined with --snapshot")
     load_dotenv(ROOT / ".env")
     root = args.state_dir
     with run_lock(root):
         protections = manual_protections(read_json(root / "manual_protections.json", {}))
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-        directory = root / "data_quality/runs" / stamp
         # 只读快照：本机由 Supabase CLI（--linked）执行 read.sql；监控主机（--management-api）经 Management API 执行
-        # 同一 read.sql；逐表核对行数
-        read = api_snapshot if args.management_api else fresh_snapshot
-        snapshot_path = args.snapshot or read(directory, SNAPSHOT_TABLES)
-        snapshot = load_snapshot(snapshot_path, SNAPSHOT_TABLES, typed=False)
+        # 同一 read.sql；逐表核对行数。快照存为 data_quality_snapshot 记录，--snapshot-record 可重放
+        if args.snapshot_record:
+            snapshot = record_body(root, args.snapshot_record)
+        elif args.snapshot:
+            snapshot = load_snapshot(args.snapshot, SNAPSHOT_TABLES, typed=False)
+        else:
+            read = api_snapshot if args.management_api else fresh_snapshot
+            with tempfile.TemporaryDirectory() as directory:
+                snapshot = load_snapshot(read(Path(directory), SNAPSHOT_TABLES), SNAPSHOT_TABLES, typed=False)
+            add_record(root, "data_quality_snapshot", snapshot)
         captures = read_json(args.captures) if args.captures else load_captures(root)
         report = audit_snapshot(snapshot, captures, protections=protections)
-        atomic_json(directory / "plan.json", report)
+        add_record(root, "data_quality_plan", report)
         atomic_json(root / "manual_protections.json", protections)
         queue = merge_queue(read_json(root / "data_quality/recheck_queue.json", {}), report["rechecks"])
         atomic_json(root / "data_quality/recheck_queue.json", queue)
@@ -214,17 +222,16 @@ def main():
             captures = load_captures(root)
             report = audit_snapshot(snapshot, captures, protections=protections)
             report["rechecks_deferred"] = deferred
-            atomic_json(directory / "plan.json", report)
+            add_record(root, "data_quality_plan", report)
         if args.apply:
             # ready 修复由确定性规则冻结，DO 块逐行 CAS 核对与写后核对；Rendering only: the SQL runs later through the Supabase MCP, then the batch gate runs.
             report["apply"] = render_audit(report, snapshot, root, protections)
-        atomic_json(directory / "report.json", report)
-        atomic_json(root / "data_quality/report.json", report)
+        report_id = add_record(root, "data_quality_report", report)
     if args.recheck:
         result = subprocess.run([sys.executable, str(ROOT / "scripts/promo_pipeline.py"), "monitor",
                                  "--state-dir", str(root), "--recheck-data-quality-only"], check=False)
-        atomic_json(directory / "promotion_recheck.json", {"exit_code": result.returncode})
-    print(json.dumps({"report": str(directory / "report.json"), **report["counts"],
+        add_record(root, "data_quality_promotion_recheck", {"exit_code": result.returncode, "report": report_id})
+    print(json.dumps({"report_record": report_id, **report["counts"],
                       "pending_sql_files": [r["sql_path"] for r in report.get("apply", {}).get("rendered", [])],
                       "apply_skipped": report.get("apply", {}).get("skipped", [])}, ensure_ascii=False))
 

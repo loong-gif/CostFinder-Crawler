@@ -72,7 +72,8 @@ python scripts/crawl_scheduler.py record --results state/crawl_schedule/results.
 ## 服务器上的运行（2026-10-15 起）
 
 - 主机 `72.52.161.65`（SSH 别名 `firecrawl`，WSL Ubuntu），目录 `/home/loong/costfinder_monitor`。
-- Windows 任务 `CostFinderCrawlDue`：每天 03:30（服务器太平洋时间）运行 `run_crawl_due.sh`，日志 `logs/crawl_due.log`。
+- Windows 任务 `CostFinderCrawlDue`：每天 03:30（服务器太平洋时间）运行部署目录的 `run_crawl_due.sh`，它经 `run-task --task crawl_due`
+  执行 `scripts/run_crawl_due.sh`，运行与输出记入 `state/costfinder.db`（见 `docs/monitor_price_sync.md`「运行记录」）。
   流程：`crawl_scheduler.py plan --apply --cap 30` → `monitor --capture-only`（独立 `state/due_monitor/`，
   只抓取，不生成计划和待执行 SQL，不发通知）→ `crawl_record_from_monitor.py` →
   `crawl_scheduler.py record --apply`。单次上限用环境变量 `CRAWL_DUE_CAP` 调整。
@@ -85,7 +86,7 @@ python scripts/crawl_scheduler.py record --results state/crawl_schedule/results.
 ### 城市发现和处理
 
 - `CostFinderScheduledDiscovery` 从服务器当地时间 04:30 起每 5 分钟运行；每天处理最多 5 个到期活跃城市，其余运行恢复未完成的批次。
-- 批次保存在 `/home/loong/costfinder_monitor/state/scheduled_discovery/<UTC时间戳>/`，包括发现结果、页面决策、原始抓取、快照及处理计划；日志为 `logs/scheduled_discovery.log`。
+- 批次保存在 `/home/loong/costfinder_monitor/state/scheduled_discovery/<UTC时间戳>/`，包括发现结果、页面决策、原始抓取、快照及处理计划；每次运行与输出记入 `state/costfinder.db`（任务 `scheduled_discovery`）。
 - 登记、页面抽取、offer 抽取和服务关联生成的 SQL 经 `state/pending_sql/` 交给本机每 5 分钟执行；服务器确认 `applied/` 后才进入下一阶段。被拒的 SQL 基于新快照重新规划，待核验页面留在批次中继续处理。
 - 页面标题与路径共同明确指向其他城市时，审核和抽取都会排除该页面；每次重新抓取使用新的原始数据目录，抽取只读取本次抓取结果。
 - 任务使用 `state/scheduled_discovery/.lock` 避免重复运行，城市调度状态与到期抓取共用 `state/crawl_schedule/.lock`。中断后重新启动同一任务即可恢复；不得手动移动待执行 SQL 充当执行确认。

@@ -17,7 +17,7 @@ Daily、00:30，下次运行 2026-11-07 00:30。
 Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.14 的安装包；系统库 `libgomp` 解压在该目录的
 `lib_root/`，不改系统；关闭 oneDNN 加速以避开 PaddlePaddle 3.x 的 `ConvertPirAttribute2RuntimeAttribute` 报错），
 监听服务器 8082 端口（服务器防火墙只放行项目 IP），由 Windows 任务 `CostFinderOcrService`（登录时启动，
-`wsl.exe -d Ubuntu -- /home/loong/costfinder_monitor/run_ocr_service.sh`，日志 `logs/ocr_service.log`）启动。
+`wsl.exe -d Ubuntu -- /home/loong/costfinder_monitor/run_ocr_service.sh`，运行记录为 `costfinder.db` 中任务 `ocr_service`）启动。
 流水线的唯一入口是 `utils.paddle_ocr_markdown.ocr_lines`，直接调用 `utils.service_endpoints` 中的地址（本机
 `http://72.52.161.65:8082`，服务器上的任务 `http://127.0.0.1:8082`）。服务暂时不可用时 `ocr_lines` 按递增间隔重试，
 仍失败即终止命令。
@@ -62,9 +62,9 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
   从未变化的页面取距首次观察的天数。所以新页面先每周查，持续不变就逐档放慢，一旦变得频繁就回到快档。
 - 抓取失败不记变化，下次到期顺延一个档期；失败页仍由每小时重试任务处理。
 - 文件不存在时，第一次运行从 `evidence/` 的抓取时间和 `events/` 里 `change_type=changed` 的事件重建档案。
-- 每次运行结束，启动脚本调用 `promo_pipeline.py notify-run`，以「小扣」机器人（`FEISHU_APP_ID`）私信
+- 每次运行结束，`run-task --notify`（见下文「运行记录」）以「小扣」机器人（`FEISHU_APP_ID`）私信
   `FEISHU_NOTIFY_OPEN_ID`：抓取、档期、事件、待执行 SQL、自动处理（见下文「自动处理」）和失败页面；
-  没有生成报告时发送日志末尾。
+  没有生成报告时发送本次运行输出的末尾 15 行。`notify-run --run-id N [--dry-run]` 对已记录的运行重发或预览。
   小时重试没有抓取页面也没有处理事件时不发送。凭据在服务器 `.env`（`FEISHU_APP_SECRET`）。
 - `promo_pipeline.py monitor-schedule [--pages]` 只读查看各档页面数和今天到期数；
   `monitor --all-pages` 忽略档期抓取全部配置页面。
@@ -77,9 +77,11 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 不会被每小时重新打开。
 数据质量审计入口为 `run_data_quality_daily.sh`，需另建每小时触发的 Windows 任务
 `CostFinderDataQualityDaily`；脚本只在上海时间 **09** 点执行，其余小时直接退出，因此不受太平洋
-夏令时影响。它运行 `promo_pipeline.py quality --management-api --recheck`：监控主机没有 Supabase CLI，同一条只读快照
-查询 `read.sql` 经 Supabase Management API 的只读端点执行（`utils/monitor_database_snapshot.py`，同样存为运行目录的
-`snapshot.json` 并逐表核对行数）；
+夏令时影响。它依次运行 `deactivate-expired`、`quality --management-api --recheck` 与 `state-retention --apply`，
+任一步失败即停止，并由 `run-task --notify` 发送失败通知（成功不通知；其他小时的空运行以 0 退出并覆盖任务的上次结果，
+失败只能靠通知被看见）。监控主机没有 Supabase CLI，同一条只读快照查询 `read.sql` 经 Supabase Management API 的
+只读端点执行（`utils/monitor_database_snapshot.py`，逐表核对行数）；快照、计划与报告存为 `costfinder.db` 的
+`data_quality_snapshot`、`data_quality_plan`、`data_quality_report` 记录，`quality --snapshot-record <ID>` 可重放；
 只读审计并定向重抓到期、缺权益和超过七天未成功核验的来源，不带 `--apply`，也共享 `.monitor.lock`。
 同一来源的抓取和浏览器/提取分别累计连续失败，达到 **3 轮**后暂停该阶段的
 小时重试，事件保持 `retryable`，不进入审查清单；每日主任务每天把暂停的页面加入抓取，自动续跑。
@@ -87,7 +89,7 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 暂停的提取阶段在主任务取得该页新正文后重新核验，提取成功后清零。
 某一阶段成功不会清空其他阶段的失败计数。
 
-事件状态由 `utils/monitor_review_policy.py` 决定，只有证据无法判定的情形进入审查清单 `review_queue.json`：
+事件状态由 `utils/monitor_review_policy.py` 决定，只有证据无法判定的情形进入审查清单（`review_queue` 记录）：
 用户手工保护、无法唯一对应的 Source/Offer 身份（`ambiguous_offer_match`、`ambiguous_item_match`、
 没有既有行且地址相同的 `source_business_ambiguous`）、跨域跳到第三方网站，以及用户显式关闭的
 图片写入。网络异常（含 `SSLError`、`ReadTimeout`）、渲染失败与 401/403 凭据被拒绝是临时故障，等待重试。页面被拦截或为空、模型输出
@@ -116,7 +118,7 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 证据明确的来源继续同步。来源内存在不确定候选时，明确的兄弟优惠
 可以更新，但保留审查项，不据此停用未匹配的优惠。`is_offer_extracted` 由数据库触发器根据关联 Offer 行是否存在派生。
 已经核验完成的批次可保存为 `state/verified_batch_receipts.json`：每次运行重新比较指定记录
-及其字段、版本，结果写入 `sync_report.json` 的 `previously_verified`。这只确认已完成的部分，
+及其字段、版本，结果写入运行报告（`monitor_report` 记录）的 `previously_verified`。这只确认已完成的部分，
 不会重放旧计划、覆盖后来修改，或把整个来源的剩余审查标为通过。
 凭据只放在本地/服务器 `.env`，不要放进聊天、报告或 Git。
 
@@ -127,8 +129,37 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 
 ## 证据与事件
 
-所有运行记录在服务器 `state`，可用 `scripts/export_monitor_price_sync.py`
-导出到项目 `output/monitor_price_sync/server_state`：
+### 运行记录（`state/costfinder.db`）
+
+每个定时任务的启动脚本（`utils/monitor_launchers.py` 生成）经 `promo_pipeline.py run-task --task <名称>` 运行命令，
+不再写 `logs/*.log`。SQLite 库 `state/costfinder.db` 保存：
+
+| 表 | 内容 |
+| --- | --- |
+| `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`services`）、命令、起止时间、退出码；永久保留 |
+| `run_output` | 运行输出逐行（标准输出与标准错误合并），保留 90 天 |
+| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名）、`state_retention` |
+
+命令自己的 `--state-dir` 不同时（如到期抓取的 `state/due_monitor`），记录仍写入启动它的那次运行所在的库并带上运行 ID
+（`COSTFINDER_RUN_ID`、`COSTFINDER_RUN_STATE`）。不经 `run-task` 运行时写入 `<state-dir>/costfinder.db`。
+
+监控主机是 WSL1：WAL 跨进程报 `locking protocol`，SQLite 默认的字节范围锁并发写入会损坏库。所有读写都经
+`utils/state_db.transaction`：每个事务先对 `costfinder.db.lock` 加 flock 排他锁，SQLite 用 `unix-none` VFS；
+`tests/test_hard_rules_static.py` 禁止其他模块 `import sqlite3`。查询示例：
+
+```bash
+cd /home/loong/costfinder_monitor && .venv/bin/python -c "
+from pathlib import Path; from utils.state_db import transaction
+with transaction(Path('state')) as db:
+    for row in db.execute(\"select id, task, started_at, exit_code from runs where exit_code <> 0 order by id desc limit 20\"):
+        print(dict(row))"
+```
+
+历史文件的保留规则见 [`monitor_state_retention.md`](monitor_state_retention.md)。
+
+### 状态文件
+
+服务器 `state` 下的工作文件，可用 `scripts/export_monitor_price_sync.py` 导出到项目 `output/monitor_price_sync/server_state`：
 
 | 文件 | 含义 |
 | --- | --- |
@@ -141,12 +172,10 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 | `sync/<事件ID>/extraction.json`、`evidence.json`、`visibility.json` | 结构化提取和逐条证据门禁 |
 | `sync/<事件ID>/plan.json`、`plan_attempt_*.json` | 冻结计划和保留的旧版计划 |
 | `manual_protections.json` | 手工追加的保护条目和 ID 列表 |
-| `review_queue.json`、`sync_report.json` | 来源审查清单与运行报告 |
 | `retry_limits.json` | 按来源和阶段（`scrape`、`processing`）保存连续失败次数、首次与最后失败时间、最后原因；报告的 `paused_retries` 列出达到上限的项目 |
 | `site_failure_days.json` | 正在计数的站点失败来源及其失败日期 |
 | `monitor_removals.json` | 移出监控的来源、原因、移出时间与下次复查时间 |
 | `remediation_log.jsonl` | 自动处理的只追加存档 |
-| `runs/*_full_monitor.json`、`runs/*_failure_retry.json` | 历次完整运行和失败重试报告，小时报告不覆盖周报告 |
 | `pending_sql/*.sql` | 待执行的写入：每个冻结计划一个 DO 块，文件头含计划 ID、plan sha256、来源 URL、业务 ID 与各表操作数 |
 | `pending_sql/applied/` | 已经 MCP 执行并标记的文件 |
 

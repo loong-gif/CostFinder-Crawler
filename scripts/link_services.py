@@ -2,7 +2,7 @@
 
   plan [--business-id N ...] [--snapshot F] [--state-dir D]
                             读取只读快照（未给出时自动执行 read.sql 生成 snapshot.json），
-                            生成 plan.json（需要时调用 LLM）；quality 报告（D/data_quality/report.json）中
+                            生成 plan.json（需要时调用 LLM）；D/costfinder.db 最新的 quality 报告记录中
                             去向为 relink 的已关联 item 一并重新判定：一致保留（keep），判出另一服务改关联，
                             判不出置 NULL（unlink）；LLM 确认保留的映射按"offer 原文 + item 名称"
                             写入 service_mapping_confirmations.json，quality 不再报出
@@ -18,12 +18,12 @@ from dotenv import load_dotenv
 
 from utils import pipeline_db
 from utils.data_quality_audit import relink_items
-from utils.monitor_price_store import read_json
 from utils.offer_extraction_llm import build_client_from_env
 from utils.pipeline_db import load_snapshot, write_text
 from utils.pipeline_run import PROJECT_ROOT
 from utils.service_mapping_confirmations import record_confirmations
 from utils.service_linking import SNAPSHOT_TABLES, build_plan, dump_plan, render_apply, snapshot_tables
+from utils.state_db import latest_record
 
 OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "link_services"
 
@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         if client is None:
             raise RuntimeError("LLM client is not configured (LLM_API_KEY / LLM_MODEL / LLM_API_URL)")
         # quality 交来重新判定的 item（service_scope_evidence 规则，去向 relink）
-        relink = frozenset(relink_items(read_json(args.state_dir / "data_quality" / "report.json", {})))
+        relink = frozenset(relink_items(latest_record(args.state_dir, "data_quality_report") or {}))
         snapshot = args.snapshot or pipeline_db.fresh_snapshot(pipeline_db.run_dir(OUTPUT_DIR),
                                                                snapshot_tables(args.business_id))
         plan = build_plan(load_snapshot(snapshot, SNAPSHOT_TABLES), client, relink)

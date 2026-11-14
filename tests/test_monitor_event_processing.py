@@ -7,6 +7,7 @@ import pytest
 from monitor_health_support import monitor_services  # noqa: F401
 from scripts.run_monitor_price_sync import main, process_events
 from utils.monitor_price_store import atomic_json
+from utils.state_db import latest_record
 
 
 def capture_browser_unavailable(*args,**kwargs):
@@ -44,9 +45,9 @@ def test_capture_only_run_records_captures_without_planning_or_pending_sql(tmp_p
     monkeypatch.setattr("scripts.run_monitor_price_sync.render_pending",lambda *a:pytest.fail("capture-only run renders no SQL"))
     monkeypatch.setattr("sys.argv",["sync","--state-dir",str(tmp_path),"--config",str(config),"--all-pages","--capture-only"])
     assert main() == 0
-    report=json.loads((tmp_path / "monitor_run_report.json").read_text())
+    report=latest_record(tmp_path, "capture_report")
     assert report["reports"][0]["successful_urls"] == ["https://a.test/specials"]
-    assert not (tmp_path / "pending_sql").exists() and not (tmp_path / "sync_report.json").exists()
+    assert not (tmp_path / "pending_sql").exists() and latest_record(tmp_path, "monitor_report", "full_monitor") is None
 
 
 def test_membership_source_is_excluded_from_promotion_monitoring_and_never_selected_again(tmp_path,monkeypatch):
@@ -87,13 +88,11 @@ def test_failed_page_and_review_source_do_not_block_ready_source_write(tmp_path,
     monkeypatch.setattr("scripts.run_monitor_price_sync.render_pending",render)
     monkeypatch.setattr("sys.argv",["sync","--state-dir",str(tmp_path),"--config",str(config)])
     assert main() == 2  # Failed page remains visible to the scheduler for retry.
-    report=json.loads((tmp_path / "sync_report.json").read_text())
+    report=latest_record(tmp_path, "monitor_report", "full_monitor")
     assert writes == [{"id":4,"values":{"discount_price":12}}]
     assert "write_enabled" not in report
     assert report["scrape_failed_pages"] == 1
     assert report["source_status_counts"] == {"pending_sql":1,"review":1}
     assert report["failure_scope"] == "page_or_source_only"
-    archived=next((tmp_path / "runs").glob("*.json"))
-    assert json.loads(archived.read_text()) == report
     assert report["run_type"] == "full_monitor"
     assert not (tmp_path / "journals").exists()

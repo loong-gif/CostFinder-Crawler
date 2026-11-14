@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from utils.state_db import add_record
+
 PENDING_DIR_NAME = "pending_sql"
 APPLIED_DIR_NAME = "applied"
 REJECTED_DIR_NAME = "rejected"
@@ -64,8 +66,9 @@ def list_pending(directory: Path) -> list[tuple[Path, list[str]]]:
             if path.parent.name != APPLIED_DIR_NAME and not _from_outage(path)]
 
 
-def _move_out(path: Path, folder: str) -> Path:
-    """把文件移入 pending_sql/<folder>/；<ts>/apply.sql 连同其目录一起移动。"""
+def _move_out(path: Path, folder: str, error: str | None = None) -> Path:
+    """把文件移入 pending_sql/<folder>/；<ts>/apply.sql 连同其目录一起移动。
+    状态变化另存为状态目录 costfinder.db 的 pending_sql_status 记录（subject 为文件名）。"""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -75,6 +78,8 @@ def _move_out(path: Path, folder: str) -> Path:
     target = root / folder / source.name
     target.parent.mkdir(exist_ok=True)
     shutil.move(str(source), target)
+    add_record(root.parent, "pending_sql_status", {"status": folder, "path": str(target), "error": error},
+               subject=source.name)
     return target / path.name if nested else target
 
 
@@ -86,6 +91,6 @@ def mark_applied(path: Path) -> Path:
 def mark_rejected(path: Path, error: str) -> Path:
     """把被自身核对拒绝的文件移入 pending_sql/rejected/，错误原文存为同目录的 <文件>.error.txt。
     监控的 settle 把移出 pending_sql/ 的文件视为缺失，事件回到 retryable 并按新证据重新规划。"""
-    target = _move_out(path, REJECTED_DIR_NAME)
+    target = _move_out(path, REJECTED_DIR_NAME, error)
     target.with_name(target.name + ".error.txt").write_text(error, encoding="utf-8")
     return target

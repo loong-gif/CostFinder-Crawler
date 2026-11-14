@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from utils.monitor_host import BASE, remote_powershell, remote_python  # noqa: E402
-from utils.monitor_launchers import data_quality_launcher, discovery_launcher, monitor_launcher  # noqa: E402
+from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, discovery_launcher,  # noqa: E402
+                                     monitor_launcher, ocr_service_launcher, services_launcher)
 
 
 # 主机 .env 由部署整体替换：只读令牌必须存在，其余凭据存在才写入
@@ -137,7 +138,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
              + list((ROOT / "config").glob("*.py")))
     files += [ROOT / relative for relative in (
         "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py","scripts/monitor_schedule.py",
-        "scripts/notify_monitor_run.py",
+        "scripts/notify_monitor_run.py","scripts/run_task.py","scripts/state_retention.py",
         "scripts/run_data_quality_audit.py",
         "scripts/crawl_scheduler.py","scripts/read_snapshot.py",
         "scripts/process_discovery_results.py","scripts/select_next_city.py","scripts/crawl_report.py",
@@ -152,18 +153,14 @@ def deploy(host: str, include_credentials: bool, commit: str):
     if include_credentials:
         payload[".env"] = host_env(dotenv_values(ROOT / ".env"))
     payload["DEPLOYED_COMMIT"] = (commit + "\n").encode()
-    payload["run_crawl_due.sh"] = (ROOT / "scripts/run_crawl_due.sh").read_bytes()
+    payload["scripts/run_crawl_due.sh"] = (ROOT / "scripts/run_crawl_due.sh").read_bytes()
+    payload["run_crawl_due.sh"] = crawl_due_launcher()
     payload["run_scheduled_discovery.sh"] = discovery_launcher()
     payload["run_services.sh"] = services_launcher()
-    payload["run_monitor_validation.sh"] = monitor_launcher("monitor.log", "full_monitor", "")
-    payload["run_monitor_retry.sh"] = monitor_launcher("retry.log", "failure_retry", " --retry-transient-only",
-                                                       yield_to_running=True)
+    payload["run_monitor_validation.sh"] = monitor_launcher("full_monitor", "")
+    payload["run_monitor_retry.sh"] = monitor_launcher("failure_retry", " --retry-transient-only", yield_to_running=True)
     payload["run_data_quality_daily.sh"] = data_quality_launcher()
-    # PaddleOCR 服务：独立的 Python 3.12 环境（/home/loong/ocr_service），只监听本机 127.0.0.1:8082。
-    payload["run_ocr_service.sh"] = (
-        '#!/bin/sh\nset -eu\nBASE="'+BASE+'"\nOCR=/home/loong/ocr_service\nexec >>"$BASE/logs/ocr_service.log" 2>&1\ndate -u\n'
-        'export LD_LIBRARY_PATH="$OCR/lib_root/usr/lib/x86_64-linux-gnu"\nexport PYTHONUNBUFFERED=1\n'
-        'cd "$BASE"\nexec "$OCR/venv/bin/python" -m utils.ocr_service\n').encode()
+    payload["run_ocr_service.sh"] = ocr_service_launcher()
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream,mode="w:gz") as archive:
         for name,content in payload.items():
@@ -212,27 +209,6 @@ KEEP_CONSOLE_COMMAND = ("$line = query session loong | Select-Object -Skip 1 -Fi
                         "if ($line -match '\\s(\\d+)\\s+Disc') { tscon $Matches[1] /dest:console; exit $LASTEXITCODE }; "
                         "exit 0")
 SERVICES_TASK = "CostFinderServices"
-
-
-def services_launcher() -> bytes:
-    """loong 登录后以 root 启动 WSL 中的 dockerd，再启动 Firecrawl（3002）与 CPA（8317）的容器。
-
-    WSL1 的 /run 不随主机重启清空：dockerd 未运行时先删除上次留下的 pid、socket 与 containerd 运行目录，
-    否则容器启动报 "failed to start shim: ... file exists"。
-    """
-    return (
-        '#!/bin/sh\nset -eu\nBASE="'+BASE+'"\nmkdir -p "$BASE/logs"\nexec >>"$BASE/logs/services.log" 2>&1\ndate -u\n'
-        'if ! docker info >/dev/null 2>&1; then\n'
-        '  rm -rf /var/run/docker.pid /var/run/docker.sock /var/run/docker/containerd /run/containerd\n'
-        '  setsid dockerd >>/var/log/dockerd.log 2>&1 </dev/null &\n'
-        '  tries=0\n'
-        '  until docker info >/dev/null 2>&1; do\n'
-        '    tries=$((tries + 1)); [ "$tries" -le 90 ] || { echo dockerd_not_ready; exit 1; }; sleep 2\n'
-        '  done\n'
-        'fi\n'
-        'cd /home/loong/firecrawl && docker compose up -d\n'
-        'cd /home/loong/cliproxyapi && docker compose up -d\n'
-        'docker ps --format "{{.Names}} {{.Status}}"\n').encode()
 
 
 def ensure_services_task(host: str) -> str:

@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 
 from scripts.crawl_record_from_monitor import load_monitor_run, results_from_monitor
+from utils.monitor_capture_record import enqueue
 
 SINCE = datetime(2026, 10, 15, tzinfo=timezone.utc)
 
@@ -40,16 +41,16 @@ def test_event_marks_change_even_when_status_same() -> None:
 
 
 def test_load_monitor_run_ignores_stale_snapshots_and_events(tmp_path) -> None:
-    (tmp_path / "events").mkdir()
     fresh = {"updated_at": "2026-10-16T00:00:00+00:00", "pages": {"https://a.com/p": {"last_status": "changed"}}}
     stale = {"updated_at": "2026-10-01T00:00:00+00:00", "pages": {"https://b.com/p": {"last_status": "changed"}}}
     (tmp_path / "m1.json").write_text(json.dumps(fresh))
     (tmp_path / "m2.json").write_text(json.dumps(stale))
-    event = tmp_path / "events" / "e1.json"
-    event.write_text(json.dumps({"status": "content_changed", "url": "https://a.com/p"}))
-    old_event = tmp_path / "events" / "e2.json"
-    old_event.write_text(json.dumps({"status": "content_changed", "url": "https://b.com/p"}))
-    os.utime(old_event, (0, 0))
+    # 事件由监控的 enqueue 写入：变化类型在 change_type，status 是处理状态 pending
+    evidence = tmp_path / "evidence" / "a1.json"
+    enqueue(tmp_path, {"status": "content_changed", "url": "https://a.com/p"}, "e1", "a1", evidence)
+    enqueue(tmp_path, {"status": "catchup", "url": "https://c.com/p"}, "e3", "a3", evidence)
+    enqueue(tmp_path, {"status": "content_changed", "url": "https://b.com/p"}, "e2", "a2", evidence)
+    os.utime(tmp_path / "events" / "e2.json", (0, 0))
     (tmp_path / "failed_evidence").mkdir()
     (tmp_path / "failed_evidence" / "f1.json").write_text(
         json.dumps({"url": "https://f.com/p", "captured_at": "2026-10-16T00:00:00+00:00"})

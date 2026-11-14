@@ -9,11 +9,12 @@ from typing import Callable
 from utils.monitor_event_queue import retry_failed_scrape_urls
 from utils.monitor_frequency import due_urls, load_schedule, record_reports
 from utils.monitor_price_retry import RetryLimits
-from utils.monitor_price_store import atomic_json, now
+from utils.monitor_price_store import now
 from utils.monitor_price_writer_plan import normalize_source_url
 from utils.monitor_queue import config_kinds, config_urls
 from utils.monitor_remediation import rechecks_due, removed_until_recheck
 from utils.service_endpoints import FIRECRAWL_URL
+from utils.state_db import add_record
 
 
 def capture_urls(root: Path, config: dict, quality_urls: set[str], *, retry_only: bool,
@@ -49,7 +50,7 @@ def capture(root: Path, config: dict, names: list[str], selected_urls: set[str] 
             workers=int(os.getenv("FIRECRAWL_MONITOR_WORKERS", "3")), send_notifications=False,
             catchup=catchup, urls_filter=filtered,
             scan_images=config["monitors"][name].get("scan_images", True), browser_cache=browser_cache))
-        atomic_json(root / "monitor_run_report.json", {"generated_at": now(), "reports": reports})
     if reports:
+        add_record(root, "capture_report", {"generated_at": now(), "reports": reports})
         record_reports(root, reports, started, config_kinds(config))
     return reports

@@ -1,0 +1,79 @@
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from scripts import notify_monitor_run
+from scripts.run_task import run
+from utils.run_records import output_tail
+from utils.state_db import MIGRATIONS, transaction
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _runs(state):
+    with transaction(state) as db:
+        return [dict(row) for row in db.execute("select * from runs order by id")]
+
+
+def test_a_run_and_its_output_are_recorded_in_order(tmp_path):
+    code = run(tmp_path, "crawl_due", ["sh", "-c", "echo first; echo second >&2; echo third; exit 3"], False)
+    [row] = _runs(tmp_path)
+    assert code == 3 and row["task"] == "crawl_due" and row["exit_code"] == 3 and row["ended_at"]
+    assert output_tail(tmp_path, row["id"], 10) == ["first", "second", "third"]
+
+
+def test_the_child_sees_its_run_id(tmp_path):
+    run(tmp_path, "crawl_due", ["sh", "-c", 'echo "run $COSTFINDER_RUN_ID"'], False)
+    [row] = _runs(tmp_path)
+    assert output_tail(tmp_path, row["id"], 1) == [f"run {row['id']}"]
+
+
+def test_a_background_process_holding_the_output_pipe_does_not_keep_the_run_open(tmp_path):
+    started = time.monotonic()
+    code = run(tmp_path, "services", ["sh", "-c", "sleep 60 & echo started"], False)
+    assert code == 0 and time.monotonic() - started < 15
+    assert _runs(tmp_path)[0]["exit_code"] == 0
+
+
+def test_a_failed_data_quality_run_sends_the_output_tail(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify_monitor_run, "send_text", lambda text: sent.append(text) or "message")
+    code = run(tmp_path, "data_quality", ["sh", "-c", "echo AttributeError: boom; exit 1"], True)
+    assert code == 1 and len(sent) == 1
+    assert "退出码 1" in sent[0] and "AttributeError: boom" in sent[0]
+
+
+def test_a_successful_data_quality_run_sends_nothing(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify_monitor_run, "send_text", lambda text: sent.append(text) or "message")
+    assert run(tmp_path, "data_quality", ["sh", "-c", "echo ok"], True) == 0 and sent == []
+
+
+def test_notify_run_reports_a_recorded_run(tmp_path, monkeypatch, capsys):
+    run(tmp_path, "full_monitor", ["sh", "-c", "echo Traceback; exit 1"], False)
+    monkeypatch.setattr("sys.argv", ["notify-run", "--state-dir", str(tmp_path), "--run-id", "1", "--dry-run"])
+    notify_monitor_run.main()
+    out = capsys.readouterr().out
+    assert "运行异常终止，退出码 1" in out and "Traceback" in out
+
+
+def test_a_new_database_is_migrated_to_the_latest_version(tmp_path):
+    with transaction(tmp_path) as db:
+        assert db.execute("pragma user_version").fetchone()[0] == len(MIGRATIONS)
+        tables = {row[0] for row in db.execute("select name from sqlite_master where type = 'table'")}
+    assert {"runs", "run_output", "records"} <= tables
+
+
+def test_concurrent_processes_write_without_losing_or_corrupting_rows(tmp_path):
+    # 监控主机（WSL1）上 SQLite 默认的字节范围锁并发写入会损坏数据库；所有进程都经 state_db 的 flock 串行
+    writer = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path;"
+              "from utils.run_records import add_output, start_run;"
+              "state = Path(sys.argv[2]); run_id = start_run(state, 'load', 'x');"
+              "[add_output(state, run_id, [('t', str(i))]) for i in range(150)]")
+    procs = [subprocess.Popen([sys.executable, "-c", writer, str(ROOT), str(tmp_path)]) for _ in range(4)]
+    assert [proc.wait() for proc in procs] == [0, 0, 0, 0]
+    with transaction(tmp_path) as db:
+        assert db.execute("pragma integrity_check").fetchone()[0] == "ok"
+        counts = [row[0] for row in db.execute("select count(*) from run_output group by run_id")]
+    assert counts == [150, 150, 150, 150]

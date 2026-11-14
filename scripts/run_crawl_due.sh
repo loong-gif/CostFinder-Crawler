@@ -1,12 +1,12 @@
 #!/bin/sh
 # Daily scheduled crawl: plan due businesses, capture them with the monitor in capture-only mode
 # (separate state dir, no plans and no pending SQL), then record the results into the schedule.
+# Started by run_crawl_due.sh at the deploy root (utils/monitor_launchers.crawl_due_launcher), which records the
+# run and its output in state/costfinder.db.
 set -eu
 BASE="${COSTFINDER_BASE:-/home/loong/costfinder_monitor}"
 CAP="${CRAWL_DUE_CAP:-30}"
-mkdir -p "$BASE/logs" "$BASE/state/due_monitor"
-exec >>"$BASE/logs/crawl_due.log" 2>&1
-date -u
+mkdir -p "$BASE/state/due_monitor"
 export PYTHONUNBUFFERED=1
 cd "$BASE"
 PY="$BASE/.venv/bin/python"
@@ -28,4 +28,3 @@ for n in $(echo "$NAMES" | tr ',' ' '); do ARGS="$ARGS --monitor $n"; done
 "$PY" scripts/promo_pipeline.py crawl-record --state-dir state/due_monitor --due state/crawl_schedule/due.json \
   --monitors "$NAMES" --since "$SINCE" --out state/crawl_schedule/results.json
 "$PY" scripts/promo_pipeline.py crawl-schedule record --results state/crawl_schedule/results.json --apply
-date -u

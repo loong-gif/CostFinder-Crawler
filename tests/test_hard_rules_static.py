@@ -115,6 +115,16 @@ def test_no_direct_database_clients() -> None:
     assert not missing, f"LEGACY_DB_CLIENTS 中的文件已不存在，从名单中删除: {missing}"
 
 
+def test_sqlite_only_through_state_db() -> None:
+    # 监控主机是 WSL1：sqlite3 默认的字节范围锁并发写入会损坏库，WAL 报 locking protocol；只有 state_db 的 flock 事务安全
+    violators = sorted(path for path in _scanned_files() if path != "utils/state_db.py"
+                       and any(module.split(".")[0] == "sqlite3" for module, _ in _imported_modules(_parse(path))))
+    assert not violators, (
+        f"不要直接 import sqlite3: {violators}。"
+        "使用 utils.state_db.transaction / add_record / latest_record（flock 串行的 costfinder.db）。"
+    )
+
+
 def test_ocr_only_through_paddle_module() -> None:
     violators = set()
     for path in _scanned_files():

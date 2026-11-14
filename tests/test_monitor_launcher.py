@@ -1,21 +1,25 @@
 import fcntl
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
 
 from utils.monitor_host import BASE
 from utils.monitor_launchers import monitor_launcher
 
 
 def _launcher(tmp_path, **kwargs) -> str:
-    return monitor_launcher("retry.log", "failure_retry", " --retry-transient-only", **kwargs).decode().replace(
+    return monitor_launcher("failure_retry", " --retry-transient-only", **kwargs).decode().replace(
         BASE, str(tmp_path))
 
 
 def test_only_the_retry_launcher_yields_to_a_running_monitor():
-    assert "flock -n" in monitor_launcher("retry.log", "failure_retry", "", yield_to_running=True).decode()
-    assert "flock" not in monitor_launcher("monitor.log", "full_monitor", "").decode()
+    assert "flock -n" in monitor_launcher("failure_retry", "", yield_to_running=True).decode()
+    assert "flock" not in monitor_launcher("full_monitor", "").decode()
 
 
 @pytest.mark.skipif(shutil.which("flock") is None, reason="flock(1) is part of util-linux on the monitor host")
@@ -26,10 +30,8 @@ def test_retry_exits_quietly_while_the_full_monitor_holds_the_lock(tmp_path):
     with (tmp_path / "state" / ".monitor.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = subprocess.run(["sh", str(script)], capture_output=True)
-    assert result.returncode == 0
-    log = (tmp_path / "logs" / "retry.log").read_text()
-    assert "monitor running, skipped" in log
-    assert "promo_pipeline" not in log
+    # 跳过的运行不启动 run-task，不留运行记录
+    assert result.returncode == 0 and not (tmp_path / "state" / "costfinder.db").exists()
 
 
 @pytest.mark.skipif(shutil.which("flock") is None, reason="flock(1) is part of util-linux on the monitor host")
@@ -37,9 +39,8 @@ def test_retry_runs_when_no_monitor_holds_the_lock(tmp_path):
     script = tmp_path / "run_monitor_retry.sh"
     script.write_text(_launcher(tmp_path, yield_to_running=True))
     result = subprocess.run(["sh", str(script)], capture_output=True)
-    # 测试目录里没有 .venv，monitor 启动失败；说明锁空闲时没有被跳过
-    assert result.returncode != 0
-    assert "monitor running, skipped" not in (tmp_path / "logs" / "retry.log").read_text()
+    # 测试目录里没有 .venv，run-task 启动失败；说明锁空闲时没有被跳过
+    assert result.returncode != 0 and b".venv/bin/python" in result.stderr
 
 
 def test_host_env_carries_the_read_only_token_and_no_rest_credentials():
@@ -62,7 +63,7 @@ def test_deploy_leaves_the_server_control_file_alone(monkeypatch):
 
 
 def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containers(tmp_path):
-    from scripts.deploy_monitor_price_sync import services_launcher
+    from utils.monitor_launchers import services_launcher
     text = services_launcher().decode()
     # 主机重启后 WSL1 留下的运行目录先清掉，dockerd 就绪后再启动 Firecrawl 与 CPA 的容器
     start = text.index("if ! docker info")
@@ -77,9 +78,40 @@ def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containe
     (bin_dir / "docker").chmod(0o755)
     script = (text.replace(BASE, str(tmp_path)).replace("/home/loong/firecrawl", str(tmp_path))
               .replace("/home/loong/cliproxyapi", str(tmp_path)))
+    _deploy_root(tmp_path)
     subprocess.run(["sh", "-c", script], check=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, cwd=tmp_path)
     assert calls.read_text().splitlines() == [f"{tmp_path} info", f"{tmp_path} compose up -d", f"{tmp_path} compose up -d",
                                                f"{tmp_path} ps --format {{{{.Names}}}} {{{{.Status}}}}"]
+    # 运行与退出码记入 costfinder.db
+    [run] = _runs(tmp_path)
+    assert run["task"] == "services" and run["exit_code"] == 0 and run["ended_at"]
+
+
+def _deploy_root(base):
+    """测试用的部署目录：scripts、utils 与 .venv/bin/python 指向本仓库与当前解释器。"""
+    for name in ("scripts", "utils", "config"):
+        (base / name).symlink_to(ROOT / name)
+    (base / ".venv" / "bin").mkdir(parents=True)
+    (base / ".venv" / "bin" / "python").symlink_to(sys.executable)
+
+
+def _runs(base):
+    from utils.state_db import transaction
+    with transaction(base / "state") as db:
+        return [dict(row) for row in db.execute("select * from runs order by id")]
+
+
+def test_scheduled_discovery_runs_through_run_task_and_keeps_its_exit_code(tmp_path):
+    from utils.monitor_launchers import discovery_launcher
+    _deploy_root(tmp_path)
+    # 换成不存在的子命令让任务以退出码 2 结束：退出码与输出都应记录下来
+    script = discovery_launcher().decode().replace(BASE, str(tmp_path)).replace(
+        "scripts/promo_pipeline.py scheduled-discovery", "scripts/promo_pipeline.py no-such-command")
+    result = subprocess.run(["sh", "-c", script], capture_output=True, cwd=tmp_path)
+    [run] = _runs(tmp_path)
+    assert result.returncode == 2 and run["task"] == "scheduled_discovery" and run["exit_code"] == 2
+    from utils.run_records import output_tail
+    assert "unknown command: no-such-command" in output_tail(tmp_path / "state", run["id"], 50)
 
 
 def test_scheduled_powershell_never_uses_encoded_commands(monkeypatch):

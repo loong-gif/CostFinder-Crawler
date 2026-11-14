@@ -40,6 +40,7 @@ from utils.monitor_source_binding import (
     snapshot_business_graph,
 )
 from utils.pending_sql import pending_dir
+from utils.state_db import add_record
 
 
 def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> dict:
@@ -195,8 +196,8 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
             elif not plan.get("image_retry_reason"):
                 limits.succeeded("processing", event["url"])
             plans.append((path,plan))
-            atomic_json(root / "sync_progress.json", {"phase":"freezing_plans","prepared_sources":len(plans),
-                        "total_sources":len(selected),"last_url":read_json(path)["url"],"updated_at":now()})
+            print(json.dumps({"phase":"freezing_plans","prepared_sources":len(plans),"total_sources":len(selected),
+                              "last_url":read_json(path)["url"]}), flush=True)
     plans.sort(key=lambda row:read_json(row[0]).get("created_at", ""))
     results = []
     for path, plan in plans:
@@ -296,14 +297,11 @@ def main() -> int:
                                               at=started, paused=paused_before)
         report["run_type"] = ("event_processing" if args.skip_scrape else
                               "failure_retry" if args.retry_transient_only else "full_monitor")
-        # Hourly retry reports must not erase the evidence of the weekly run.
-        stamp = datetime.fromisoformat(report["generated_at"]).strftime("%Y%m%d_%H%M%S_%f")
-        atomic_json(root / "runs" / f"{stamp}_{report['run_type']}.json", report)
-        atomic_json(root / "sync_report.json",report)
-        # 审查清单只收证据无法判定的来源；待重试与暂停小时重试的来源由任务自己续跑
-        atomic_json(root / "review_queue.json",[row for row in report["sources"]
-                    if row["status"] == "review" or any(needs_review(item) for item in row.get("review", []))])
-        print(json.dumps({"report_path":str(root / "sync_report.json"),
+        # 每次运行的报告是 costfinder.db 的一条记录；审查清单只收证据无法判定的来源，待重试与暂停的来源由任务自己续跑
+        report_id = add_record(root, "monitor_report", report, subject=report["run_type"])
+        add_record(root, "review_queue", [row for row in report["sources"] if row["status"] == "review"
+                   or any(needs_review(item) for item in row.get("review", []))], subject=report["run_type"])
+        print(json.dumps({"report_record":report_id,
                           "selected_events":report["selected_events"], "protection_count":report["protection_count"]}))
     return 2 if any(row["error"] for row in reports) or any(row["status"] == "retryable" for row in report["sources"]) else 0
 

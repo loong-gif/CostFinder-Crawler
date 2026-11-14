@@ -8,6 +8,7 @@ from monitor_health_support import monitor_services, serve  # noqa: F401
 from scripts import run_monitor_price_sync as runner
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json
+from utils.state_db import latest_record
 
 URL = "https://a.test/specials"
 SNAPSHOT = {"promotions": [], "offers": [], "items": [], "services": [], "terms": [], "memberships": [],
@@ -27,7 +28,7 @@ def daily_run(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "database_snapshot", lambda: SNAPSHOT)
     monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--config", str(config), "--all-pages"])
     assert runner.main() == 2
-    return json.loads((tmp_path / "sync_report.json").read_text())["remediation"]
+    return latest_record(tmp_path, "monitor_report", "full_monitor")["remediation"]
 
 
 def test_daily_run_with_a_failing_service_reports_an_infrastructure_fault(tmp_path, monkeypatch, monitor_services):

@@ -9,6 +9,7 @@ import pytest
 from scripts import run_data_quality_audit as audit
 from utils.monitor_host import BASE
 from utils.monitor_launchers import data_quality_launcher
+from utils.state_db import latest_record
 from utils.data_quality_writer import SNAPSHOT_TABLES
 
 # 监控主机上的每日 quality：主机没有 Supabase CLI，经 Management API 执行同一条只读快照查询
@@ -22,10 +23,9 @@ def test_quality_over_the_management_api_reads_without_the_supabase_cli(tmp_path
     monkeypatch.setattr("sys.argv", ["quality", "--state-dir", str(tmp_path), "--management-api"])
     audit.main()
     assert "issues" in json.loads(capsys.readouterr().out)
-    # 读到的快照照样存成 snapshot.json，之后可用 --snapshot 重放同一次审计
-    saved = json.loads(next((tmp_path / "data_quality" / "runs").glob("*/snapshot.json")).read_text())
-    assert set(saved) == set(SNAPSHOT_TABLES)
-    assert all(part["count"] == len(part["rows"]) and part["rows"] for part in saved.values())
+    # 读到的快照存为 data_quality_snapshot 记录，之后可用 --snapshot-record 重放同一次审计
+    saved = latest_record(tmp_path, "data_quality_snapshot")
+    assert set(SNAPSHOT_TABLES) <= set(saved) and all(saved[table] for table in SNAPSHOT_TABLES)
 
 
 def test_management_api_and_a_saved_snapshot_cannot_be_combined(tmp_path, monkeypatch):
@@ -41,11 +41,14 @@ def test_daily_quality_on_the_monitor_host_reads_over_the_management_api():
 
 
 def _run_daily_quality(tmp_path, failing: str) -> tuple[int, list[str]]:
-    """用记录调用的假 python 执行启动脚本；failing 指定哪个子命令以退出码 1 结束。"""
+    """把启动脚本里的 run-task 换成记录参数后执行其命令的假 python；failing 指定哪个子命令以退出码 1 结束。"""
     venv_bin = tmp_path / ".venv" / "bin"
     venv_bin.mkdir(parents=True)
     calls = tmp_path / "calls"
-    (venv_bin / "python").write_text(f'#!/bin/sh\necho "$*" >> {calls}\n[ "$2" != "{failing}" ]\n')
+    (venv_bin / "python").write_text(
+        f'#!/bin/sh\necho "$*" >> {calls}\n'
+        'if [ "$2" = run-task ]; then while [ "$1" != -- ]; do shift; done; shift; exec "$@"; fi\n'
+        f'[ "$2" != "{failing}" ]\n')
     (venv_bin / "python").chmod(0o755)
     script = (data_quality_launcher().decode().replace(BASE, str(tmp_path))
               .replace('[ "$(TZ=Asia/Shanghai date +%H)" = "09" ] || exit 0\n', ""))
@@ -53,22 +56,23 @@ def _run_daily_quality(tmp_path, failing: str) -> tuple[int, list[str]]:
     return code, [line.split()[1] for line in calls.read_text().splitlines()]
 
 
-def test_a_failed_daily_quality_run_is_reported_and_keeps_its_exit_code(tmp_path):
-    # 其他小时的运行以 0 退出并覆盖任务的上次结果，失败只能靠通知被看见
+def test_the_daily_quality_run_is_recorded_and_notifies_through_run_task(tmp_path):
+    # 其他小时的运行以 0 退出并覆盖任务的上次结果，失败只能靠 run-task --notify 的通知被看见
     code, commands = _run_daily_quality(tmp_path, "quality")
-    assert code == 1 and commands == ["deactivate-expired", "quality", "notify-run"]
-    notify = (tmp_path / "calls").read_text().splitlines()[-1]
-    assert "--run-type data_quality" in notify and "--exit-code 1" in notify
+    run_task = (tmp_path / "calls").read_text().splitlines()[0]
+    assert "--task data_quality --notify --" in run_task
+    assert code == 1 and commands == ["run-task", "deactivate-expired", "quality"]
 
 
-def test_a_failed_deactivate_expired_skips_quality_and_is_reported(tmp_path):
+def test_a_failed_deactivate_expired_skips_quality(tmp_path):
     code, commands = _run_daily_quality(tmp_path, "deactivate-expired")
-    assert code == 1 and commands == ["deactivate-expired", "notify-run"]
+    assert code == 1 and commands == ["run-task", "deactivate-expired"]
 
 
-def test_a_successful_daily_quality_run_sends_nothing(tmp_path):
+def test_a_successful_daily_quality_run_exits_zero_after_state_retention(tmp_path):
     code, commands = _run_daily_quality(tmp_path, "none")
-    assert code == 0 and commands == ["deactivate-expired", "quality"]
+    assert code == 0 and commands == ["run-task", "deactivate-expired", "quality", "state-retention"]
+    assert "state-retention --base " + str(tmp_path) + " --apply" in (tmp_path / "calls").read_text()
 
 
 def test_captures_without_breakpoint_coverage_load_as_unverified(tmp_path):

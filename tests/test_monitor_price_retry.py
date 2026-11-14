@@ -12,6 +12,7 @@ from utils.monitor_event_queue import retry_failed_scrape_urls
 from utils.monitor_frequency import SCHEDULE_FILE, record_check
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json
+from utils.state_db import latest_record
 
 URL = "https://a.test/specials"
 CONFIG = {"schema_version": 1, "monitors": {"daily": {"targets": [{"urls": [URL]}]}}}
@@ -154,11 +155,11 @@ def test_hourly_main_skips_capped_page_but_writes_independent_ready_source(tmp_p
     monkeypatch.setattr(runner, "render_pending", lambda *a: writes.append("ready") or {"status": "pending_sql", "sql_path": "x.sql"})
     monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--config", str(config), "--retry-transient-only"])
     assert runner.main() == 0
-    report = json.loads((tmp_path / "sync_report.json").read_text())
+    report = latest_record(tmp_path, "monitor_report", "failure_retry")
     assert writes == ["ready"]
     assert {r["retry_stage"] for r in report["paused_retries"]} == {"scrape", "processing"}
     # 暂停小时重试只是通知，每日任务继续抓取，不进审查清单
-    assert json.loads((tmp_path / "review_queue.json").read_text()) == []
+    assert latest_record(tmp_path, "review_queue", "failure_retry") == []
 
 
 def pending_file_renderer(rendered):

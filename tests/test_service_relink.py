@@ -9,6 +9,7 @@ from utils import offer_extraction_llm, service_mapping_confirmations
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES
 from utils.data_quality_audit import audit_snapshot
 from utils.service_linking import render_apply
+from utils.state_db import add_record
 
 AT = datetime(2026, 10, 14, 8, tzinfo=timezone.utc)
 URL = "https://clinic.example/specials"
@@ -70,8 +71,7 @@ def run_link_services_plan(tmp_path, monkeypatch, g, report):
     client = FakeClient()
     monkeypatch.setattr(link_services, "build_client_from_env", lambda: client)
     state = tmp_path / "state"
-    (state / "data_quality").mkdir(parents=True)
-    (state / "data_quality" / "report.json").write_text(json.dumps(report))
+    add_record(state, "data_quality_report", report)
     snapshot = tmp_path / "run" / "snapshot.json"
     snapshot.parent.mkdir()
     snapshot.write_text(json.dumps(link_snapshot(g), default=str))
