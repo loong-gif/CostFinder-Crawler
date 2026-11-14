@@ -224,8 +224,7 @@ def process_business(client: SupabaseRestClient, *, search_client: Any, scrape_c
                     success=False,
                     error_message=str(error.get("error") or ""),
                 )
-    from utils.clinic_services_search import business_base_domain
-    pages = rank_candidate_urls(hits, domain=business_base_domain(website))
+    pages = rank_candidate_urls(hits)
     if not pages:
         pages = build_fallback_urls(website)
     result["crawl_engine"] = "direct_public_http" if direct_fallback else "firecrawl"

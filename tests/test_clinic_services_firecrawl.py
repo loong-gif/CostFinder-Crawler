@@ -14,7 +14,6 @@ def test_rank_candidate_urls_prefers_service_pages_and_keeps_cross_domain_result
             {"url": "https://example.com/services/injectables"},
             {"url": "https://other.example/pricing"},
         ],
-        domain="example.com",
     )
 
     assert [page.url for page in pages] == [

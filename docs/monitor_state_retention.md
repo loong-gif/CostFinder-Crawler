@@ -27,5 +27,4 @@
 | `price_sync_backups/` | 部署前的旧文件 | 最近 5 次 |
 | `output/pipeline/crawl_schedule/` | 当次 `crawl-schedule plan` 的快照 | 14 天 |
 
-路径引用按 JSON 内所有字符串值查找；相对路径按部署目录解析（任务在部署目录下运行，相对的 `--state-dir` 会原样记录）。`visual_verifications.json`、`daily_*.json`、`poll_schedule.json`、`crawl_schedule/`、
-`retry_limits.json` 等工作状态文件不在规则内，一直保留。
+路径引用按 JSON 内所有字符串值查找；相对路径按部署目录解析（任务在部署目录下运行，相对的 `--state-dir` 会原样记录）。`visual_verifications.json`、`retry_limits.json` 等未列入删除规则的工作状态文件一直保留。

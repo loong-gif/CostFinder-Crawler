@@ -126,7 +126,7 @@ def _migrate(connection: sqlite3.Connection) -> None:
 
 def run_context(state_dir: Path) -> tuple[Path, int | None]:
     """记录写到哪个库、属于哪次运行：run-task 启动的命令写入该次运行所在的库（RUN_STATE_ENV），
-    即使命令自己的 --state-dir 不同（如 state/due_monitor）；其余情形写入 state_dir 自己的库。"""
+    即使命令自己的 --state-dir 不同（如 state/scheduled_discovery/<批次>）；其余情形写入 state_dir 自己的库。"""
     if RUN_STATE_ENV in os.environ:
         return Path(os.environ[RUN_STATE_ENV]), int(os.environ[RUN_ID_ENV])
     return Path(state_dir), None

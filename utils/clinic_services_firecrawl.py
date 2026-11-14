@@ -12,22 +12,6 @@ from utils.price_decisions import REGULAR, price_roles
 from utils.clinic_service_taxonomy import service_name_enum_hint
 from utils.offer_field_normalize import normalize_service_area
 
-FALLBACK_TARGET_RULE_CATEGORIES = {"neurotoxin", "filler", "skin_booster", "fat_dissolver"}
-FALLBACK_CANONICAL_SERVICE_NAMES = {
-    "Botox": "Botox",
-    "Dysport": "Dysport",
-    "Xeomin": "Xeomin",
-    "Jeuveau": "Jeuveau",
-    "Daxxify": "Daxxify",
-    "Letybo": "Letybo",
-    "Neurotoxin": "Neurotoxin",
-    "Juvederm": "Juvéderm",
-    "Restylane": "Restylane",
-    "Belotero": "Belotero",
-    "Dermal Filler": "Dermal Filler",
-    "Radiesse": "Radiesse",
-    "SkinVive": "Skinvive",
-}
 FALLBACK_EVIDENCE_PATTERNS = {
     "Botox": re.compile(r"\bbotox\b", re.IGNORECASE),
     "Dysport": re.compile(r"\bdysport\b", re.IGNORECASE),
@@ -131,7 +115,7 @@ def build_fallback_urls(website: str) -> list[CandidatePage]:
     ]
 
 
-def rank_candidate_urls(hits: Iterable[dict[str, Any]], *, domain: str, limit: int = 4) -> list[CandidatePage]:
+def rank_candidate_urls(hits: Iterable[dict[str, Any]], *, limit: int = 4) -> list[CandidatePage]:
     urls = list(dict.fromkeys(url for url in (str(hit.get("url") or "").strip().rstrip("/") for hit in hits) if url))
     kinds = dict(zip(urls, url_kinds(urls)))
     pages = [CandidatePage(url=url, score=PAGE_KIND_SCORES.get(kinds[url], 0)) for url in urls]

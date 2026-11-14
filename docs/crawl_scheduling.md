@@ -163,8 +163,8 @@ python scripts/promo_pipeline.py discover-pages --city "Newport Beach" --limit 1
 共享代码已下沉到 `utils/`，脚本之间不再互相 import 这条链：
 
 - `utils/promo_extraction.py`：LLM 抽取、payload 与证据校验、条目合并（原在抽取脚本内，行为不变）。
-- `utils/promo_paths.py`：`normalized_host`、`sanitized_output_path` 和三套**有意不同**的促销 URL 规则
-  （`loose` / `strict` / 旧版 `special|promo` 子串，各有测试，按接受范围命名而不合并）。
+- `utils/promo_paths.py`：`normalized_host`、`sanitized_output_path`。
+- `utils/decision_model.py`：StartLux 客户端与回答缓存；URL 和页面类型问题由 `utils/page_decisions.py` 定义，其余语义问题见 `docs/decision_model.md` 列出的模块。
 - `utils/gemini_client.py`：`build_gemini_client`（此前在两个脚本里各有一份）。
 
 旧名字仍可从原脚本导入（测试与其他脚本不受影响）。新增的 `utils/promo_page_discovery.py`

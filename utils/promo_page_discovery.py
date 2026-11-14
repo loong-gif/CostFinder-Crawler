@@ -16,6 +16,9 @@ from utils.firecrawl_scrape_raw_db import canonical_scrape_url
 from utils.page_decisions import (
     ARTICLE, MEMBERSHIP, OFFER_PAGE_KINDS, PROMOTION, article_offers, name_priced_items, page_offer_kind,
     search_hits_offer, url_kinds)
+from utils.price_decisions import (
+    holds, free_with_purchase_question, promotion_text_question,
+)
 
 # 不是内容页的路径：站点结构、账户与购物流程、条款与政策、静态文件
 EXCLUDED_PATH_RE = re.compile(
@@ -24,15 +27,7 @@ EXCLUDED_PATH_RE = re.compile(
     r"(?:rsvp|registration|terms-and-conditions)[a-z-]*$|\.(pdf|jpe?g|png|gif|webp|svg|css|js|xml|zip|mp4)$", re.I)
 
 AMOUNT_RE = re.compile(r"\$\s?\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\b\d{1,5}(?:\.\d{2})?\s?(?:usd|dollars)\b", re.I)
-PERCENT_OFF_RE = re.compile(r"\b\d{1,2}\s?%\s?(?:off|discount|savings?)|\bsave\s+(?:up to\s+)?\d{1,2}\s?%", re.I)
-AMOUNT_OFF_RE = re.compile(r"\$\s?\d+(?:\.\d{2})?\s?(?:off|discount|savings?|rebate|credit)|"
-                           r"\bsave\s+(?:up to\s+)?\$\s?\d+", re.I)
-# compare-at pricing: "Regular price ~$600~ Sale price $420", "was $600 now $420", struck-through amounts
-SALE_PRICE_RE = re.compile(
-    r"sale\s+price\s*:?\s*(?:from\s+)?\$\s?\d|\bwas\s+\$\s?\d+.{0,25}\bnow\s+\$\s?\d+|"
-    r"~{1,2}\s*\$\s?\d[\d,.]*[^~\n]{0,12}~{1,2}|"
-    r"(?:regular|original|compare[- ]at)\s+price.{0,40}\$\s?\d+.{0,60}\b(?:sale|now)\b", re.I)
-BOGO_RE = re.compile(r"\bbuy\s+\d+.{0,30}\bget\b|\bbogo\b|\b2\s?for\s?1\b", re.I)
+PERCENT_RE = re.compile(r"\b\d{1,2}(?:\.\d+)?\s?%", re.I)
 UNIT_PRICE_RE = re.compile(r"\$\s?\d+(?:\.\d{2})?\s?(?:/|per|each|a)\s?(?:unit|syringe|vial|session|treatment|area|month|mo|visit|"
                            r"cc|ml|week|yr|year)|\b(?:starting|starts?|from|only|just)\s+(?:at\s+)?\$\s?\d+|"
                            # 数量打包价："20 Units of TOXIN for $150"、"$150 for first 20 units"
@@ -157,25 +152,23 @@ def _plausible(amount: float) -> bool:
     return MIN_PLAUSIBLE_AMOUNT <= amount <= MAX_PLAUSIBLE_AMOUNT
 
 
-def _has_amount_off(line: str) -> bool:
-    off_match = AMOUNT_OFF_RE.search(line)
-    off_digits = re.findall(r"\d+(?:\.\d+)?", off_match.group(0)) if off_match else []
-    plausible_off = bool(off_digits) and _plausible(float(off_digits[0]))
-    sale_ok = bool(SALE_PRICE_RE.search(line)) and any(_plausible(a) for a in _amounts(line))
-    return plausible_off or bool(BOGO_RE.search(line)) or sale_ok
-
-
-def _line_signal(line: str) -> str:
-    """证据行的格式信号：折扣或月费为 "offer"，只有单价为 "unit"，都没有时为空串。"""
-    priced = any(_plausible(a) for a in _amounts(line))
-    if PERCENT_OFF_RE.search(line) or _has_amount_off(line) or (priced and MONTHLY_RE.search(line)):
-        return "offer"
-    return "unit" if priced and UNIT_PRICE_RE.search(line) else ""
-
-
 def _evidence_lines(markdown: str) -> List[str]:
     lines = [ln for ln in (re.sub(r"\s+", " ", ln).strip() for ln in str(markdown or "").splitlines()) if ln]
-    signals = [_line_signal(line) for line in lines]
+    if not lines:
+        return []
+    amounts = [[amount for amount in _amounts(line) if _plausible(amount)] for line in lines]
+    has_value = [bool(values or PERCENT_RE.search(line)) for line, values in zip(lines, amounts)]
+    promoted = holds([promotion_text_question(line) if valued else free_with_purchase_question(line)
+                      for line, valued in zip(lines, has_value)])
+    signals = []
+    for line, values, is_promotion in zip(lines, amounts, promoted):
+        priced = bool(values)
+        if is_promotion or (priced and MONTHLY_RE.search(line)):
+            signals.append("offer")
+        elif priced and UNIT_PRICE_RE.search(line):
+            signals.append("unit")
+        else:
+            signals.append("")
     # 单价行还要指向具体的服务、商品或会员计划；一个页面的单价行一起问
     unit_lines = [line for line, signal in zip(lines, signals) if signal == "unit"]
     tied = dict(zip(unit_lines, name_priced_items(unit_lines)))

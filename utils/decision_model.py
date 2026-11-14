@@ -101,9 +101,3 @@ def ask_many(requests_: Sequence[tuple[str, Mapping[str, Mapping[str, Any]]]]) -
         return list(pool.map(lambda pair: ask(*pair), requests_))
 
 
-def choice(state: str, question: Mapping[str, Any]) -> str:
-    return ask(state, {"q": question})["q"]["choice"]
-
-
-def probability(state: str, question: Mapping[str, Any]) -> float:
-    return ask(state, {"q": question})["q"]["noul"]

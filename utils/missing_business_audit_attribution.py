@@ -5,14 +5,11 @@ from datetime import date
 from typing import Any, Sequence
 from urllib.parse import urlparse
 
-from utils.price_decisions import offers_free_with_purchase
+from utils.price_decisions import offers_free_with_purchase, states_promotion
 
 _EXPLICIT_PROMOTION_PATTERNS = (
     re.compile(r"[$€£]\s*\d+(?:[,.]\d+)*"),
-    re.compile(r"\b\d+(?:\.\d+)?\s*%\s*(?:off|discount)\b", re.IGNORECASE),
-    re.compile(r"\b(?:off|discount(?:ed)?(?:\s+by)?)\s*\d+(?:\.\d+)?\s*%\b", re.IGNORECASE),
-    re.compile(r"\bsave\s+[$€£]?\s*\d+(?:[,.]\d+)*", re.IGNORECASE),
-    re.compile(r"[$€£]\s*\d+(?:[,.]\d+)*\s*off\b", re.IGNORECASE),
+    re.compile(r"\b\d+(?:\.\d+)?\s*%"),
 )
 _NON_WORD = re.compile(r"[^a-z0-9]+")
 
@@ -28,10 +25,13 @@ def _contains_phrase(haystack: str, phrase: str) -> bool:
 def has_explicit_promotion_signal(text: str) -> bool:
     """Require a concrete price, discount, or purchase-bound free offer.
 
-    金额与百分比按格式识别；没有金额时，由决策模型判断文字是否给出随购买赠送的项目。
+    金额按格式识别；百分比的促销含义与随购买赠送由决策模型判断。
     """
     evidence = str(text or "")
-    return any(pattern.search(evidence) for pattern in _EXPLICIT_PROMOTION_PATTERNS) or offers_free_with_purchase(evidence)
+    amount, percent = _EXPLICIT_PROMOTION_PATTERNS
+    return (bool(amount.search(evidence))
+            or bool(percent.search(evidence) and states_promotion(evidence))
+            or offers_free_with_purchase(evidence))
 
 
 def activity_from_dates(
