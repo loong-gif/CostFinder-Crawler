@@ -21,7 +21,7 @@
 - 审查状态的事件在来源每次按档期抓取成功后，用这次抓取的证据重新处理（不额外抓取）。重新处理后仍属三类人工审查
   （Source/Offer 身份、跨域跳到第三方、人工保护）的存档为「等待人工决定」，同一来源同一结论只存档一次，
   结论变化时再存档；不再需要人工审查时存档为「已解决」。
-- 存档 `state/remediation_log.jsonl` 只追加，每个动作一行 JSON：`time`、`url`、`stage`（scrape / processing / review / run）、
+- 存档是 `state/costfinder.db` 中 `kind = 'remediation'` 的记录，只追加，每个动作一条：`time`、`url`、`stage`（scrape / processing / review / run）、
   `reason`、`classification`（site / infra / human_review）、`action`（removed / restored / recheck_failed /
   awaiting_human / resolved / infra_fault）与 `evidence`（失败日期、复查时间、计划文件或故障计数）。
 - 运行报告的 `remediation` 汇总本轮动作。飞书通知列出移出、恢复、复查未恢复、等待人工决定（最多列 2 个地址）、

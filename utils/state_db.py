@@ -46,6 +46,13 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
             body text not null check (json_valid(body)))""",
         "create index records_kind_subject on records(kind, subject, created_at)",
     ),
+    (
+        # 监控的事件、抓取证据与逐事件处理结果（utils/state_docs.py），键为相对状态目录的路径
+        """create table documents (
+            path text primary key,
+            updated_at text not null,
+            body text not null check (json_valid(body))) without rowid""",
+    ),
 )
 
 
@@ -86,6 +93,18 @@ def transaction(state_dir: Path) -> Iterator[sqlite3.Connection]:
             connection.close()
 
 
+def vacuum(state_dir: Path) -> None:
+    """删除大量记录之后整理库文件，归还磁盘空间；VACUUM 不能在事务内执行，同样先取 flock。"""
+    path = db_path(state_dir)
+    with open(path.with_name(DB_NAME + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        connection = sqlite3.connect(f"file:{path}?vfs=unix-none", uri=True, isolation_level=None)
+        try:
+            connection.execute("vacuum")
+        finally:
+            connection.close()
+
+
 def _migrate(connection: sqlite3.Connection) -> None:
     version = connection.execute("pragma user_version").fetchone()[0]
     if version > len(MIGRATIONS):
@@ -111,6 +130,23 @@ def add_record(state_dir: Path, kind: str, body, *, subject: str | None = None) 
     with transaction(target) as db:
         return db.execute("insert into records(run_id, kind, subject, created_at, body) values (?, ?, ?, ?, ?)",
                           (run_id, kind, subject, now(), text)).lastrowid
+
+
+def add_records(state_dir: Path, kind: str, bodies: list) -> None:
+    """在一个事务里追加多条同类记录（如一轮自动处理的全部动作）。"""
+    target, run_id = run_context(state_dir)
+    created = now()
+    with transaction(target) as db:
+        db.executemany("insert into records(run_id, kind, subject, created_at, body) values (?, ?, null, ?, ?)",
+                       [(run_id, kind, created, json.dumps(body, ensure_ascii=False, default=str)) for body in bodies])
+
+
+def all_records(state_dir: Path, kind: str) -> list:
+    """同一 kind 的全部记录正文，按写入顺序。"""
+    target, _ = run_context(state_dir)
+    with transaction(target) as db:
+        rows = db.execute("select body from records where kind = ? order by id", (kind,)).fetchall()
+    return [json.loads(row["body"]) for row in rows]
 
 
 def latest_record(state_dir: Path, kind: str, subject: str | None = None):

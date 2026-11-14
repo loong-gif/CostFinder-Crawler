@@ -7,6 +7,7 @@ from pathlib import Path
 
 import requests
 
+from utils import state_docs
 from utils.ego_browser import html_to_markdown
 
 FILLER = "Our medspa offers a full range of aesthetic services for every patient. " * 5
@@ -72,4 +73,5 @@ def snapshot_pages(state_dir: Path) -> dict:
 
 
 def artifact(state_dir: Path) -> dict:
-    return json.loads(next((state_dir / "evidence").glob("*.json")).read_text())
+    [(_, body)] = state_docs.items(state_dir / "evidence")
+    return body

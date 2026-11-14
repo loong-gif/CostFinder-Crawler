@@ -1,9 +1,11 @@
 import json
 import os
 import time
+from datetime import datetime, timezone
 
 from scripts import state_retention
-from utils.state_db import latest_record
+from utils import state_docs
+from utils.state_db import latest_record, transaction
 from utils.state_retention import plan
 
 NOW = time.time()
@@ -11,8 +13,17 @@ OLD = NOW - 40 * 86400
 
 
 def put(path, value=None, *, at=OLD):
+    """记录路径（utils/state_docs.locate）存进 costfinder.db 并设定其更新时间，其余写成文件并设定修改时间。"""
+    body = json.dumps(value if value is not None else {})
+    found = state_docs.locate(path)
+    if found:
+        root, key = found
+        with transaction(root) as db:
+            db.execute("insert into documents(path, updated_at, body) values (?, ?, ?)",
+                       (key, datetime.fromtimestamp(at, timezone.utc).isoformat(), body))
+        return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value if value is not None else {}))
+    path.write_text(body)
     os.utime(path, (at, at))
     return path
 
@@ -44,6 +55,9 @@ def build(base):
     put(s / "sync" / "cached" / "browser.json", {"url": "https://c.test/p", "captured_at": "2026-09-01T00:00:00+00:00"})
     put(s / "sync" / "cached2" / "browser.json", {"url": "https://c.test/p", "captured_at": "2026-09-02T00:00:00+00:00"})
     put(s / "visual_cache" / "c.json", {"regions": [str(s / "sync" / "cached" / "tile.png")]})
+    # 只有记录、没有渲染文件的旧事件目录（爬虫证据的计划）
+    put(s / "sync" / "docs-only" / "plan.json", {"status": "ready"})
+    put(s / "sync" / "older" / "plan.json", {"status": "ready"})
     for name in ("live", "newest", "older", "cached", "cached2"):
         os.utime(s / "sync" / name, (OLD, OLD))
     folder(s / "sync" / "recent", at=NOW)
@@ -61,10 +75,13 @@ def build(base):
     put(s / "pending_sql" / "rejected" / "gone2.sql")
     put(s / "pending_sql" / "rejected" / "gone2.sql.error.txt")
     put(s / "pending_sql" / "applied" / "20261001T000000Z_open_pages_1_0.sql")
-    put(s / "scheduled_discovery" / "20261001T000000Z_open" / "state.json", {"stage": "pages"})
-    put(s / "scheduled_discovery" / "20261001T000000Z_done" / "state.json", {"stage": "done"})
+    for name, stage in (("20261001T000000Z_open", "pages"), ("20261001T000000Z_done", "done")):
+        put(s / "scheduled_discovery" / name / "pages" / "decisions.json")
+        put(s / "scheduled_discovery" / name / "state.json", {"stage": stage})
     put(s / "due_monitor" / "rendered" / "old" / "browser.json")
     os.utime(s / "due_monitor" / "rendered" / "old", (OLD, OLD))
+    put(s / "due_monitor" / "events" / "old.json", {"status": "pending"})
+    put(s / "due_monitor" / "events" / "today.json", {"status": "pending"}, at=NOW)
     folder(s / "due_monitor" / "rendered" / "today", at=NOW)
     put(s / "due_monitor" / "costfinder_due_20261001_01.json")
     for index in range(7):
@@ -86,7 +103,10 @@ def test_retention_keeps_everything_still_read_and_lists_the_rest(tmp_path):
         "state/pending_sql/applied/gone.sql", "state/pending_sql/rejected/gone2.sql",
         "state/pending_sql/rejected/gone2.sql.error.txt",
         "state/scheduled_discovery/20261001T000000Z_done",
+        "state/scheduled_discovery/20261001T000000Z_done/state.json",
+        "state/sync/docs-only",
         "state/due_monitor/rendered/old", "state/due_monitor/costfinder_due_20261001_01.json",
+        "state/due_monitor/events/old.json",
         "price_sync_backups/20261000_000000", "price_sync_backups/20261001_000000",
         "price_sync_backups/endpoint_20260901_000000",
     }
@@ -98,9 +118,15 @@ def test_apply_deletes_the_plan_and_records_it(tmp_path, monkeypatch, capsys):
     build(tmp_path)
     monkeypatch.setattr("sys.argv", ["state-retention", "--base", str(tmp_path), "--apply"])
     assert state_retention.main() == 0
-    assert not (tmp_path / "logs").exists() and not (tmp_path / "state" / "sync" / "older").exists()
-    assert (tmp_path / "state" / "rendered" / "r-ref").exists() and (tmp_path / "state" / "rendered" / "r-new").exists()
-    record = latest_record(tmp_path / "state", "state_retention")
-    assert record["paths"] == 16 and "state/sync/older" in record["deleted"]
+    s = tmp_path / "state"
+    assert not (tmp_path / "logs").exists() and not (s / "sync" / "older").exists()
+    assert (s / "rendered" / "r-ref").exists() and (s / "rendered" / "r-new").exists()
+    # 目录下的记录随目录删除，单条记录直接删除，保留的记录还在
+    assert state_docs.listing(s / "sync" / "older") == [] and state_docs.listing(s / "sync" / "docs-only") == []
+    assert [path.name for path, _ in state_docs.items(s / "events")] == ["live.json", "new-done.json"]
+    assert state_docs.get(s / "scheduled_discovery" / "20261001T000000Z_done" / "state.json") is None
+    assert [path.name for path, _ in state_docs.items(s / "due_monitor" / "events")] == ["today.json"]
+    record = latest_record(s, "state_retention")
+    assert record["paths"] == 19 and "state/sync/older" in record["deleted"]
     # 再运行一次没有可删的
     assert plan(tmp_path) == []

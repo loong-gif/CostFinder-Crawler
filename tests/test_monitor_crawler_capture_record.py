@@ -5,11 +5,12 @@ import json
 from crawler_monitor_support import (
     QUOTE, artifact, local_firecrawl, monitor_once, page_html, snapshot_pages, without_ego_browser,
 )
+from utils import state_docs
 from utils.monitor_visibility_evidence import CRAWLER_SOURCE
 
 
 def change_types(state_dir) -> list[str]:
-    events = [json.loads(path.read_text()) for path in (state_dir / "events").glob("*.json")]
+    events = [event for _, event in state_docs.items(state_dir / "events")]
     return [event["change_type"] for event in sorted(events, key=lambda event: event["created_at"])]
 
 

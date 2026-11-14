@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 
 from scripts.crawl_record_from_monitor import load_monitor_run, results_from_monitor
 from utils.monitor_capture_record import enqueue
+from utils.monitor_price_store import atomic_json, read_json
 
 SINCE = datetime(2026, 10, 15, tzinfo=timezone.utc)
 
@@ -50,14 +50,12 @@ def test_load_monitor_run_ignores_stale_snapshots_and_events(tmp_path) -> None:
     enqueue(tmp_path, {"status": "content_changed", "url": "https://a.com/p"}, "e1", "a1", evidence)
     enqueue(tmp_path, {"status": "catchup", "url": "https://c.com/p"}, "e3", "a3", evidence)
     enqueue(tmp_path, {"status": "content_changed", "url": "https://b.com/p"}, "e2", "a2", evidence)
-    os.utime(tmp_path / "events" / "e2.json", (0, 0))
-    (tmp_path / "failed_evidence").mkdir()
-    (tmp_path / "failed_evidence" / "f1.json").write_text(
-        json.dumps({"url": "https://f.com/p", "captured_at": "2026-10-16T00:00:00+00:00"})
-    )
-    (tmp_path / "failed_evidence" / "f2.json").write_text(
-        json.dumps({"url": "https://old.com/p", "captured_at": "2026-10-01T00:00:00+00:00"})
-    )
+    old_event = read_json(tmp_path / "events" / "e2.json")
+    atomic_json(tmp_path / "events" / "e2.json", {**old_event, "created_at": "2026-10-01T00:00:00+00:00"})
+    atomic_json(tmp_path / "failed_evidence" / "f1.json",
+                {"url": "https://f.com/p", "captured_at": "2026-10-16T00:00:00+00:00"})
+    atomic_json(tmp_path / "failed_evidence" / "f2.json",
+                {"url": "https://old.com/p", "captured_at": "2026-10-01T00:00:00+00:00"})
     pages, events, failed = load_monitor_run(tmp_path, ["m1", "m2", "missing"], SINCE)
     assert set(pages) == {"https://a.com/p"} and events == {"https://a.com/p"}
     assert failed == {"https://f.com/p"}

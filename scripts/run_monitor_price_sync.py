@@ -40,6 +40,7 @@ from utils.monitor_source_binding import (
     snapshot_business_graph,
 )
 from utils.pending_sql import pending_dir
+from utils import state_docs
 from utils.state_db import add_record
 
 
@@ -55,7 +56,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
             newest = fresh_evidence(root, event["url"], event["fresh_evidence_after"])
             event["artifact_path"] = str(newest)
             event["artifact_id"] = newest.stem
-        if plan_path.exists():
+        if state_docs.exists(plan_path):
             cached = read_json(plan_path)
             if event.get("receipt", {}).get("resume_required"):
                 return cached
@@ -115,7 +116,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
     except Exception as exc:
         plan = {"schema_version":1,"status":"review", "source":{"url":event["url"]},
                 "operations":[],"review":[failure_item(exc)],"event_id":event["event_id"],"prepared_at":now()}
-    if plan_path.exists() and not archived:
+    if state_docs.exists(plan_path) and not archived:
         attempt = int(event.get("attempt", 0)) + 1
         atomic_json(directory / f"plan_attempt_{attempt}.json", read_json(plan_path))
         event["attempt"] = attempt
@@ -137,8 +138,7 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
     protections = manual_protections(read_json(protection_path, {}))
     atomic_json(protection_path, protections)
     pending = []
-    for path in (root / "events").glob("*.json"):
-        event = read_json(path)
+    for path, event in state_docs.items(root / "events"):
         if event.get("status") == "pending_sql":
             # SQL 文件已由会话中的 agent 执行并移入 applied/ 则事件完成；文件丢失则重新渲染
             settled = settle(event["receipt"], root)

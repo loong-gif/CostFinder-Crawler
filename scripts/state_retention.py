@@ -18,12 +18,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from utils import state_docs  # noqa: E402
 from utils.monitor_price_store import run_lock  # noqa: E402
-from utils.state_db import add_record  # noqa: E402
+from utils.state_db import add_record, db_path, vacuum  # noqa: E402
 from utils.state_retention import plan  # noqa: E402
 
 
 def size(path: Path) -> int:
+    """磁盘上的字节数；只存在于 costfinder.db 的记录计 0。"""
     if path.is_file() or path.is_symlink():
         return path.lstat().st_size
     return sum((Path(folder) / name).lstat().st_size for folder, _, names in os.walk(path) for name in names)
@@ -59,8 +61,13 @@ def main() -> int:
         for path in paths:
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
-            else:
+            elif path.exists() or path.is_symlink():
                 path.unlink()
+            # 记录（utils/state_docs）：单条记录，或目录下的全部记录
+            state_docs.remove(path)
+    for directory in (state, state / "due_monitor"):
+        if db_path(directory).is_file():
+            vacuum(directory)
     add_record(state, "state_retention", {**result, "deleted": [str(path.relative_to(base)) for path in paths]})
     print(json.dumps(result, indent=1))
     return 0

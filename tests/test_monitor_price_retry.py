@@ -11,7 +11,7 @@ from scripts.firecrawl_self_hosted_monitor import run_monitor
 from utils.monitor_event_queue import retry_failed_scrape_urls
 from utils.monitor_frequency import SCHEDULE_FILE, record_check
 from utils.monitor_price_retry import RetryLimits
-from utils.monitor_price_store import atomic_json
+from utils.monitor_price_store import atomic_json, read_json
 from utils.state_db import latest_record
 
 URL = "https://a.test/specials"
@@ -92,12 +92,12 @@ def test_render_failure_limit_survives_new_events_and_weekly_fresh_success_reset
         runner.process_events(tmp_path, SNAPSHOT, retryable_only=count > 1)
         assert len(calls) == count
     assert RetryLimits(tmp_path).paused("processing", URL)
-    assert json.loads(path.read_text())["status"] == "retryable"
+    assert read_json(path)["status"] == "retryable"
     # A new event / URL variant must not silently reopen a paused source hourly.
     newer = setup_event(tmp_path, "2", "http://www.a.test/specials/")
     runner.process_events(tmp_path, SNAPSHOT)
     runner.process_events(tmp_path, SNAPSHOT, retryable_only=True)
-    assert len(calls) == 3 and json.loads(newer.read_text())["status"] == "retryable"
+    assert len(calls) == 3 and read_json(newer)["status"] == "retryable"
     fresh = tmp_path / "evidence/fresh.json"
     atomic_json(fresh, {"url": URL, "captured_at": datetime.now(timezone.utc).isoformat(), "markdown": "fresh $12"})
     monkeypatch.setattr(runner, "render_page", lambda url, *a, **k: calls.append("browser") or {"accessible": True, "final_url": url})
@@ -107,7 +107,7 @@ def test_render_failure_limit_survives_new_events_and_weekly_fresh_success_reset
     runner.process_events(tmp_path, SNAPSHOT, retry_probe_urls={URL})
     assert len(calls) == 4 and seen == ["fresh $12"]
     assert not RetryLimits(tmp_path).paused("processing", URL)
-    assert json.loads(newer.read_text())["artifact_path"] == str(fresh)
+    assert read_json(newer)["artifact_path"] == str(fresh)
 
 
 def test_failed_weekly_capture_does_not_reopen_processing_pause(tmp_path, monkeypatch, monitor_services):
@@ -115,8 +115,8 @@ def test_failed_weekly_capture_does_not_reopen_processing_pause(tmp_path, monkey
     limits = RetryLimits(tmp_path)
     for _ in range(3): limits.failed("processing", URL, "page_not_accessible")
     paused_path = setup_event(tmp_path)
-    artifact_path = json.loads(paused_path.read_text())["artifact_path"]
-    artifact = json.loads(Path(artifact_path).read_text())
+    artifact_path = read_json(paused_path)["artifact_path"]
+    artifact = read_json(Path(artifact_path))
     artifact["captured_at"] = "2026-10-10T00:00:00+00:00"
     atomic_json(Path(artifact_path), artifact)
     config = tmp_path / "config.json"; atomic_json(config, CONFIG)
@@ -141,12 +141,12 @@ def test_hourly_main_skips_capped_page_but_writes_independent_ready_source(tmp_p
     limits = RetryLimits(tmp_path)
     for _ in range(3): limits.failed("processing", URL, "page_not_accessible")
     paused_path = setup_event(tmp_path)
-    artifact_path = Path(json.loads(paused_path.read_text())["artifact_path"])
-    artifact = json.loads(artifact_path.read_text())
+    artifact_path = Path(read_json(paused_path)["artifact_path"])
+    artifact = read_json(artifact_path)
     artifact["captured_at"] = "2026-10-10T00:00:00+00:00"
     atomic_json(artifact_path, artifact)
     ready_path = setup_event(tmp_path, "ready", ready)
-    event = json.loads(ready_path.read_text()); event["status"] = "retryable"; atomic_json(ready_path, event)
+    event = read_json(ready_path); event["status"] = "retryable"; atomic_json(ready_path, event)
     config = tmp_path / "config.json"; atomic_json(config, CONFIG)
     monkeypatch.setattr(runner, "run_monitor", lambda *a, **k: pytest.fail("Capped page must not be scraped"))
     monkeypatch.setattr(runner, "database_snapshot", lambda: SNAPSHOT)
@@ -178,7 +178,7 @@ def test_pending_sql_event_waits_for_its_file_and_is_never_planned_or_rendered_t
     monkeypatch.setattr(runner, "prepare_event", lambda p, *a: {"status": "ready", "operations": [], "review": [], "event_id": "1"})
     monkeypatch.setattr(runner, "render_pending", pending_file_renderer(rendered))
     runner.process_events(tmp_path, SNAPSHOT)
-    assert json.loads(path.read_text())["status"] == "pending_sql" and len(rendered) == 1
+    assert read_json(path)["status"] == "pending_sql" and len(rendered) == 1
     monkeypatch.setattr(runner, "prepare_event", lambda *a: pytest.fail("A pending SQL file owns this source event"))
     monkeypatch.setattr(runner, "render_pending", lambda *a: pytest.fail("Rendered twice"))
     for _ in range(3):
@@ -188,7 +188,7 @@ def test_pending_sql_event_waits_for_its_file_and_is_never_planned_or_rendered_t
     from utils.pending_sql import mark_applied
     mark_applied(rendered[0])
     runner.process_events(tmp_path, SNAPSHOT)
-    event = json.loads(path.read_text())
+    event = read_json(path)
     assert event["status"] == "completed" and event["receipt"]["sql_path"] == str(rendered[0])
 
 
@@ -200,7 +200,7 @@ def test_missing_pending_sql_file_reopens_the_event_for_one_new_render(tmp_path,
     runner.process_events(tmp_path, SNAPSHOT)
     rendered[0].unlink()
     runner.process_events(tmp_path, SNAPSHOT)
-    assert len(rendered) == 2 and json.loads(path.read_text())["status"] == "pending_sql"
+    assert len(rendered) == 2 and read_json(path)["status"] == "pending_sql"
 
 
 def test_weekly_main_success_rechecks_paused_processing_with_new_artifact(tmp_path, monkeypatch, monitor_services):
@@ -226,7 +226,7 @@ def test_weekly_main_success_rechecks_paused_processing_with_new_artifact(tmp_pa
     assert runner.main() == 0
     assert seen == ["Fresh Botox $12/unit"]
     assert not RetryLimits(tmp_path).paused("processing", URL)
-    assert json.loads(event_path.read_text())["status"] == "superseded"
+    assert read_json(event_path)["status"] == "superseded"
 
 
 def test_stale_recovery_stage_is_dropped_and_first_failure_time_is_kept(tmp_path):

@@ -2,6 +2,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from utils import state_docs
 from utils.monitor_image_gate import image_write_block
 from utils.monitor_price_store import atomic_json, now
 from utils.monitor_price_extract import extract_evidence
@@ -154,7 +155,7 @@ def test_same_image_url_changed_pixels_enqueues_even_with_identical_markdown(tmp
     config={'monitors':{'daily':{'targets':[{'urls':['https://test/specials']}]}}}
     for i in range(2):run_monitor(config,'daily',api_url='x',api_key='',state_dir=tmp_path,timeout=1,
                 limit=None,workers=2,send_notifications=False,scan_images=True)
-    events=[json.loads(p.read_text()) for p in (tmp_path/'events').glob('*.json')]
+    events=[event for _, event in state_docs.items(tmp_path/'events')]
     assert len(events)==2 and all(e['change_type']=='visible_content_changed' for e in events)
     assert json.loads((tmp_path/'daily.json').read_text())['pages']['https://test/specials']['visual_digest']=='2'
 
@@ -172,9 +173,9 @@ def test_firecrawl_failure_falls_back_to_complete_pure_image_page(tmp_path,monke
     report=run_monitor(config,'daily',api_url='x',api_key='',state_dir=tmp_path,timeout=1,limit=None,
                        workers=2,send_notifications=False,scan_images=True)
     assert report['error']==0 and report['visibility'][0]['complete']
-    artifact=json.loads(next((tmp_path/'evidence').glob('*.json')).read_text())
+    [(_, artifact)]=state_docs.items(tmp_path/'evidence')
     assert artifact['browser_fallback'] and artifact['markdown']=='' and len(artifact['failed_attempts'])==2
-    assert len(list((tmp_path/'events').glob('*.json')))==1
+    assert len(state_docs.items(tmp_path/'events'))==1
 
 
 def test_independent_text_offer_preserves_protected_image_sibling(tmp_path):

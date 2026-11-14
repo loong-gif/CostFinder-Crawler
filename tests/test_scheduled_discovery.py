@@ -142,7 +142,7 @@ def test_topic_batches_do_not_use_the_daily_city_quota(tmp_path: Path):
     root = tmp_path / "scheduled_discovery"
     batches = [create_topic_batch(TOPIC, root) for _ in range(5)]
     assert sorted(root.iterdir()) == batches
-    assert json.loads((batches[0] / "state.json").read_text()) == {"stage": "registration"}
+    assert scheduled_discovery.load(batches[0]) == {"stage": "registration"}
     now = datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=12)
     assert city_check_due(batches, now)
 
@@ -198,16 +198,16 @@ def test_a_failing_batch_does_not_stop_the_batches_after_it(tmp_path: Path, monk
     root = tmp_path / "scheduled_discovery"
     broken, healthy = root / "20261111T000000000000Z", root / "20261111T000001000000Z"
     broken.mkdir(parents=True)
-    (broken / "state.json").write_text(json.dumps({"stage": "unknown_stage"}))
+    scheduled_discovery.save(broken, {"stage": "unknown_stage"})
     (healthy / "pages").mkdir(parents=True)
-    (healthy / "state.json").write_text(json.dumps({"stage": "crawl", "business_ids": [1]}))
+    scheduled_discovery.save(healthy, {"stage": "crawl", "business_ids": [1]})
     (healthy / "pages" / "decisions.json").write_text(json.dumps({"decisions": []}))
     (healthy / "pages" / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0, "scrape_failed": 0},
                                                                    "businesses": []}))
     monkeypatch.setattr(scheduled_discovery, "ROOT", root)
     with pytest.raises(SystemExit, match="20261111T000000000000Z"):
         scheduled_discovery.run()
-    assert json.loads((healthy / "state.json").read_text())["stage"] == "done"
+    assert scheduled_discovery.load(healthy)["stage"] == "done"
 
 
 def test_city_check_waits_until_0430_and_limits_daily_batches():

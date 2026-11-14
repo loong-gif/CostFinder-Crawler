@@ -7,7 +7,8 @@ import utils.monitor_health as monitor_health
 from monitor_health_support import monitor_services, serve  # noqa: F401
 from scripts import run_monitor_price_sync as runner
 from utils.monitor_price_retry import RetryLimits
-from utils.monitor_price_store import atomic_json
+from utils.monitor_remediation import read_log
+from utils.monitor_price_store import atomic_json, read_json
 from utils.state_db import latest_record
 
 URL = "https://a.test/specials"
@@ -38,7 +39,8 @@ def test_daily_run_with_a_failing_service_reports_an_infrastructure_fault(tmp_pa
     broken.shutdown()
     assert remediation["infra_faults"] == [{"service": "ocr", "error": "HTTP 503"}]
     assert remediation["site_failures"] == []
-    assert json.loads((tmp_path / "remediation_log.jsonl").read_text())["action"] == "infra_fault"
+    [row] = read_log(tmp_path)
+    assert row["action"] == "infra_fault"
 
 
 def test_source_paused_before_the_run_keeps_counting_site_failure_days(tmp_path, monkeypatch, monitor_services):
@@ -79,4 +81,4 @@ def test_review_event_is_reprocessed_when_its_source_is_captured_on_schedule(tmp
     assert len(renders) == 2 and seen == ["Botox $10"]
     # 新证据跳回原站：跨域跳转的审查结论不再成立
     assert "source_redirect_requires_review" not in json.dumps(report["sources"])
-    assert json.loads(path.read_text())["artifact_path"] == str(tmp_path / "evidence/fresh.json")
+    assert read_json(path)["artifact_path"] == str(tmp_path / "evidence/fresh.json")

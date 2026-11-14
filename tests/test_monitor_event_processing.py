@@ -6,7 +6,7 @@ import pytest
 
 from monitor_health_support import monitor_services  # noqa: F401
 from scripts.run_monitor_price_sync import main, process_events
-from utils.monitor_price_store import atomic_json
+from utils.monitor_price_store import atomic_json, read_json
 from utils.state_db import latest_record
 
 
@@ -29,7 +29,7 @@ def test_latest_event_supersedes_old_price_before_any_write(tmp_path,monkeypatch
     report=process_events(tmp_path,{"confirmations":[],"audit":[]})
     assert selected == ["2.json"] and len(rendered) == 1
     assert report["sources"][0]["status"] == "pending_sql"
-    assert json.loads((tmp_path / "events/1.json").read_text())["status"] == "superseded"
+    assert read_json(tmp_path / "events/1.json")["status"] == "superseded"
 
 
 def test_capture_only_run_records_captures_without_planning_or_pending_sql(tmp_path,monkeypatch):
@@ -58,7 +58,7 @@ def test_membership_source_is_excluded_from_promotion_monitoring_and_never_selec
     monkeypatch.setattr("scripts.run_monitor_price_sync.render_page",lambda *a,**k:pytest.fail("membership source must not render"))
     report=process_events(tmp_path,snapshot)
     assert report["sources"][0]["status"] == "excluded"
-    assert json.loads((tmp_path / "events/1.json").read_text())["status"] == "excluded"
+    assert read_json(tmp_path / "events/1.json")["status"] == "excluded"
     assert process_events(tmp_path,snapshot)["selected_events"] == 0
 
 

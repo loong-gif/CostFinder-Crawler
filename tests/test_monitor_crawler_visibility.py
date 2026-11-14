@@ -10,6 +10,7 @@ from crawler_monitor_support import (
 )
 from monitor_price_plan_support import _graph, _with_extra_offer
 from scripts.run_monitor_price_sync import process_events
+from utils import state_docs
 from utils.monitor_visibility_evidence import CRAWLER_SOURCE, CrawlerVisibility, coverage_complete, visibility_source
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Dysport", "Others"]
@@ -103,7 +104,7 @@ def test_product_and_gone_pages_keep_the_browser(tmp_path, css_site, monkeypatch
 
 
 def events(state_dir: Path) -> list[str]:
-    return sorted(json.loads(path.read_text())["change_type"] for path in (state_dir / "events").glob("*.json"))
+    return sorted(event["change_type"] for _, event in state_docs.items(state_dir / "events"))
 
 
 def test_unchanged_clean_page_enqueues_nothing_on_the_next_capture(tmp_path, css_site, monkeypatch):

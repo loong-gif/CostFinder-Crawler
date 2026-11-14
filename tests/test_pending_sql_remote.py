@@ -13,8 +13,9 @@ import pytest
 from scripts import pending_sql as command
 from scripts.run_monitor_price_sync import process_events
 from utils import monitor_host
-from utils.monitor_price_store import atomic_json
+from utils.monitor_price_store import atomic_json, read_json
 from utils.pending_sql import write_pending
+from utils.state_db import latest_record
 
 ROOT = Path(__file__).resolve().parents[1]
 REAL_RUN = subprocess.run
@@ -118,8 +119,11 @@ def test_mark_applied_moves_the_file_on_the_server_so_the_monitor_event_complete
     assert (local / "applied" / sql.name).is_file() and (state / "pending_sql" / "applied" / sql.name).is_file()
     # 拉回（清单、内容）与服务器端登记
     assert not sql.exists() and len(calls) == 3
+    # 服务器端的状态记录带 SQL 全文，文件过保留期删除后仍可查
+    record = latest_record(state, "pending_sql_status", sql.name)
+    assert record["status"] == "applied" and record["sql"].endswith("select 1;\n")
     process_events(state, {})
-    assert json.loads((state / "events" / "evt1.json").read_text())["status"] == "completed"
+    assert read_json(state / "events" / "evt1.json")["status"] == "completed"
 
 
 def test_failed_server_move_keeps_the_local_file_pending(tmp_path, monkeypatch):

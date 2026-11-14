@@ -11,6 +11,7 @@ from datetime import datetime, time, timezone
 from pathlib import Path
 
 from utils.crawl_schedule_state import load_state, save_state
+from utils.monitor_price_store import atomic_json, read_json
 from utils.offer_stage import snapshot_tables as offer_tables
 from utils.page_discovery_run import finished
 from utils.page_extraction_snapshot import load_decision_pages, snapshot_tables_for_pages
@@ -37,10 +38,12 @@ def pending_status(directory: Path, name: str) -> str:
 
 
 def save(batch: Path, state: dict) -> None:
-    path = batch / "state.json"
-    temporary = path.with_suffix(".new")
-    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    """批次阶段存为状态目录 costfinder.db 的记录（utils/state_docs）。"""
+    atomic_json(batch / "state.json", state)
+
+
+def load(batch: Path) -> dict | None:
+    return read_json(batch / "state.json")
 
 
 def command(*args: str, raw: Path | None = None) -> None:
@@ -146,9 +149,9 @@ def unresolved(batch: Path, state: dict) -> dict[str, list]:
 
 
 def run_batch(batch: Path) -> str:
-    state_file = batch / "state.json"
-    state = json.loads(state_file.read_text()) if state_file.exists() else {"stage": "registration"}
-    if not state_file.exists():
+    state = load(batch)
+    if state is None:
+        state = {"stage": "registration"}
         save(batch, state)
     while True:
         stage = state["stage"]
@@ -230,8 +233,7 @@ def city_check_due(batches: list[Path], now: datetime) -> bool:
              .replace(tzinfo=timezone.utc).astimezone(now.tzinfo).date() == now.date()]
     if len(today) >= MAX_CITIES_PER_DAY:
         return False
-    return not any((batch / "state.json").exists() and json.loads((batch / "state.json").read_text())["stage"] == "idle"
-                   for batch in today)
+    return not any((load(batch) or {}).get("stage") == "idle" for batch in today)
 
 
 def batch_name(now: datetime) -> str:
@@ -253,8 +255,9 @@ def create_topic_batch(topic: dict, root: Path = ROOT, reuse_search: str | None 
             shutil.copyfile(root / reuse_search / "topic" / name, staging / "topic" / name)
     save_state("registration", {"city": (topic["cities"] or [None])[0], "state": topic["state"],
                                 "observed_at": now.isoformat(), "topic": topic, "reuse_search": reuse_search}, staging)
-    save(staging, {"stage": "registration"})
     staging.rename(target)
+    # 阶段记录按批次路径保存，换入之后再写；其间定时运行读到的也是 registration
+    save(target, {"stage": "registration"})
     return target
 
 
@@ -268,7 +271,7 @@ def batch_sql(batch: Path, directory: Path = PENDING) -> list[dict]:
 
 
 def batch_status(batch: Path, directory: Path = PENDING) -> dict:
-    stage = json.loads((batch / "state.json").read_text())["stage"]
+    stage = load(batch)["stage"]
     status = {"batch": batch.name, "stage": stage, "sql": batch_sql(batch, directory)}
     report = batch / "topic" / "report.json"
     if report.exists():
@@ -278,8 +281,7 @@ def batch_status(batch: Path, directory: Path = PENDING) -> dict:
 
 
 def stage_of(batch: Path) -> str:
-    state = batch / "state.json"
-    return json.loads(state.read_text())["stage"] if state.exists() else "registration"
+    return (load(batch) or {"stage": "registration"})["stage"]
 
 
 def run_isolated(batch: Path) -> int:

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from utils import state_docs
 from utils.monitor_price_store import atomic_json, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
 
@@ -51,9 +52,8 @@ class RetryLimits:
         """每个来源的最后成功时间与全部失败记录。"""
         successes, failures = {}, {}
         for directory, failed in (("evidence", False), ("failed_evidence", True)):
-            for path in (self.root / directory).glob("*.json"):
+            for _, item in state_docs.items(self.root / directory):
                 try:
-                    item = read_json(path)
                     key = normalize_source_url(item["url"])
                     when = datetime.fromisoformat(item["captured_at"].replace("Z", "+00:00"))
                     if key not in urls or when.tzinfo is None:

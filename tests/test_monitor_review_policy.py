@@ -9,7 +9,7 @@ import requests
 
 import scripts.run_monitor_price_sync as runner
 from utils.monitor_price_retry import RetryLimits
-from utils.monitor_price_store import atomic_json
+from utils.monitor_price_store import atomic_json, read_json
 from utils.monitor_rendered_checks import confirmed_not_found
 from utils.monitor_review_policy import event_status
 from utils.monitor_source_binding import bind_source, not_found_plan
@@ -49,7 +49,7 @@ def test_blocked_or_empty_page_keeps_live_rows_and_is_recaptured(tmp_path, monke
     snapshot = {**SNAPSHOT, "promotions": [{"promotion_id": 3, "business_id": 1, "source_url": URL, "is_active": True}]}
     plan = runner.prepare_event(path, snapshot, {}, tmp_path)
     assert plan["operations"] == [] and plan["review"][-1]["reason"] == "inaccessible_empty_or_unresolved_evidence"
-    saved = json.loads(path.read_text())
+    saved = read_json(path)
     assert saved["status"] == "retryable" and saved["retry_reason"] == "fresh_scrape_required"
     assert saved["fresh_evidence_after"]
 
@@ -61,7 +61,7 @@ def test_network_errors_such_as_ssl_failures_are_retried(tmp_path, monkeypatch):
         raise requests.exceptions.SSLError("certificate verify failed")
     monkeypatch.setattr(runner, "extract_evidence", fail)
     runner.prepare_event(path, SNAPSHOT, {}, tmp_path)
-    assert json.loads(path.read_text())["status"] == "retryable"
+    assert read_json(path)["status"] == "retryable"
 
 
 def test_paused_source_stays_retryable_and_is_not_queued_for_review(tmp_path, monkeypatch):
@@ -70,7 +70,7 @@ def test_paused_source_stays_retryable_and_is_not_queued_for_review(tmp_path, mo
     for _ in range(4):
         report = runner.process_events(tmp_path, SNAPSHOT)
     assert RetryLimits(tmp_path).paused("processing", URL)
-    assert json.loads(path.read_text())["status"] == "retryable"
+    assert read_json(path)["status"] == "retryable"
     assert all(row["status"] != "review" for row in report["sources"])
     paused = RetryLimits(tmp_path).paused_sources()
     assert paused[0]["url"] == URL and "review" not in paused[0]
@@ -82,7 +82,7 @@ def test_gate_evidence_problems_are_recaptured_not_reviewed(tmp_path, monkeypatc
     monkeypatch.setattr(runner, "prepare_event", lambda *a: {"status": "ready", "operations": [], "review": []})
     monkeypatch.setattr(runner, "render_pending", lambda *a: {"status": "review", "category": category})
     report = runner.process_events(tmp_path, SNAPSHOT)
-    saved = json.loads(path.read_text())
+    saved = read_json(path)
     assert saved["status"] == "retryable" and saved["retry_reason"] == "fresh_scrape_required"
     assert report["sources"][0]["status"] == "retryable"
 
@@ -116,7 +116,7 @@ def test_redirect_to_the_business_own_website_is_followed_and_third_party_is_rev
     path = event(tmp_path, "2")
     monkeypatch.setattr(runner, "render_page", lambda *a, **k: {"accessible": True, "final_url": "https://booking.test/x"})
     assert runner.prepare_event(path, snapshot, {}, tmp_path)["review"] == [{"reason": "source_redirect_requires_review"}]
-    assert json.loads(path.read_text())["status"] == "review"
+    assert read_json(path)["status"] == "review"
 
 
 def test_businesses_with_their_own_rows_on_a_shared_page_each_get_a_plan():

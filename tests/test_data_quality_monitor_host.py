@@ -9,6 +9,7 @@ import pytest
 from scripts import run_data_quality_audit as audit
 from utils.monitor_host import BASE
 from utils.monitor_launchers import data_quality_launcher
+from utils.monitor_price_store import atomic_json
 from utils.state_db import latest_record
 from utils.data_quality_writer import SNAPSHOT_TABLES
 
@@ -83,7 +84,7 @@ def test_captures_without_breakpoint_coverage_load_as_unverified(tmp_path):
     (directory / "browser.json").write_text(json.dumps({
         "accessible": True, "complete": False, "url": url, "text": "Specials", "image_review_required": False,
         "captured_at": "2026-10-09T11:48:33.258112+00:00", "verified_capture": True, "breakpoint_coverage": None}))
-    (directory / "evidence.json").write_text(json.dumps({"url": url, "markdown": "Specials"}))
+    atomic_json(directory / "evidence.json", {"url": url, "markdown": "Specials"})
     capture = next(iter(audit.load_captures(tmp_path).values()))
     assert capture["url"] == url and capture["coverage_complete"] is False
     assert capture["verified"] is False and capture["complete"] is False
@@ -92,7 +93,7 @@ def test_captures_without_breakpoint_coverage_load_as_unverified(tmp_path):
 def _write_capture(directory, browser, markdown, **evidence):
     directory.mkdir(parents=True)
     (directory / "browser.json").write_text(json.dumps(browser))
-    (directory / "evidence.json").write_text(json.dumps({"url": browser["url"], "markdown": markdown, **evidence}))
+    atomic_json(directory / "evidence.json", {"url": browser["url"], "markdown": markdown, **evidence})
 
 
 @pytest.mark.parametrize("kind", ["render", "crawler"])

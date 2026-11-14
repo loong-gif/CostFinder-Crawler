@@ -1,12 +1,12 @@
-# 监控自动处理的状态文件：移出监控名单、站点失败天数与只追加的处理存档。监控运行是唯一的写入方。
+# 监控自动处理的状态：移出监控名单、站点失败天数（状态文件）与只追加的处理存档（costfinder.db 的 remediation 记录）。
+# 监控运行是唯一的写入方。
 from __future__ import annotations
 
-import json
-import os
 from datetime import datetime
 from pathlib import Path
 
 from utils.monitor_price_store import atomic_json, read_json
+from utils.state_db import add_records, all_records
 from utils.monitor_price_writer_plan import normalize_source_url
 from utils.monitor_remediation_policy import (
     advance_sources, infra_faults, last_human_outcomes, review_actions, run_outcomes,
@@ -14,7 +14,7 @@ from utils.monitor_remediation_policy import (
 
 REMOVALS = "monitor_removals.json"
 SITE_FAILURES = "site_failure_days.json"
-LOG = "remediation_log.jsonl"
+LOG_KIND = "remediation"
 
 
 def load_removals(root: Path) -> dict[str, dict]:
@@ -33,18 +33,12 @@ def rechecks_due(root: Path, at: datetime) -> set[str]:
 
 
 def read_log(root: Path) -> list[dict]:
-    path = root / LOG
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return all_records(root, LOG_KIND)
 
 
 def append_log(root: Path, rows: list[dict]) -> None:
-    if not rows:
-        return
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / LOG).open("a", encoding="utf-8") as stream:
-        stream.write("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
-        stream.flush()
-        os.fsync(stream.fileno())
+    if rows:
+        add_records(root, LOG_KIND, rows)
 
 
 def remediate(root: Path, *, reports: list[dict], sources: list[dict], health: list[dict], at: datetime,

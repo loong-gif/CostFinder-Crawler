@@ -21,6 +21,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Iterable, Mapping
 
+from utils import state_docs
 from utils.monitor_price_store import atomic_json, read_json
 
 SCHEDULE_FILE = "poll_schedule.json"
@@ -105,13 +106,9 @@ def seed_schedule(urls: Iterable[str], *, captures: Iterable[tuple[str, str]],
 
 def seed_from_state(root: Path, urls: Iterable[str], now: datetime,
                     kinds: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
-    captures = []
-    for path in (root / "evidence").glob("*.json"):
-        artifact = read_json(path)
-        captures.append((artifact["url"], artifact["captured_at"]))
+    captures = [(artifact["url"], artifact["captured_at"]) for _, artifact in state_docs.items(root / "evidence")]
     changes = []
-    for path in (root / "events").glob("*.json"):
-        event = read_json(path)
+    for _, event in state_docs.items(root / "events"):
         if event.get("change_type") == PRICE_CHANGE_TYPE:
             changes.append((event["url"], event["created_at"]))
     return seed_schedule(urls, captures=captures, changes=changes, now=now, kinds=kinds)

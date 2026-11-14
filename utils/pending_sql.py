@@ -68,7 +68,8 @@ def list_pending(directory: Path) -> list[tuple[Path, list[str]]]:
 
 def _move_out(path: Path, folder: str, error: str | None = None) -> Path:
     """把文件移入 pending_sql/<folder>/；<ts>/apply.sql 连同其目录一起移动。
-    状态变化另存为状态目录 costfinder.db 的 pending_sql_status 记录（subject 为文件名）。"""
+    状态变化连同 SQL 全文存为状态目录 costfinder.db 的 pending_sql_status 记录（subject 为文件名）：
+    文件只是交给本机执行的队列，保留期满即删除（docs/monitor_state_retention.md），记录长期保存。"""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -77,8 +78,9 @@ def _move_out(path: Path, folder: str, error: str | None = None) -> Path:
     root = source.parent
     target = root / folder / source.name
     target.parent.mkdir(exist_ok=True)
+    sql = path.read_text(encoding="utf-8")
     shutil.move(str(source), target)
-    add_record(root.parent, "pending_sql_status", {"status": folder, "path": str(target), "error": error},
+    add_record(root.parent, "pending_sql_status", {"status": folder, "path": str(target), "error": error, "sql": sql},
                subject=source.name)
     return target / path.name if nested else target
 

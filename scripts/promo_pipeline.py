@@ -82,6 +82,9 @@ COMMANDS: Dict[str, Tuple[str, str, str]] = {
     "notify-run": ("scripts.notify_monitor_run", "Feishu notice of a recorded run (costfinder.db runs.id)", "no"),
     "run-task": ("scripts.run_task", "run a scheduled task and record it and its output in costfinder.db",
                  "state database"),
+    "state-docs-import": ("scripts.state_docs_import",
+                          "move a state directory's record files (events, evidence, per-event JSON, batch stage) into "
+                          "its costfinder.db", "state database (deletes the imported files)"),
     "state-retention": ("scripts.state_retention",
                         "delete history files the monitor host no longer needs (lists them without --apply)",
                         "--apply (deletes files on this host)"),

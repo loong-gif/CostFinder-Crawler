@@ -138,10 +138,17 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 | --- | --- |
 | `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`services`）、命令、起止时间、退出码；永久保留 |
 | `run_output` | 运行输出逐行（标准输出与标准错误合并），保留 90 天 |
-| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名）、`state_retention` |
+| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention` |
+| `documents` | 监控的记录，键为相对状态目录的路径（`utils/state_docs.locate`）：`events/<ID>.json`（事件与状态）、`evidence/<ID>.json`（每次抓取的原始响应、原文与可见性证据）、`failed_evidence/<ID>.json`、`sync/<事件ID>/*.json`（冻结计划、提取、OCR、可见性门禁、图片双读，`browser.json` 除外）、`data_quality/captures/<目录>/*.json`、`scheduled_discovery/<批次>/state.json` |
 
-命令自己的 `--state-dir` 不同时（如到期抓取的 `state/due_monitor`），记录仍写入启动它的那次运行所在的库并带上运行 ID
-（`COSTFINDER_RUN_ID`、`COSTFINDER_RUN_STATE`）。不经 `run-task` 运行时写入 `<state-dir>/costfinder.db`。
+命令自己的 `--state-dir` 不同时（如到期抓取的 `state/due_monitor`），`runs`、`run_output` 与 `records` 仍写入启动它的那次运行所在的库
+并带上运行 ID（`COSTFINDER_RUN_ID`、`COSTFINDER_RUN_STATE`）；不经 `run-task` 运行时写入 `<state-dir>/costfinder.db`。
+`documents` 总在记录所属状态目录的库里（到期抓取的在 `state/due_monitor/costfinder.db`）。代码照旧用
+`monitor_price_store.read_json` / `atomic_json` 读写这些路径，由它们转到库里；列出与判断存在用 `state_docs.items` / `exists`。
+磁盘上出现这类路径的文件即报 `document_file_on_disk`（有写入方绕过了 `atomic_json`）。部署前已有的文件用
+`promo_pipeline.py state-docs-import --state-dir <状态目录>` 一次性导入（保留文件修改时间作为 `updated_at`）。
+渲染产物（`rendered/`、`sync/<事件ID>/browser.json`、截图与区域图）由 ego-lite 按路径写入、OCR 按路径读取，仍是文件；
+`pending_sql/*.sql` 是交给本机执行的队列，仍是文件，执行或被拒时 SQL 全文记入 `pending_sql_status`。
 
 监控主机是 WSL1：WAL 跨进程报 `locking protocol`，SQLite 默认的字节范围锁并发写入会损坏库。所有读写都经
 `utils/state_db.transaction`：每个事务先对 `costfinder.db.lock` 加 flock 排他锁，SQLite 用 `unix-none` VFS；
@@ -159,23 +166,18 @@ with transaction(Path('state')) as db:
 
 ### 状态文件
 
-服务器 `state` 下的工作文件，可用 `scripts/export_monitor_price_sync.py` 导出到项目 `output/monitor_price_sync/server_state`：
+服务器 `state` 下的工作文件（记录见上节 `documents`），可用 `scripts/export_monitor_price_sync.py` 导出到项目
+`output/monitor_price_sync/server_state`：
 
 | 文件 | 含义 |
 | --- | --- |
 | `daily_01.json` 至 `daily_04.json` | 每页独立基线，失败页保留旧值 |
-| `evidence/*.json` | Firecrawl 原始响应（不含原始 HTML）、原文、价格事实与可见性证据（`rendered`：爬虫证据或渲染结果的路径） |
 | `rendered/<ID>/browser.json` | 抓取阶段的 ego-lite 渲染结果；爬虫证据足够的页面没有渲染目录 |
-| `failed_evidence/*.json` | 空正文、错误响应及每次失败重试的原始响应；网络未返回响应时记录错误 |
-| `events/*.json` | 待处理事件、完成状态及重试状态 |
-| `sync/<事件ID>/browser.json`、`screenshot.png`、`ocr.json` | 可见性证据（`visibility_source` 为 `crawler_html_filtered` 或 `browser_render`）、截图和 OCR |
-| `sync/<事件ID>/extraction.json`、`evidence.json`、`visibility.json` | 结构化提取和逐条证据门禁 |
-| `sync/<事件ID>/plan.json`、`plan_attempt_*.json` | 冻结计划和保留的旧版计划 |
+| `sync/<事件ID>/browser.json`、`screenshot.png` | 可见性证据（`visibility_source` 为 `crawler_html_filtered` 或 `browser_render`）与截图 |
 | `manual_protections.json` | 手工追加的保护条目和 ID 列表 |
 | `retry_limits.json` | 按来源和阶段（`scrape`、`processing`）保存连续失败次数、首次与最后失败时间、最后原因；报告的 `paused_retries` 列出达到上限的项目 |
 | `site_failure_days.json` | 正在计数的站点失败来源及其失败日期 |
 | `monitor_removals.json` | 移出监控的来源、原因、移出时间与下次复查时间 |
-| `remediation_log.jsonl` | 自动处理的只追加存档 |
 | `pending_sql/*.sql` | 待执行的写入：每个冻结计划一个 DO 块，文件头含计划 ID、plan sha256、来源 URL、业务 ID 与各表操作数 |
 | `pending_sql/applied/` | 已经 MCP 执行并标记的文件 |
 

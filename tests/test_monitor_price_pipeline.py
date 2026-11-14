@@ -10,7 +10,8 @@ from scripts.firecrawl_self_hosted_monitor import run_monitor
 from scripts.run_monitor_price_sync import prepare_event
 from utils.monitor_event_queue import enqueue_expired_campaign_checks, retry_failed_scrape_urls, verified_batch_results
 from utils.monitor_price_extract import extract_evidence
-from utils.monitor_price_store import atomic_json, manual_protections, run_lock
+from utils import state_docs
+from utils.monitor_price_store import atomic_json, manual_protections, read_json, run_lock
 from utils.monitor_rendered_checks import resources_complete
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Others"]
@@ -32,8 +33,8 @@ def test_empty_response_and_retry_payloads_saved_without_event_or_snapshot_chang
                        api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,send_notifications=False,catchup=True)
     assert report["error"] == 1
     assert json.loads((tmp_path / "daily.json").read_text())["pages"] == original["pages"]
-    assert not list((tmp_path / "events").glob("*.json"))
-    captured=json.loads(next((tmp_path / "failed_evidence").glob("*.json")).read_text())
+    assert not state_docs.items(tmp_path / "events")
+    [(_, captured)]=state_docs.items(tmp_path / "failed_evidence")
     assert [attempt["raw_response"]["attempt"] for attempt in captured["failed_attempts"]] == [1,2]
 
 
@@ -70,13 +71,13 @@ def test_replanning_retired_journal_requires_new_scrape_not_fresh_prepared_times
     monkeypatch.setattr("scripts.run_monitor_price_sync.build_plan",lambda *a:{"status":"ready","operations":[],"review":[]})
     plan=prepare_event(event_path,snapshot,{},tmp_path)
     assert plan["review"] == [{"reason":"fresh_scrape_required"}] and not calls
-    assert json.loads(event_path.read_text())["status"] == "retryable"
+    assert read_json(event_path)["status"] == "retryable"
     fresh=tmp_path/"evidence/new.json"
     atomic_json(fresh,{"url":url,"captured_at":datetime.now(timezone.utc).isoformat(),"markdown":"fresh quote"})
     snapshot.update(offers=[],items=[],terms=[])
     plan=prepare_event(event_path,snapshot,{},tmp_path)
     assert plan["status"] == "ready" and calls == ["browser","fresh quote"]
-    assert json.loads(event_path.read_text())["artifact_path"] == str(fresh)
+    assert read_json(event_path)["artifact_path"] == str(fresh)
 
 
 def test_expired_campaign_queues_one_check_only_after_fresh_scrape(tmp_path):
@@ -89,7 +90,7 @@ def test_expired_campaign_queues_one_check_only_after_fresh_scrape(tmp_path):
                               "is_active":True,"campaign_end_date":(date.today()-timedelta(days=1)).isoformat()}]}
     assert enqueue_expired_campaign_checks(root,snapshot,config) == 1
     assert enqueue_expired_campaign_checks(root,snapshot,config) == 0
-    event=json.loads(next((root/"events").glob("*.json")).read_text())
+    [(_, event)]=state_docs.items(root/"events")
     assert event["change_type"] == "campaign_expiry_check"
     assert event["artifact_path"] == str(artifact)
 
@@ -109,11 +110,11 @@ def test_failed_retry_then_success_history_survives_unchanged_next_capture(tmp_p
     for _ in range(2):
         run_monitor({"monitors":{"daily":{"targets":[{"urls":["https://a.test"]}]}}},"daily",api_url="x",
                     api_key="",state_dir=tmp_path,timeout=1,limit=None,workers=1,send_notifications=False,catchup=True)
-    failure=json.loads(next((tmp_path / "failed_evidence").glob("*.json")).read_text())
+    [(_, failure)]=state_docs.items(tmp_path / "failed_evidence")
     assert failure["failed_attempts"][0]["raw_response"]["attempt"] == 1
-    successes=[json.loads(f.read_text())["raw_response"]["attempt"] for f in (tmp_path / "evidence").glob("*.json")]
+    successes=[body["raw_response"]["attempt"] for _, body in state_docs.items(tmp_path / "evidence")]
     assert sorted(successes) == [2,3]
-    assert len(list((tmp_path / "events").glob("*.json"))) == 1
+    assert len(state_docs.items(tmp_path / "events")) == 1
 
 
 def test_partial_baseline_does_not_hide_later_page_changes(tmp_path, monkeypatch):
@@ -131,7 +132,7 @@ def test_partial_baseline_does_not_hide_later_page_changes(tmp_path, monkeypatch
                        timeout=1,limit=None,workers=1,send_notifications=False,catchup=True)
     assert result["meaningful_events"] == 1
     assert result["error"] == 1
-    assert len(list((tmp_path / "events").glob("*.json"))) == 1
+    assert len(state_docs.items(tmp_path / "events")) == 1
 
 
 def test_event_persistence_failure_does_not_advance_snapshot(tmp_path,monkeypatch):
@@ -218,7 +219,7 @@ def test_returning_price_change_is_not_deduplicated_forever(tmp_path,monkeypatch
         Monitor.price=price
         run_monitor(config,"daily",api_url="x",api_key="",state_dir=tmp_path,timeout=1,
                     limit=None,workers=1,send_notifications=False,catchup=True)
-    assert len(list((tmp_path / "events").glob("*.json"))) == 4
+    assert len(state_docs.items(tmp_path / "events")) == 4
 
 
 def test_images_matter_only_when_text_has_no_promotion():

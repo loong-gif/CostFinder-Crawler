@@ -20,6 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from utils import state_docs  # noqa: E402
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url  # noqa: E402
 
 CHANGE_EVENT_STATUSES = {"content_changed", "visible_content_changed"}
@@ -71,23 +72,17 @@ def load_monitor_run(
         for url, entry in (snapshot.get("pages") or {}).items():
             pages[canonical_scrape_url(url)] = entry
     event_urls: set[str] = set()
-    events_dir = state_dir / "events"
-    if events_dir.is_dir():
-        for path in events_dir.glob("*.json"):
-            if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < since:
-                continue
-            event = json.loads(path.read_text(encoding="utf-8"))
-            # monitor_capture_record.enqueue 把变化类型存在 change_type，status 是事件的处理状态
-            if event.get("change_type") in CHANGE_EVENT_STATUSES and event.get("url"):
-                event_urls.add(canonical_scrape_url(event["url"]))
+    for _, event in state_docs.items(state_dir / "events"):
+        if not event.get("created_at") or _since_ts(event["created_at"]) < since:
+            continue
+        # monitor_capture_record.enqueue 把变化类型存在 change_type，status 是事件的处理状态
+        if event.get("change_type") in CHANGE_EVENT_STATUSES and event.get("url"):
+            event_urls.add(canonical_scrape_url(event["url"]))
     failed_urls: set[str] = set()
-    failed_dir = state_dir / "failed_evidence"
-    if failed_dir.is_dir():
-        for path in failed_dir.glob("*.json"):
-            record = json.loads(path.read_text(encoding="utf-8"))
-            captured_at = record.get("captured_at")
-            if record.get("url") and captured_at and _since_ts(captured_at) >= since:
-                failed_urls.add(canonical_scrape_url(record["url"]))
+    for _, record in state_docs.items(state_dir / "failed_evidence"):
+        captured_at = record.get("captured_at")
+        if record.get("url") and captured_at and _since_ts(captured_at) >= since:
+            failed_urls.add(canonical_scrape_url(record["url"]))
     return pages, event_urls, failed_urls
 
 

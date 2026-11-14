@@ -7,7 +7,9 @@
 
 ## 规则
 
-各路径的读写方见下表。保留期按文件或目录的修改时间计算。
+各路径的读写方见下表。保留期按文件或目录的修改时间计算；`events`、`evidence`、`failed_evidence`、`sync/<事件ID>/*.json`、
+批次 `state.json` 是 `costfinder.db` 的记录（`documents` 表），按记录的 `updated_at` 计算，删除目录时其下的记录一并删除。
+删除之后对 `state/costfinder.db` 与 `state/due_monitor/costfinder.db` 执行 `VACUUM` 归还磁盘空间。
 
 | 路径 | 谁在读 | 保留 |
 | --- | --- | --- |

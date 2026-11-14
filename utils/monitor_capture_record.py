@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from uuid import uuid4
 
+from utils import state_docs
 from utils.monitor_page_visibility import visibility_row
 from utils.monitor_price_store import atomic_json, digest, now
 from utils.monitor_visibility_evidence import visibility_source
@@ -78,7 +79,7 @@ def save_artifact(page, rendered: dict, state_dir: Path) -> tuple[str, Path]:
 
 def enqueue(state_dir: Path, event: dict[str, Any], event_id: str, artifact_id: str, artifact_path: Path) -> None:
     event_path = state_dir / "events" / (event_id + ".json")
-    if not event_path.exists():
+    if not state_docs.exists(event_path):
         atomic_json(event_path, {**event, "event_id": event_id, "status": "pending",
                     "change_type": event["status"], "created_at": now(),
                     "artifact_id": artifact_id, "artifact_path": str(artifact_path)})

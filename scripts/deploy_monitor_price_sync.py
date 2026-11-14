@@ -139,6 +139,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
     files += [ROOT / relative for relative in (
         "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py","scripts/monitor_schedule.py",
         "scripts/notify_monitor_run.py","scripts/run_task.py","scripts/state_retention.py",
+        "scripts/state_docs_import.py",
         "scripts/run_data_quality_audit.py",
         "scripts/crawl_scheduler.py","scripts/read_snapshot.py",
         "scripts/process_discovery_results.py","scripts/select_next_city.py","scripts/crawl_report.py",

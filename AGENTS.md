@@ -14,7 +14,7 @@
 * **Writes**: two-step, `plan` (generates `plan.json`) → `apply-sql --plan`, executed through MCP.
 * Monitor host writes pending SQL to `state/pending_sql/`. A local launchd script (`pending-sql --apply`) pulls and executes them via MCP every 5 minutes. Rejected files move to `rejected/`.
 * Every pending file is checked in its own write transaction: batch-gate B–J on the offers it touches (`utils/batch_gate_checks.write_gate_sql`) and, for page-derived writes, page evidence no older than 24 hours (`evidence_at` in `pipeline_db.do_block`). A violation rolls the file back; it moves to `rejected/` and is re-planned (`docs/monitor_pending_sql.md`).
-* Monitor host tasks run through `run-task`; runs, output lines and reports go to the local SQLite file `state/costfinder.db`, never to new log or report files. Open it only through `utils/state_db` (WSL1 corrupts SQLite's own locks). It is not the production database, so the no-new-tables rule does not apply to it. History files follow `docs/monitor_state_retention.md`.
+* Monitor host tasks run through `run-task`; runs, output lines, reports and monitor records (events, evidence, per-event JSON, batch stage; `utils/state_docs`) go to the local SQLite file `state/costfinder.db`, never to new log, report or record files. Open it only through `utils/state_db` (WSL1 corrupts SQLite's own locks). It is not the production database, so the no-new-tables rule does not apply to it. History files follow `docs/monitor_state_retention.md`.
 
 
 * **Stages**: `discover-businesses` → `register` → `discover-pages` → `review` → `render` → `crawl` → `extract` → `link`. (Shared batch directory defaults to `state/discovery`).

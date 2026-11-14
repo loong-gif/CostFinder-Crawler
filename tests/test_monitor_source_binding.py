@@ -5,7 +5,7 @@ import json
 import pytest
 
 from scripts.run_monitor_price_sync import prepare_event
-from utils.monitor_price_store import atomic_json
+from utils.monitor_price_store import atomic_json, read_json
 from utils.monitor_source_binding import bind_source, snapshot_business_graph
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Others"]
@@ -60,8 +60,8 @@ def test_cached_ready_membership_plan_is_replaced_with_review(tmp_path,monkeypat
     plan=prepare_event(path,{"promotions":[],"services":[],"businesses":[{"business_id":1,"website":"a.test"}]},{},tmp_path)
     assert plan["status"] == "review" and plan["operations"] == []
     assert plan["review"] == [{"reason":"membership_source_requires_review"}]
-    assert json.loads((directory / "plan_attempt_1.json").read_text()) == cached
-    assert json.loads(path.read_text())["status"] == "excluded"
+    assert read_json(directory / "plan_attempt_1.json") == cached
+    assert read_json(path)["status"] == "excluded"
 
 
 def test_live_same_domain_membership_redirect_stops_before_extraction(tmp_path,monkeypatch):
@@ -98,7 +98,7 @@ def test_extraction_http_failures_preserve_queue_with_safe_categories(tmp_path,m
     plan=prepare_event(path,snapshot,{},tmp_path)
     assert plan["status"] == "review" and plan["operations"] == []
     assert plan["review"] == [{"reason":reason,"transient":True}]
-    assert json.loads(path.read_text())["status"] == status
+    assert read_json(path)["status"] == status
 
 
 def test_business_snapshot_filters_services():

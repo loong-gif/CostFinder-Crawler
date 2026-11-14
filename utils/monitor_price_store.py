@@ -1,4 +1,4 @@
-"""Durable server files for the price monitor; no database schema required."""
+"""Durable server state for the price monitor: record paths live in costfinder.db, the rest are files."""
 from __future__ import annotations
 
 import fcntl
@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+
+from utils import state_docs
 
 
 def now() -> str:
@@ -25,7 +27,11 @@ def json_default(value):
 
 
 def atomic_json(path: Path, value) -> None:
-    """A successful return means both contents and rename have reached disk."""
+    """A successful return means the contents are durable: a costfinder.db document for record paths
+    (utils/state_docs.locate), otherwise the file and its rename have reached disk."""
+    if state_docs.locate(path):
+        state_docs.put_text(path, json.dumps(value, ensure_ascii=False, default=json_default))
+        return
     atomic_bytes(path, (json.dumps(value, ensure_ascii=False, indent=2, default=json_default) + "\n").encode())
 
 
@@ -60,6 +66,8 @@ def atomic_bytes(path: Path, value: bytes) -> None:
 
 
 def read_json(path: Path, default=None):
+    if state_docs.locate(path):
+        return state_docs.get(path, default)
     return json.loads(path.read_text()) if path.exists() else default
 
 

@@ -7,14 +7,14 @@ from pathlib import Path
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, digest, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
+from utils import state_docs
 
 
 def fresh_evidence(root: Path, url: str, after: str) -> Path:
     """同一来源晚于 after、24 小时内的最新抓取证据；没有即该事件仍需新抓取。"""
     threshold = datetime.fromisoformat(after.replace("Z", "+00:00"))
     newest = None
-    for path in (root / "evidence").glob("*.json"):
-        artifact = read_json(path)
+    for path, artifact in state_docs.items(root / "evidence"):
         if normalize_source_url(artifact["url"]) != normalize_source_url(url):
             continue
         captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
@@ -61,8 +61,7 @@ def retry_failed_scrape_urls(root: Path, config: dict) -> set[str]:
     limits.refresh_scrapes(configured)
     needed = {value["url"] for value in limits.state["scrape"].values()
               if not limits.paused("scrape", value["url"])}
-    for path in (root / "events").glob("*.json"):
-        event = read_json(path)
+    for _, event in state_docs.items(root / "events"):
         if (event.get("status") == "retryable" and event.get("retry_reason") == "fresh_scrape_required"
                 and event.get("url") in configured
                 and not limits.paused("scrape", event["url"])
@@ -91,9 +90,8 @@ def enqueue_expired_campaign_checks(root: Path, snapshot: dict, config: dict) ->
     """Queue one fresh evidence check for each active, dated campaign that expired."""
     today = datetime.now().astimezone().date()
     newest: dict[str, tuple[datetime, Path, str]] = {}
-    for path in (root / "evidence").glob("*.json"):
+    for path, artifact in state_docs.items(root / "evidence"):
         try:
-            artifact = read_json(path)
             captured = datetime.fromisoformat(str(artifact["captured_at"]).replace("Z", "+00:00"))
             if captured.astimezone().date() != today:
                 continue
@@ -104,7 +102,7 @@ def enqueue_expired_campaign_checks(root: Path, snapshot: dict, config: dict) ->
         except (OSError, ValueError, KeyError, TypeError):
             continue
     events_dir = root / "events"
-    existing_ids = {path.stem for path in events_dir.glob("*.json")}
+    existing_ids = {path.stem for path, _ in state_docs.items(events_dir)}
     queued = 0
     for promotion in snapshot.get("promotions", []):
         if promotion.get("is_active") is not True:
@@ -147,8 +145,7 @@ def enqueue_data_quality_rechecks(root: Path) -> int:
     queue = read_json(root / "data_quality" / "recheck_queue.json", {})
     entries = queue.get("entries", []) if isinstance(queue, dict) else queue
     newest = {}
-    for path in (root / "evidence").glob("*.json"):
-        artifact = read_json(path)
+    for path, artifact in state_docs.items(root / "evidence"):
         try:
             captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
             if captured.astimezone().date() != datetime.now().astimezone().date():
@@ -168,7 +165,7 @@ def enqueue_data_quality_rechecks(root: Path) -> int:
         artifact_path = newest[key][1]
         event_id = digest(["data-quality-recheck", key, row.get("requested_at"), artifact_path.stem])
         event_path = root / "events" / (event_id + ".json")
-        if event_path.exists():
+        if state_docs.exists(event_path):
             continue
         atomic_json(event_path, {"event_id":event_id,"url":row["source_url"],"status":"pending",
                     "change_type":"data_quality_recheck","created_at":now(),

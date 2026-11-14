@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from utils.monitor_capture import capture_urls
 from utils.monitor_price_store import atomic_json
 from utils.monitor_price_writer_plan import normalize_source_url
-from utils.monitor_remediation import remediate
+from utils.monitor_remediation import read_log, remediate
 
 SITE = "https://blocked.test/specials"
 OTHER = "https://ok.test/specials"
@@ -30,7 +30,7 @@ def run(root, day, *, errors=(), successes=(), sources=(), health=()):
 
 
 def log(root):
-    return [json.loads(line) for line in (root / "remediation_log.jsonl").read_text().splitlines()]
+    return read_log(root)
 
 
 def removals(root):
