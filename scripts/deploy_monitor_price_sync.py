@@ -133,10 +133,10 @@ def require_deployable_commit(root: Path) -> str:
     return head.stdout.strip()
 
 
-def deploy(host: str, include_credentials: bool, commit: str):
+def code_files() -> list[Path]:
     files = (list((ROOT / "utils").glob("*.py")) + list((ROOT / "schema").glob("*.json"))
              + list((ROOT / "config").glob("*.py")))
-    files += [ROOT / relative for relative in (
+    return files + [ROOT / relative for relative in (
         "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py",
         "scripts/notify_monitor_run.py","scripts/run_task.py","scripts/state_retention.py",
         "scripts/state_docs_import.py",
@@ -149,12 +149,25 @@ def deploy(host: str, include_credentials: bool, commit: str):
         "scripts/render_review_deep.js", "scripts/scrape_urls_to_raw.py", "scripts/extract_pages.py",
         "scripts/extract_offers.py", "scripts/link_services.py",
         "scripts/monitor_rendered_page.js","scripts/monitor_ego_bridge.js","requirements_monitor_price_sync.txt",
-        "service_name_dict.json","service_mapping_confirmations.json")]
-    payload = {str(path.relative_to(ROOT)):path.read_bytes() for path in files}
+        "service_name_dict.json","service_mapping_confirmations.json", "scripts/run_crawl_due.sh",
+        "scripts/topic_search.py")]
+
+
+# 部署后这些目录与本次部署的文件完全一致：仓库里删除的代码在服务器上也删除（先备份），各目录的 __pycache__ 清空
+MIRRORED_DIRS = ("utils", "scripts", "config", "schema")
+MANIFEST = "DEPLOYED_FILES.json"
+
+
+def code_payload_names() -> set[str]:
+    return {str(path.relative_to(ROOT)) for path in code_files()}
+
+
+def deploy(host: str, include_credentials: bool, commit: str):
+    payload = {str(path.relative_to(ROOT)):path.read_bytes() for path in code_files()}
+    payload[MANIFEST] = json.dumps(sorted(payload)).encode()
     if include_credentials:
         payload[".env"] = host_env(dotenv_values(ROOT / ".env"))
     payload["DEPLOYED_COMMIT"] = (commit + "\n").encode()
-    payload["scripts/run_crawl_due.sh"] = (ROOT / "scripts/run_crawl_due.sh").read_bytes()
     payload["run_crawl_due.sh"] = crawl_due_launcher()
     payload["run_scheduled_discovery.sh"] = discovery_launcher()
     payload["run_services.sh"] = services_launcher()
@@ -190,6 +203,16 @@ for member in archive.getmembers():
         prior=backup/relative; prior.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(target,prior)
     target.parent.mkdir(parents=True,exist_ok=True)
     target.write_bytes(archive.extractfile(member).read()); target.chmod(member.mode); count+=1
+deployed=set(json.loads((base/MANIFEST).read_text()))
+removed=[]
+for folder in MIRRORED_DIRS:
+    for cache in sorted((base/folder).rglob("__pycache__")):
+        shutil.rmtree(cache)
+    for path in sorted((base/folder).rglob("*")):
+        relative=str(path.relative_to(base))
+        if path.is_file() and relative not in deployed:
+            prior=backup/relative; prior.parent.mkdir(parents=True,exist_ok=True); shutil.move(path,prior)
+            removed.append(relative)
 (base/"run_monitor_validation.sh").chmod(0o755)
 (base/"run_monitor_retry.sh").chmod(0o755)
 (base/"run_data_quality_daily.sh").chmod(0o755)
@@ -197,8 +220,9 @@ for member in archive.getmembers():
 (base/"run_scheduled_discovery.sh").chmod(0o755)
 (base/"run_ocr_service.sh").chmod(0o755)
 (base/"run_services.sh").chmod(0o755)
-print(json.dumps({"files_deployed":count,"backup":str(backup)}))
-'''
+print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
+'''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
+        '"/home/loong/costfinder_monitor"', repr(BASE))
     print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host))
 
 

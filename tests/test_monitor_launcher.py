@@ -1,4 +1,5 @@
 import fcntl
+import json
 import shutil
 import subprocess
 import sys
@@ -60,6 +61,32 @@ def test_deploy_leaves_the_server_control_file_alone(monkeypatch):
     deploy.deploy("firecrawl", False, "0" * 40)
     # 写入只生成待执行 SQL，部署不再暂停写入、不再改写 price_sync_control.json
     assert len(sent) == 1 and "price_sync_control" not in sent[0] and "write_enabled" not in sent[0]
+
+
+def test_deploy_removes_code_deleted_from_the_repository_and_keeps_state(tmp_path, monkeypatch):
+    from scripts import deploy_monitor_price_sync as deploy
+    server = tmp_path / "server"
+    stale = {"utils/monitor_frequency.py": "old", "scripts/monitor_schedule.py": "old",
+             "config/firecrawl_monitor_migration.json": "{}"}
+    for relative, text in {**stale, "utils/__pycache__/monitor_frequency.cpython-314.pyc": "pyc",
+                           "state/firecrawl_monitors.json": "{}", "state/costfinder.db": "db"}.items():
+        (server / relative).parent.mkdir(parents=True, exist_ok=True)
+        (server / relative).write_text(text)
+    sent = []
+    monkeypatch.setattr(deploy, "remote_python", lambda code, **kwargs: sent.append((code, kwargs["stdin"])) or "")
+    deploy.deploy("firecrawl", False, "0" * 40)
+    [(code, stdin)] = sent
+    # 运行服务器上执行的那段代码，部署目录换成测试目录
+    result = subprocess.run([sys.executable, "-c", code.replace(BASE, str(server))], input=stdin,
+                            capture_output=True, check=True)
+    report = json.loads(result.stdout)
+    assert sorted(report["files_removed"]) == sorted(stale)
+    for relative in stale:
+        assert not (server / relative).exists() and (Path(report["backup"]) / relative).read_text() == stale[relative]
+    assert not (server / "utils" / "__pycache__").exists()
+    assert (server / "utils" / "monitor_changes.py").is_file() and (server / "scripts" / "topic_search.py").is_file()
+    assert (server / "state" / "firecrawl_monitors.json").read_text() == "{}"
+    assert (server / "state" / "costfinder.db").read_text() == "db"
 
 
 def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containers(tmp_path):
