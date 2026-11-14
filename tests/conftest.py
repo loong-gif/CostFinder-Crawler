@@ -4,6 +4,7 @@ import json
 import socket
 import time
 import uuid
+from pathlib import Path
 from urllib.parse import urlsplit
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -97,15 +98,14 @@ def _css_server():
     server.shutdown()
 
 
-@pytest.fixture(scope="session")
-def _decision_cache_dir(tmp_path_factory):
-    return tmp_path_factory.mktemp("decision_cache")
+# 决策模型的回答缓存在 outputs/（已加入 gitignore），跨测试运行保留：缓存键含模型、状态文本与问题全文，
+# 问题措辞或模型变了就重新请求；缓存里是模型的真实回答。不写入仓库的 state/。
+DECISION_CACHE_DIR = Path(__file__).resolve().parents[1] / "outputs" / "test_decision_cache"
 
 
 @pytest.fixture(autouse=True)
-def _decision_cache(_decision_cache_dir, monkeypatch):
-    """决策模型的回答缓存在一次测试运行共用的临时状态目录：同一问题只请求一次，不写入仓库的 state/。"""
-    monkeypatch.setenv("COSTFINDER_DECISION_STATE", str(_decision_cache_dir))
+def _decision_cache(monkeypatch):
+    monkeypatch.setenv("COSTFINDER_DECISION_STATE", str(DECISION_CACHE_DIR))
 
 
 @pytest.fixture(autouse=True)

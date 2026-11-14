@@ -1,4 +1,5 @@
 import os
+import uuid
 
 from utils import decision_model
 from utils.state_db import transaction
@@ -17,14 +18,16 @@ def _stored():
 
 
 def test_questions_are_answered_by_the_model_and_cached(monkeypatch):
+    # 测试缓存跨运行保留：状态文本带上本次运行唯一的订单号，保证这里真的请求了模型
+    state = f"{STATE} Order #{uuid.uuid4().hex[:8]}."
     before = _stored()
-    answers = decision_model.ask(STATE, {"queue": QUEUE, "damaged": DAMAGED})
+    answers = decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED})
     assert answers["queue"]["choice"] == "replacements" and answers["damaged"]["noul"] > 0.9
     assert _stored() == before + 2
     # 同一状态与问题再问时读缓存，不再请求
     monkeypatch.setattr(decision_model, "_post", lambda *args: (_ for _ in ()).throw(AssertionError("requested")))
-    assert decision_model.choice(STATE, QUEUE) == "replacements"
-    assert decision_model.probability(STATE, DAMAGED) == answers["damaged"]["noul"]
+    assert decision_model.choice(state, QUEUE) == "replacements"
+    assert decision_model.probability(state, DAMAGED) == answers["damaged"]["noul"]
 
 
 def test_states_are_asked_in_parallel_in_order():
