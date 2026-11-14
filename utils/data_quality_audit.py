@@ -15,36 +15,24 @@ from utils.offer_evidence_validator import _quantity_supported
 from utils.offer_field_normalize import normalize_service_area
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.service_mapping_confirmations import confirmation_key, load_confirmations
+from utils.data_quality_queue import REEXTRACT_RULES
 from utils.service_recognition import recognize_deterministic
 
-# offer 组成问题：按当前来源内容重新抽取即修正，来源 id 由 extract-offers 自动选入（reextract_sources）
-REEXTRACT_RULES = frozenset({"independent_options", "unsupported_quantity", "H_member_nonmember_regular",
-                             "F_from_price_dropped", "blanket_scope_components", "missing_items",
-                             "G_units_in_text_not_delivered"})
 # 补丁值来自页面复查结果的规则：补丁带上复查时间，执行时按它核对证据时长
 CAPTURE_REPAIRS = frozenset({"expired_campaign", "missing_benefits", "membership_page_gone", "membership_removed",
                              "service_area_evidence"})
 
 
-def reextract_sources(queue: dict) -> dict[str, list[int]]:
-    """复查队列中带重新抽取类原因、尚未解决的来源 id：{promotions, memberships}。"""
-    entries = [e for e in queue.get("entries", []) if e.get("status") != "resolved"
-               and REEXTRACT_RULES & set(e.get("reasons", []))]
-    return {"promotions": sorted({i for e in entries for i in e.get("promotion_ids", [])}),
-            "memberships": sorted({i for e in entries for i in e.get("membership_ids", [])})}
-
-
-def relink_items(report: dict) -> list[int]:
-    """quality 报告中交给 link-services 重新判定服务映射的 offer_item_id。"""
-    return sorted({i["id"] for i in report.get("issues", []) if i.get("status") == "relink"})
-
-
 def audit_snapshot(snapshot: dict, captures: dict | None = None, *, protections: dict | None = None,
-                   at: datetime | None = None) -> dict:
-    """Return findings and frozen row patches; never mutate a snapshot or infer prices."""
+                   at: datetime | None = None, firecrawl_checks: dict[str, str] | None = None) -> dict:
+    """Return findings and frozen row patches; never mutate a snapshot or infer prices.
+
+    firecrawl_checks：页面地址 -> Firecrawl 监控最近一次成功检查的时间（utils/monitor_changes.successful_checks）。
+    页面每天由 Firecrawl 检查、只有判定有变化才由监控抓取处理，7 天内检查成功即不算 stale_capture。"""
     at = at or datetime.now(timezone.utc)
     today = at.astimezone(ZoneInfo("America/Los_Angeles")).date()
     captures = {source_key(k): v for k, v in (captures or {}).items()}
+    checked = {source_key(url): datetime.fromisoformat(stamp) for url, stamp in (firecrawl_checks or {}).items()}
     protections = protections or {}
     report = {"generated_at": at.isoformat(), "project_ref": "kdlpkjzcnbkjcvwsvlwn",
               "issues": [], "repairs": [], "rechecks": [], "price_output": []}
@@ -119,8 +107,10 @@ def audit_snapshot(snapshot: dict, captures: dict | None = None, *, protections:
             captured = datetime.fromisoformat(ev["captured_at"].replace("Z", "+00:00")) if ev else None
         except (KeyError, ValueError, TypeError):
             captured = None
-        if not captured or at - captured > timedelta(days=7):
-            finding("stale_capture", "clinic_promotions", promo, "no successful source capture within seven days")
+        last_seen = max(filter(None, (captured, checked.get(source_key(url)))), default=None)
+        if not last_seen or at - last_seen > timedelta(days=7):
+            finding("stale_capture", "clinic_promotions", promo,
+                    "no successful source capture or Firecrawl check within seven days")
         if ev and ev.get("legacy_ocr_visible"):
             finding("ocr_visibility", "clinic_promotions", promo, "legacy OCR label is not current visual proof")
         if ev and ev.get("all_viewports_hidden"):

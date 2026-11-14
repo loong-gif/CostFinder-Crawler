@@ -6,7 +6,9 @@
 
 - 失败分类：抓取阶段的 `ego_scrape_failed`、`firecrawl_http_error`、`firecrawl_empty_markdown`、
   `ego_output_incomplete` 与处理阶段的 `page_not_accessible` 是站点一侧的失败；其余原因（图片截取不完整、
-  需要新抓取、网络异常、限流等）是流水线自身的问题，每日自动重试，从不移出监控。
+  需要新抓取、网络异常、限流等）是流水线自身的问题，从不移出监控。处理阶段失败暂停的来源在 Firecrawl 判定页面
+  有意义的变化后、或距上次失败满 7 天时重新抓取并处理（`utils/monitor_changes.due_again`）；页面没变时每天重试
+  得到同一个结果。抓取阶段暂停的来源每天抓取（站点失败按天计数）。
 - 基础设施故障：抓取前检查 ego-lite（能打开任务空间）、OCR 服务（`/health`）与 Firecrawl
   （`/v0/health/liveness`，`utils/monitor_health.py`），任一失败则本轮全部失败记为基础设施故障。
   本轮抓取的页面中、上一次抓取成功的那部分有 30% 以上因同一原因失败时，该原因的失败记为基础设施故障。

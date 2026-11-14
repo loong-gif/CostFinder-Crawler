@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 from dotenv import load_dotenv
 from utils.data_quality_audit import audit_snapshot, source_key
 from utils.data_quality_writer import SNAPSHOT_TABLES, render_audit
+from utils.monitor_changes import successful_checks
 from utils.monitor_database_snapshot import api_snapshot
 from utils.monitor_price_store import atomic_json, manual_protections, now, read_json, run_lock
 from utils.monitor_visibility_evidence import CRAWLER_SOURCE, coverage_complete, visibility_source
@@ -216,7 +217,8 @@ def main():
                 snapshot = load_snapshot(read(Path(directory), SNAPSHOT_TABLES), SNAPSHOT_TABLES, typed=False)
             add_record(root, "data_quality_snapshot", snapshot)
         captures = read_json(args.captures) if args.captures else load_captures(root)
-        report = audit_snapshot(snapshot, captures, protections=protections)
+        checks = successful_checks(root)
+        report = audit_snapshot(snapshot, captures, protections=protections, firecrawl_checks=checks)
         add_record(root, "data_quality_plan", report)
         atomic_json(root / "manual_protections.json", protections)
         queue = merge_queue(read_json(root / "data_quality/recheck_queue.json", {}), report["rechecks"])
@@ -225,7 +227,7 @@ def main():
             deadline = time.monotonic() + args.max_seconds if args.max_seconds > 0 else None
             deferred = recheck_catalog_and_memberships(queue, snapshot, root, deadline)
             captures = load_captures(root)
-            report = audit_snapshot(snapshot, captures, protections=protections)
+            report = audit_snapshot(snapshot, captures, protections=protections, firecrawl_checks=checks)
             report["rechecks_deferred"] = deferred
             add_record(root, "data_quality_plan", report)
         if args.apply:

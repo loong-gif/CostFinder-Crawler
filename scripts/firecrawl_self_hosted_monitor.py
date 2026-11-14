@@ -12,7 +12,7 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -29,7 +29,6 @@ from utils.firecrawl_client import fetched_content, page_gone  # noqa: E402
 from utils.monitor_capture_record import record_page  # noqa: E402
 from utils.monitor_page_visibility import page_visibility, visibility_row  # noqa: E402
 from utils.monitor_price_store import atomic_json  # noqa: E402
-from utils.monitor_rendered_checks import confirmed_not_found  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -141,9 +140,9 @@ def scrape_pages(monitor: SelfHostedMonitor, urls: list[str], workers: int = 5) 
         return tuple(executor.map(scrape_one, urls))
 
 
-def capture_visible_pages(monitor: SelfHostedMonitor, urls: list[str], state_dir: Path,
-                          cache: dict | None) -> tuple[list[PageResult], dict[str, dict]]:
-    """逐页抓取并取得可见性证据；抓取失败而渲染可访问（或确认 404）的页面改用渲染出的文字。
+def capture_visible_pages(monitor: SelfHostedMonitor, urls: list[str], cache: dict | None,
+                          workers: int) -> tuple[list[PageResult], dict[str, dict]]:
+    """逐页抓取，爬虫 HTML 经 CSS 判定完全可见时一并留下可见性证据；抓取阶段不渲染（见 utils/monitor_page_visibility）。
 
     cache 由同一轮运行的各监控组共用，同一地址只判定一次。
     """
@@ -151,12 +150,8 @@ def capture_visible_pages(monitor: SelfHostedMonitor, urls: list[str], state_dir
 
     def capture_one(url):
         page = scrape_pages(monitor, [url], workers=1)[0]
-        result = page_visibility(url, page, state_dir, cache)
-        browser = result.get("browser", {})
-        if page.status == "error" and (browser.get("accessible") or confirmed_not_found(browser)):
-            page = replace(page, status="captured", error=None, markdown=browser.get("text", ""))
-        return page, result
-    with ThreadPoolExecutor(max_workers=2) as executor:
+        return page, page_visibility(url, page, cache)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         captured = list(executor.map(capture_one, urls))
     return [page for page, _ in captured], {page.url: result for page, result in captured}
 
@@ -173,7 +168,7 @@ def run_monitor(config: dict[str, Any], name: str, *, api_url: str, api_key: str
     urls = urls[:limit] if limit else urls
     monitor = SelfHostedMonitor(api_url, api_key, timeout)
     # 不核验可见性的监控组（会员页）只抓取，browser_results 为 None
-    pages, browser_results = (capture_visible_pages(monitor, urls, state_dir, browser_cache) if scan_images
+    pages, browser_results = (capture_visible_pages(monitor, urls, browser_cache, workers) if scan_images
                               else (list(scrape_pages(monitor, urls, workers=workers)), None))
     changes = changes or {}
     enqueued = []

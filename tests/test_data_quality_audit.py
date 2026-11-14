@@ -1,7 +1,8 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from utils.data_quality_audit import audit_snapshot, reextract_sources, relink_items
+from utils.data_quality_audit import audit_snapshot
+from utils.data_quality_queue import reextract_sources, relink_items
 from scripts.run_data_quality_audit import merge_queue
 from utils.supabase_rest import SupabaseRestClient
 import pytest
@@ -233,3 +234,14 @@ def test_stated_units_ignore_thresholds_and_neighbouring_prices():
     # slatemedspa.com/botox-promo 的条件句：剂量范围不是套餐数量
     assert _stated_fixed_units("Get $50 off ; for most patients, forehead lines require 15-30 units") == set()
     assert _stated_fixed_units("Jaw requires 40 to 60 units ; 3 sessions $900") == {3}
+
+
+def test_a_recent_firecrawl_check_counts_as_a_current_source_capture():
+    def stale(**kwargs):
+        return [i["id"] for i in audit_snapshot(graph(), at=AT, **kwargs)["issues"] if i["rule"] == "stale_capture"]
+    # 没有抓取也没有 Firecrawl 检查：要求复查
+    assert stale() == [1]
+    # Firecrawl 监控 3 天前检查成功：页面每天由 Firecrawl 检查，不再为它单独抓取
+    assert stale(firecrawl_checks={URL: "2026-10-11T06:01:00+00:00"}) == []
+    # 检查早于 7 天同样要求复查
+    assert stale(firecrawl_checks={URL: "2026-10-06T06:01:00+00:00"}) == [1]

@@ -10,6 +10,8 @@
   抓取失败的页面下一轮仍在清单里，抓取成功后记下已处理的检查。
 - 第一次出现（new）只建立基线：页面进入队列时已由发现流程抽取过。
 - Firecrawl 抓不到（error）的页面由本项目的抓取（Firecrawl fastMode 失败时改用 ego-lite）每 UNREACHABLE_DAYS 天处理一次。
+- 已处理过的页面（处理失败暂停的事件、数据质量复查）只在 Firecrawl 判定上次处理之后有意义的变化、或距上次处理满
+  UNREACHABLE_DAYS 天时再处理（due_again）：页面没变时重新渲染、抽取得到的是同一个结果。
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from utils import firecrawl_monitor
 from utils.monitor_price_store import atomic_json, read_json
+from utils.monitor_price_writer_plan import normalize_source_url
 from utils.state_db import add_record
 
 STATE_FILE = "firecrawl_monitors.json"
@@ -122,6 +125,41 @@ def pending(root: Path, prefixes: Iterable[str], now: datetime | None = None) ->
             if last is None or now - datetime.fromisoformat(last) >= timedelta(days=UNREACHABLE_DAYS):
                 found[url] = {"change_type": UNREACHABLE, "checked_at": entry["checked_at"]}
     return found
+
+
+def _by_source(state: dict[str, Any], field: str) -> dict[str, str]:
+    """按 normalize_source_url 归一的页面 -> pages 条目里的时间字段（last_change 取其 finished_at）。"""
+    found = {}
+    for url, entry in state["pages"].items():
+        value = entry.get(field)
+        if isinstance(value, dict):
+            value = value.get("finished_at")
+        if value:
+            found[normalize_source_url(url)] = value
+    return found
+
+
+def successful_checks(root: Path) -> dict[str, str]:
+    """页面地址 -> Firecrawl 最近一次成功检查（same / new / changed）的结束时间。"""
+    return {url: entry["last_success_at"] for url, entry in load(root)["pages"].items() if entry.get("last_success_at")}
+
+
+def due_again(root: Path, urls: Iterable[str], last_attempt: Mapping[str, str], now: datetime | None = None) -> set[str]:
+    """urls 中应再处理一次的页面：没有处理记录、Firecrawl 判定上次处理之后有意义的变化、或距上次处理满 UNREACHABLE_DAYS 天。
+    last_attempt 以归一化地址为键，值为 ISO 时间。"""
+    now = now or datetime.now(timezone.utc)
+    changed = _by_source(load(root), "last_change")
+    due = set()
+    for url in urls:
+        key = normalize_source_url(url)
+        attempt = last_attempt.get(key)
+        if attempt is None:
+            due.add(url)
+            continue
+        attempted = _parse(attempt)
+        if now - attempted >= timedelta(days=UNREACHABLE_DAYS) or (key in changed and _parse(changed[key]) > attempted):
+            due.add(url)
+    return due
 
 
 def mark_captured(root: Path, changes: Mapping[str, Mapping[str, Any]], captured: Iterable[str],

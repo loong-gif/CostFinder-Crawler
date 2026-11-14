@@ -115,14 +115,16 @@ The final gate is evaluated against the current database, not the original scrap
 Firecrawl 监控（`scripts/firecrawl_self_hosted_monitor.py`）每次抓取都请求 `markdown` 与 `rawHtml`。抓取成功的页面
 由 `utils/monitor_page_visibility.page_visibility` 决定证据来源：
 
-1. 先排除爬虫结果本身不能作为证据的页面，直接交给 ego-lite 渲染：抓取失败（`scrape_failed`）；状态码不是 2xx，
+1. 先排除爬虫结果本身不能作为证据的页面：抓取失败（`scrape_failed`）；状态码不是 2xx，
    包括 404/410 下架页与 Firecrawl 取不到正文时由 ego-lite 兜底抓取的结果（`crawl_status_not_ok`）；路径含
    `/products/` 或 `/collections/` 的商品页，规格选项只能在浏览器里逐个截图（`product_variants_require_browser`）。
 2. 其余页面的 `rawHtml` 连同页面样式表（`utils/crawler_visibility_fetch.fetch_stylesheets` 抓取 `<link>`、`<style>`
    与递归 `@import`）经 `utils/crawler_visibility.assess_page` 按渲染宽度 1440 的层叠规则计算可见性。判定完全可见
    （正文不为空、可见文本不少于 200 字符、样式表都已取得、选择器与条件规则都能判定、没有轮播与滚动动画、
    内嵌框架或疑似促销图片、每条价格事实的数字都出现在可见文本中）时，页面只用爬虫内容处理：不渲染、不截图。
-3. 其他页面由 ego-lite 渲染一次（一张整页截图），运行报告记录爬虫判定不了的原因（`crawler_reasons`）。
+3. 其他页面抓取时不渲染，运行报告记为 `render_at_processing` 并记录爬虫判定不了的原因（`crawler_reasons`）。
+   抓取的页面多数不处理（只留证据），只有入队处理的事件在处理时由 ego-lite 渲染（`run_monitor_price_sync.prepare_event`）：
+   渲染每页约半分钟，fastMode 抓取只要几秒。2026-11-14 的三次抓取中 92% 的页面判定不了。
 
 爬虫证据由 `utils/monitor_visibility_evidence.CrawlerVisibility` 生成，存于抓取证据的 `rendered.browser`：
 `visibility_source: crawler_html_filtered`、请求地址与最终地址、HTTP 状态、页面标题、过滤后的可见文本、

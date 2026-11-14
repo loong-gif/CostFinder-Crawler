@@ -11,6 +11,7 @@ from crawler_monitor_support import (
 from monitor_price_plan_support import _graph, _with_extra_offer
 from scripts.run_monitor_price_sync import process_events
 from utils import state_docs
+from utils.monitor_page_visibility import RENDER_AT_PROCESSING
 from utils.monitor_visibility_evidence import CRAWLER_SOURCE, CrawlerVisibility, coverage_complete, visibility_source
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Dysport", "Others"]
@@ -42,8 +43,8 @@ def test_clean_text_page_is_processed_and_planned_from_crawler_content_without_a
     report = monitor_once(tmp_path, local_firecrawl(css_site), url)
     assert not (tmp_path / "rendered").exists()
     row = report["visibility"][0]
-    assert (row["visibility_source"], row["accessible"], row["complete"], row["crawler_reasons"],
-            row["browser_path"]) == (CRAWLER_SOURCE, True, True, [], None)
+    assert (row["visibility_source"], row["accessible"], row["complete"], row["crawler_reasons"]) == (
+        CRAWLER_SOURCE, True, True, [])
     evidence = artifact(tmp_path)["rendered"]["browser"]
     assert evidence["visibility_source"] == CRAWLER_SOURCE and QUOTE in evidence["text"]
     assert "rawHtml" not in artifact(tmp_path)["raw_response"]["data"]
@@ -67,10 +68,11 @@ def test_promotion_hidden_by_the_site_stylesheet_is_not_planned_from_the_hidden_
     received = local_llm(css_site, monkeypatch, ANSWER)
     report = monitor_once(tmp_path, local_firecrawl(css_site), url)
     assert hidden in artifact(tmp_path)["markdown"]
-    assert report["visibility"][0]["visibility_source"] == "browser_render"
+    assert report["visibility"][0]["visibility_source"] == RENDER_AT_PROCESSING
     assert "claim_not_in_visible_text" in report["visibility"][0]["crawler_reasons"]
-    assert len(list((tmp_path / "rendered").iterdir())) == 1
+    assert not (tmp_path / "rendered").exists()
 
+    # 处理时才渲染：本机没有 ego-browser，渲染失败，隐藏的文字不会交给抽取
     result = process_events(tmp_path, snapshot_for(url, css_site.base))
     assert [row["status"] for row in result["sources"]] == ["retryable"]
     assert received == []
@@ -80,26 +82,27 @@ def test_promotion_hidden_by_the_site_stylesheet_is_not_planned_from_the_hidden_
     ('<div class="swiper"><p>{quote}</p></div>', "js_widget_state"),
     ('<p>{quote}</p><img src="botox-special.jpg" alt="Botox special $9 per unit">', "image_promo_candidate"),
 ])
-def test_page_the_crawler_cannot_judge_is_rendered(tmp_path, css_site, monkeypatch, body, reason):
+def test_page_the_crawler_cannot_judge_is_left_to_render_at_processing(tmp_path, css_site, monkeypatch, body, reason):
     without_ego_browser(monkeypatch)
     url = css_site.add("specials", page_html(body.format(quote=QUOTE)), content_type="text/html")
     report = monitor_once(tmp_path, local_firecrawl(css_site), url)
-    assert reason in report["visibility"][0]["crawler_reasons"]
-    assert report["visibility"][0]["visibility_source"] == "browser_render"
-    assert (next((tmp_path / "rendered").iterdir()) / "browser.json").is_file()
+    row = report["visibility"][0]
+    assert reason in row["crawler_reasons"] and row["visibility_source"] == RENDER_AT_PROCESSING
+    # 抓取阶段不渲染，证据里没有可见性证据，处理时由 ego-lite 渲染
+    assert not (tmp_path / "rendered").exists() and "browser" not in artifact(tmp_path)["rendered"]
 
 
 @pytest.mark.parametrize("path, status, reason", [
     ("collections/botox/products/botox-50", 200, "product_variants_require_browser"),
     ("specials", 404, "crawl_status_not_ok"),
 ])
-def test_product_and_gone_pages_keep_the_browser(tmp_path, css_site, monkeypatch, path, status, reason):
+def test_product_and_gone_pages_are_rendered_at_processing(tmp_path, css_site, monkeypatch, path, status, reason):
     without_ego_browser(monkeypatch)
     url = css_site.add(path, page_html(f"<p>{QUOTE}</p>"), status=status, content_type="text/html")
     report = monitor_once(tmp_path, local_firecrawl(css_site), url)
     row = report["visibility"][0]
-    assert row["crawler_reasons"] == [reason] and row["accessible"] is False and row["complete"] is False
-    assert (tmp_path / "rendered").is_dir()
+    assert row["crawler_reasons"] == [reason] and row["visibility_source"] == RENDER_AT_PROCESSING
+    assert not (tmp_path / "rendered").exists()
 
 
 def crawler_evidence(**changes) -> dict:

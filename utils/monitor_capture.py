@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from utils.monitor_changes import mark_captured
+from utils.monitor_changes import due_again, mark_captured
 from utils.monitor_event_queue import retry_failed_scrape_urls
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import now
@@ -25,9 +25,15 @@ def capture_urls(root: Path, config: dict, quality_urls: set[str], changes: Mapp
     elif capture_all:
         return None
     else:
-        # 每天运行：抓 Firecrawl 判定有变化的页面、到期活动与数据质量复查要求的页面，以及暂停小时重试的页面（每天续跑一次）
+        # 每天运行：抓 Firecrawl 判定有变化的页面、到期活动与数据质量复查要求的页面，以及暂停小时重试的页面：
+        # 抓取阶段暂停的每天抓一次（站点失败按天计数）；处理阶段暂停的按 due_again（页面有变化或满 7 天）
         configured = set(config_urls(config))
-        paused = RetryLimits(root).paused_urls() & configured
+        sources = RetryLimits(root).paused_sources()
+        failed_processing = {normalize_source_url(row["url"]): row["last_failed_at"] for row in sources
+                             if row["retry_stage"] == "processing"}
+        paused = ({row["url"] for row in sources if row["retry_stage"] == "scrape"}
+                  | due_again(root, [row["url"] for row in sources if row["retry_stage"] == "processing"],
+                              failed_processing, started)) & configured
         rechecks = {url for url in configured if normalize_source_url(url) in rechecks_due(root, started)}
         selected = (set(changes) & configured) | quality_urls | paused | rechecks
     removed = removed_until_recheck(root, started)

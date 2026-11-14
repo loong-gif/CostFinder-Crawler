@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import requests
@@ -125,12 +125,31 @@ def test_businesses_with_their_own_rows_on_a_shared_page_each_get_a_plan():
     assert bind_source(URL, snapshot) == [{"business_id": 1, "url": URL}, {"business_id": 2, "url": URL}]
 
 
-def test_daily_capture_includes_paused_sources(tmp_path):
+def test_paused_processing_is_recaptured_only_after_a_page_change_or_a_week(tmp_path, monkeypatch):
+    from firecrawl_monitor_api_support import MonitorApi
+    from utils import firecrawl_monitor
     from utils.monitor_capture import capture_urls
+    from utils.monitor_changes import collect, load, sync
+    api = MonitorApi()
+    monkeypatch.setattr(firecrawl_monitor, "FIRECRAWL_URL", api.url)
+    scrape_failed = "https://b.test/specials"
     limits = RetryLimits(tmp_path)
     for _ in range(3):
-        limits.failed("processing", URL, "page_not_accessible")
-    config = {"monitors": {"daily": {"targets": [{"urls": [URL]}]}}}
-    started = datetime.now(timezone.utc)
-    # Firecrawl 没有判定变化，暂停处理的来源仍每天抓取一次以续跑
-    assert capture_urls(tmp_path, config, set(), {}, retry_only=False, capture_all=False, started=started) == {URL}
+        limits.failed("processing", URL, "unsupported_price_evidence")
+        limits.failed("scrape", scrape_failed, "ego_scrape_failed")
+    failed_at = datetime.fromisoformat(limits.get("processing", URL)["last_failed_at"])
+    config = {"monitors": {"daily": {"targets": [{"urls": [URL, scrape_failed]}]}}}
+
+    def captured(at):
+        return capture_urls(tmp_path, config, set(), {}, retry_only=False, capture_all=False, started=at)
+    # 页面没变：处理失败的来源第二天不重抓（同一页面得到同一结果）；抓取失败的来源每天抓（站点失败按天计数）
+    assert captured(failed_at + timedelta(days=1)) == {scrape_failed}
+    assert captured(failed_at + timedelta(days=7)) == {URL, scrape_failed}
+    # Firecrawl 判定失败之后页面有意义的变化：第二天就重抓
+    sync(tmp_path, {"daily_01": ("promotion", [URL, scrape_failed])}, prefixes=("daily",))
+    api.add_check(load(tmp_path)["buckets"]["daily_01"]["monitor_id"],
+                  (failed_at + timedelta(hours=12)).isoformat(sep=" "),
+                  [{"url": URL, "status": "changed", "judgment": {"meaningful": True, "reason": "price changed"}}])
+    collect(tmp_path)
+    assert captured(failed_at + timedelta(days=1)) == {URL, scrape_failed}
+    api.server.shutdown()

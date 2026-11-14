@@ -1,6 +1,6 @@
 """Actual extraction and scheduling regressions for the issue-log policy."""
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from utils.monitor_event_queue import (
     data_quality_recheck_urls,
@@ -126,6 +126,31 @@ def test_shared_recheck_queue_does_not_consume_member_or_service_entries(tmp_pat
     assert data_quality_recheck_urls(tmp_path)=={SOURCE['url']}
     assert enqueue_data_quality_rechecks(tmp_path)==1
     assert enqueue_data_quality_rechecks(tmp_path)==0
+
+
+def test_a_rechecked_source_is_not_recaptured_until_its_page_changes_or_a_week_passes(tmp_path, monkeypatch):
+    from firecrawl_monitor_api_support import MonitorApi
+    from utils import firecrawl_monitor
+    from utils.monitor_changes import collect, load, sync
+    api=MonitorApi();monkeypatch.setattr(firecrawl_monitor,'FIRECRAWL_URL',api.url)
+    source=SOURCE['url']
+    # 审核每天重新请求同一来源（requested_at 每天不同）
+    atomic_json(tmp_path/'data_quality/recheck_queue.json',{'entries':[
+        {'source_url':source,'source_kind':'promotion','status':'pending','requested_at':now()}]})
+    atomic_json(tmp_path/'evidence/fresh.json',{'url':source,'captured_at':now(),'markdown':RAW})
+    assert data_quality_recheck_urls(tmp_path)=={source} and enqueue_data_quality_rechecks(tmp_path)==1
+    rechecked=datetime.now(timezone.utc)
+    # 页面没变：第二天不重抓（得到同一结果）；满 7 天再复查一次
+    assert data_quality_recheck_urls(tmp_path,rechecked+timedelta(days=1))==set()
+    assert data_quality_recheck_urls(tmp_path,rechecked+timedelta(days=7))=={source}
+    # Firecrawl 判定复查之后页面有意义的变化：第二天就重抓
+    sync(tmp_path,{'daily_01':('promotion',[source])},prefixes=('daily',))
+    api.add_check(load(tmp_path)['buckets']['daily_01']['monitor_id'],
+                  (rechecked+timedelta(hours=12)).isoformat(sep=' '),
+                  [{'url':source,'status':'changed','judgment':{'meaningful':True,'reason':'offer removed'}}])
+    collect(tmp_path)
+    assert data_quality_recheck_urls(tmp_path,rechecked+timedelta(days=1))=={source}
+    api.server.shutdown()
 
 
 def test_member_image_label_needs_current_readable_capture_and_exact_price(tmp_path):

@@ -11,6 +11,7 @@ from scripts.firecrawl_self_hosted_monitor import run_monitor
 from utils.monitor_event_queue import retry_failed_scrape_urls
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
+from utils.monitor_price_writer_plan import normalize_source_url
 from utils.state_db import latest_record
 
 URL = "https://a.test/specials"
@@ -205,9 +206,12 @@ def test_missing_pending_sql_file_reopens_the_event_for_one_new_render(tmp_path,
 def test_weekly_main_success_rechecks_paused_processing_with_new_artifact(tmp_path, monkeypatch, monitor_services):
     limits = RetryLimits(tmp_path)
     for _ in range(3): limits.failed("processing", URL, "page_not_accessible")
+    # 暂停处理满 7 天的来源重新抓取：抓到新正文即用它重新处理原事件
+    week_ago = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    limits.state["processing"][normalize_source_url(URL)]["last_failed_at"] = week_ago
+    limits.save()
     event_path = setup_event(tmp_path)
     old_artifact = read_json(event_path)["artifact_path"]
-    # 暂停处理的来源每天照常抓取：抓到新正文即用它重新处理原事件
     config = tmp_path / "config.json"; atomic_json(config, CONFIG)
     class Monitor:
         def __init__(self, *args): pass

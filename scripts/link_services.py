@@ -17,7 +17,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from utils import pipeline_db
-from utils.data_quality_audit import relink_items
+from utils.data_quality_queue import relink_items
 from utils.offer_extraction_llm import build_client_from_env
 from utils.pipeline_db import load_snapshot, write_text
 from utils.pipeline_run import PROJECT_ROOT

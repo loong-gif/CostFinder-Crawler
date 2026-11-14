@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from utils.monitor_changes import due_again
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, digest, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
@@ -133,11 +134,18 @@ def enqueue_expired_campaign_checks(root: Path, snapshot: dict, config: dict) ->
     return queued
 
 
-def data_quality_recheck_urls(root: Path) -> set[str]:
+def data_quality_recheck_urls(root: Path, at: datetime | None = None) -> set[str]:
+    """复查队列中待处理的促销来源；已复查过的来源按 due_again（页面有变化或满 7 天）再复查，审核每天重新请求不算。"""
     queue = read_json(root / "data_quality" / "recheck_queue.json", {})
     entries = queue.get("entries", []) if isinstance(queue, dict) else queue
-    return {row["source_url"] for row in entries if row.get("source_kind") == "promotion"
+    urls = {row["source_url"] for row in entries if row.get("source_kind") == "promotion"
             and row.get("status") in {"pending", "review"} and row.get("source_url")}
+    last_attempt: dict[str, str] = {}
+    for _, event in state_docs.items(root / "events"):
+        if event.get("change_type") == "data_quality_recheck" and event.get("created_at"):
+            key = normalize_source_url(event["url"])
+            last_attempt[key] = max(last_attempt.get(key, ""), event["created_at"])
+    return due_again(root, urls, last_attempt, at)
 
 
 def enqueue_data_quality_rechecks(root: Path) -> int:

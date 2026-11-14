@@ -30,8 +30,8 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
 （`utils/monitor_queue.py`）：
 
 - 出现在 `clinic_promotions` 的页面是促销页（同时出现在 `clinic_memberships` 的页面也按促销页处理），
-  分桶 `daily_NN`，抓取后核验可见性：经 CSS 层叠判定完全可见的爬虫内容直接作为证据，爬虫判定不了的页面由 ego-lite
-  渲染（见 [`rendered_visibility_qa.md`](rendered_visibility_qa.md)「监控中的爬虫可见性证据」）。
+  分桶 `daily_NN`。抓取只用 fastMode，不渲染：经 CSS 层叠判定完全可见的爬虫内容直接作为证据，判定不了的页面只在
+  事件处理时由 ego-lite 渲染（见 [`rendered_visibility_qa.md`](rendered_visibility_qa.md)「监控中的爬虫可见性证据」）。
 - 只出现在 `clinic_memberships` 的页面是会员页，分桶 `membership_NN`，只做 Firecrawl 抓取，不渲染；
   它们的事件在处理阶段标为 `excluded`（会员页只进 `clinic_memberships`）。
 - 每桶最多 50 个页面，每桶对应一个 Firecrawl 监控（见下节）。已有的桶（`state/firecrawl_monitors.json` 的 `buckets`）
@@ -52,7 +52,9 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
   判定理由与变化内容）；抓取失败的页面下一轮仍在清单里。第一次出现（`new`）只建立基线：页面进入队列时已由发现流程抽取过。
 - Firecrawl 抓不到的页面（`error`，约 3%）由本项目的抓取（fastMode 失败时改用 ego-lite）每 7 天处理一次
   （`change_type=firecrawl_unreachable`）。
-- 另外总是抓取已过 `campaign_end_date` 仍 active 的促销来源、数据质量复查队列里的来源、暂停小时重试的来源与到复查时间的移出来源；
+- 另外抓取已过 `campaign_end_date` 仍 active 的促销来源与到复查时间的移出来源；抓取阶段暂停的来源每天抓一次
+  （站点失败按天计数）。已处理过的页面只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）：
+  处理阶段暂停的来源、数据质量复查过的来源（审核每天重新请求不算），页面没变时重新渲染、抽取得到的是同一个结果。
   这些抓取只留证据，由各自的规则入队。
 - 已知限制：Firecrawl 比较的是正文。同名图片换了内容（正文里图片地址不变）不算变化。
 - 每次运行结束，`run-task --notify`（见 [`monitor_run_records.md`](monitor_run_records.md)）以「小扣」机器人（`FEISHU_APP_ID`）私信
@@ -132,7 +134,6 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 | 文件 | 含义 |
 | --- | --- |
 | `firecrawl_monitors.json` | 每个桶的 Firecrawl 监控 ID 与 URL、每个监控已读取到的检查、每个页面的最新检查状态与待处理的变化（`utils/monitor_changes.py`） |
-| `rendered/<ID>/browser.json` | 抓取阶段的 ego-lite 渲染结果；爬虫证据足够的页面没有渲染目录 |
 | `sync/<事件ID>/browser.json`、`screenshot.png` | 可见性证据（`visibility_source` 为 `crawler_html_filtered` 或 `browser_render`）与截图 |
 | `manual_protections.json` | 手工追加的保护条目和 ID 列表 |
 | `retry_limits.json` | 按来源和阶段（`scrape`、`processing`）保存连续失败次数、首次与最后失败时间、最后原因；报告的 `paused_retries` 列出达到上限的项目 |

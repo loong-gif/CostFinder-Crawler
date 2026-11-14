@@ -14,7 +14,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from utils import pipeline_db
-from utils.data_quality_audit import reextract_sources
+from utils.data_quality_queue import reextract_sources
 from utils.monitor_price_store import read_json
 from utils.offer_extraction_llm import build_client_from_env
 from utils.offer_schema import offer_schema, service_name_enum

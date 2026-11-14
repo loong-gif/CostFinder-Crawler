@@ -140,23 +140,29 @@ def test_shadow_images_reactivate_the_parent_without_touching_its_other_fields()
     assert not any(op['action']=='insert' for op in plan['operations'])
 
 
-def test_firecrawl_failure_falls_back_to_complete_pure_image_page(tmp_path,monkeypatch):
-    from scripts.firecrawl_self_hosted_monitor import run_monitor, ScrapeFailure
-    class Monitor:
-        def __init__(self,*a):pass
-        def scrape_document(self,url):raise ScrapeFailure('firecrawl_empty_markdown',{'success':True,'data':{'markdown':''}})
-    monkeypatch.setattr('scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor',Monitor)
-    monkeypatch.setattr('scripts.firecrawl_self_hosted_monitor.time.sleep',lambda _:None)
-    monkeypatch.setattr('utils.monitor_rendered_browser.render_page',lambda url,d:{'url':url,'accessible':True,
-        'complete':True,'text':'','http_status':200,'visual_digest':'pixels','context_digest':'empty','image_review_required':True})
-    config={'monitors':{'daily':{'targets':[{'urls':['https://test/image']}]}}}
-    report=run_monitor(config,'daily',api_url='x',api_key='',state_dir=tmp_path,timeout=1,limit=None,
-                       workers=2,scan_images=True,
-                       changes={'https://test/image':{'change_type':'firecrawl_unreachable','check_id':None}})
-    assert report['error']==0 and report['visibility'][0]['complete']
-    [(_, artifact)]=state_docs.items(tmp_path/'evidence')
-    assert artifact['browser_fallback'] and artifact['markdown']=='' and len(artifact['failed_attempts'])==2
-    assert len(state_docs.items(tmp_path/'events'))==1
+def test_pure_image_page_without_firecrawl_text_is_captured_by_ego_and_rendered_at_processing(tmp_path, monkeypatch,
+                                                                                             css_site):
+    from scripts.firecrawl_self_hosted_monitor import run_monitor
+    from utils.ego_browser import firecrawl_shaped_result
+    from utils.monitor_page_visibility import RENDER_AT_PROCESSING
+    # 本机 Firecrawl /v1/scrape：页面只有图片，fastMode 拿不到正文
+    css_site.serve_json("v1/scrape", lambda body: (200, {"success": True, "data": {
+        "markdown": "", "metadata": {"statusCode": 200, "url": body["url"]}}}))
+    page = '<html><body><img src="special.jpg" alt="Botox special"></body></html>'
+    rendered = []
+    monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.ego_scrape", lambda url: rendered.append(url) or
+                        firecrawl_shaped_result(url, url, "Specials", page, None, "ego"))
+    url = "https://test/image"
+    config = {"monitors": {"daily": {"targets": [{"urls": [url]}]}}}
+    report = run_monitor(config, "daily", api_url=css_site.url("").rstrip("/"), api_key="", state_dir=tmp_path,
+                         timeout=5, limit=None, workers=2, scan_images=True,
+                         changes={url: {"change_type": "firecrawl_unreachable", "check_id": None}})
+    # 拿正文的 ego-lite 兜底只调用一次；可见性证据留到处理时渲染
+    assert report["error"] == 0 and rendered == [url]
+    assert report["visibility"][0]["visibility_source"] == RENDER_AT_PROCESSING
+    [(_, artifact)] = state_docs.items(tmp_path / "evidence")
+    assert artifact["raw_response"]["data"]["metadata"]["engine"] == "ego"
+    assert len(state_docs.items(tmp_path / "events")) == 1
 
 
 def test_independent_text_offer_preserves_protected_image_sibling(tmp_path):
