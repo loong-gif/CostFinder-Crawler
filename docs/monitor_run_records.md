@@ -31,4 +31,21 @@ with transaction(Path('state')) as db:
         print(dict(row))"
 ```
 
+## 运行上限
+
+`run-task` 按 `scripts/run_task.py` 的 `TASK_TIMEOUT_MINUTES` 限制每个任务的运行时间：命令在独立进程组中运行，超时后写入一行
+`run_task_timeout: ...`，整个进程组先收 SIGTERM，60 秒后 SIGKILL，运行的退出码记为 124；带 `--notify` 的任务把它发到飞书。
+Windows 任务自身的时间上限只结束 `wsl.exe`，不能可靠结束 WSL1 里的进程，所以上限放在 `run-task`。
+表里没有的任务必须带 `--timeout-minutes`，否则不运行。上限依据 2026-11-14 的实测（运行记录与每天证据、事件的写入时间）：
+
+| 任务 | 实测 | 上限 |
+| --- | --- | --- |
+| `full_monitor`（每天 UTC 08:30） | 按旧流程每天抓取约 240 页、处理 300–500 个事件，5.1–9.6 小时；现在只抓取 Firecrawl 判定有变化的页面 | 12 小时（UTC 20:30 前结束，不与次日运行和 UTC 01:00 的数据质量检查重叠） |
+| `failure_retry`（每小时） | 无记录 | 55 分钟 |
+| `data_quality`（每天 UTC 01:00） | 复查抓取每页约 0.3 秒；保留清理首次删除 112 GB 用时 3.9 分钟 | 2 小时 |
+| `scheduled_discovery`（每 5 分钟） | 无事可做时 0 分钟，推进批次时 2.6–32 分钟 | 2 小时（未完成的阶段下次运行重新执行） |
+| `crawl_due`（每天） | 旧流程自己抓取时 6–12.5 分钟；现在只做排期与 Firecrawl 接口调用 | 30 分钟 |
+| `services`（登录时） | 等待 dockerd 最多 3 分钟，再启动容器 | 20 分钟 |
+| `ocr_service` | 常驻服务 | 无 |
+
 历史文件的保留规则见 [`monitor_state_retention.md`](monitor_state_retention.md)。
