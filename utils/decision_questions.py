@@ -85,6 +85,15 @@ def regular_price_question(text: Any, card: str | None = None) -> dict[str, Any]
         "(for example volume) price, so the stated savings are not a promotion?\n" + _quoted("Offer text", text, card))}
 
 
+def price_only_question(text: Any) -> dict[str, Any]:
+    """offer 原文必须是完整的陈述（AGENTS.md）：只看原文本身，卡片能补全的内容不算。"""
+    return {"type": "noul", "instructions": (
+        "Read on its own, without any card or heading around it, does this offer text give only a price, amount or "
+        "discount and never say what it is for? Anything it applies to counts as saying what it is for: a treatment, "
+        "service or services in general, product, package, unit, visit, purchase or event.\n"
+        f"Offer text: {json.dumps(str(text or ''), ensure_ascii=False)}")}
+
+
 def terms_paragraph_question(text: Any) -> dict[str, Any]:
     return {"type": "noul", "instructions": (
         "Is this text the terms and conditions paragraph of an offer (it states validity dates, how or where to buy, "
@@ -156,6 +165,10 @@ def offer_kinds(entries: Sequence[tuple[Any, str | None]]) -> list[str]:
 
 def offer_kind(text: Any, card: str | None = None) -> str:
     return offer_kinds([(text, card)])[0]
+
+
+def price_only(texts: Sequence[Any]) -> list[bool]:
+    return holds([price_only_question(text) for text in texts])
 
 
 def regular_prices(entries: Sequence[tuple[Any, str | None]]) -> list[bool]:

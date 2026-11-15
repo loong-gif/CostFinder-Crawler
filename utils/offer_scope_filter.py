@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Sequence
 
 from utils.decision_questions import (
     ITEM_NAME, REGULAR_PRICE, TERMS_PARAGRAPH, answers, item_name_kinds, item_name_question, member_target_question,
+    price_only, price_only_question,
     member_targets, offer_kind, offer_kind_question, regular_price_question, regular_prices, terms_paragraph_question,
     terms_paragraphs)
 
@@ -64,6 +65,7 @@ def prefetch_offer_decisions(entries: Sequence[tuple[Dict[str, Any], str | None]
     questions = [offer_kind_question(offer.get("offer_raw_text"), card) for offer, card in entries]
     questions += [offer_kind_question(offer.get("offer_raw_text"), None) for offer, _ in entries]
     questions += [terms_paragraph_question(offer.get("offer_raw_text")) for offer, _ in entries]
+    questions += [price_only_question(offer.get("offer_raw_text")) for offer, _ in entries]
     questions += [regular_price_question(offer.get("offer_raw_text"), card) for offer, card in entries]
     names = [item.get("item_name") for offer, _ in entries for item in offer.get("items") or []
              if isinstance(item, dict) and item.get("item_name")]
@@ -157,6 +159,9 @@ def non_promotable_reason(offer: Dict[str, Any], card: str | None = None) -> str
     raw = str(offer.get("offer_raw_text") or "")
     bracketed = re.sub(r"(?m)^\s*\d+\)\s*", "", raw)
     if bracketed.count("(") != bracketed.count(")"):
+        return "fragment_offer_text"
+    # offer 原文本身必须是完整陈述（只有价格的 "$689" 不是，即使卡片里写了套餐内容）
+    if price_only([raw])[0]:
         return "fragment_offer_text"
     # 卡片后追加的条款段落是条件证据（决策第 4 条），offer 原文应取自卡片正文
     if terms_paragraphs([raw])[0]:
