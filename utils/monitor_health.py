@@ -1,10 +1,11 @@
-# 监控运行前的健康检查：ego-lite、OCR 服务与 Firecrawl。任一失败时本轮的失败记为基础设施故障，不计入来源的天数。
+# 监控运行前的健康检查：ego-lite、OCR 服务、Firecrawl 与出网分流的 mihomo。任一失败时本轮的失败记为基础设施故障，不计入来源的天数。
 from __future__ import annotations
 
 import subprocess
 
 import requests
 
+from utils.egress_proxy import CONTROLLER as EGRESS_CONTROLLER
 from utils.ego_browser import ego_command as default_ego_command
 from utils.service_endpoints import FIRECRAWL_URL, OCR_URL
 
@@ -38,9 +39,11 @@ def ego_failure(command: str) -> str | None:
 
 
 def service_failures(*, firecrawl_url: str | None = None, ocr_url: str | None = None,
-                     ego_command: str | None = None) -> list[dict]:
-    """未指定的地址与命令取 utils.service_endpoints 的服务地址和 PATH 上的 ego-browser。"""
+                     egress_url: str | None = None, ego_command: str | None = None) -> list[dict]:
+    """未指定的地址与命令取 utils.service_endpoints 的服务地址、出网分流 mihomo 的控制接口和 PATH 上的 ego-browser。
+    mihomo 停了时 Firecrawl 与本机的网页请求全部失败，同样是基础设施故障。"""
     checks = [("firecrawl", http_failure(f"{firecrawl_url or FIRECRAWL_URL}/v0/health/liveness")),
               ("ocr", http_failure(f"{ocr_url or OCR_URL}/health")),
+              ("egress-proxy", http_failure(f"{egress_url or EGRESS_CONTROLLER}/version")),
               ("ego-lite", ego_failure(ego_command or default_ego_command()))]
     return [{"service": service, "error": error} for service, error in checks if error is not None]

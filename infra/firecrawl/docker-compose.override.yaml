@@ -47,3 +47,5 @@ services:
       MONITOR_JUDGE_API_KEY: ${MONITOR_JUDGE_API_KEY:?MONITOR_JUDGE_API_KEY}
       MONITOR_JUDGE_MODEL: claude-haiku-5-5
       ALLOW_LOCAL_WEBHOOKS: "true"
+      # 抓取经本机 mihomo 出网（utils/egress_proxy.py）：屏蔽了监控主机 IP 的网站走住宅代理，其余直连
+      PROXY_SERVER: http://127.0.0.1:7891

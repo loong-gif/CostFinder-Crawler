@@ -25,6 +25,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils.ego_browser import BrowserScrapeFailed, ego_scrape  # noqa: E402
+from utils.egress_proxy import route_if_blocked  # noqa: E402
 from utils.firecrawl_client import fetched_content, page_gone  # noqa: E402
 from utils.monitor_capture_record import record_page  # noqa: E402
 from utils.monitor_page_visibility import page_visibility, visibility_row  # noqa: E402
@@ -68,20 +69,16 @@ def fast_mode_result(response: requests.Response) -> tuple[dict[str, Any], dict[
 
 
 class SelfHostedMonitor:
-    def __init__(self, api_url: str, api_key: str, timeout: float) -> None:
+    def __init__(self, api_url: str, api_key: str, timeout: float, state_dir: Path) -> None:
         self.api_url = api_url.rstrip("/")
         self.headers = {"Content-Type": "application/json"}
         if api_key:
             self.headers["Authorization"] = f"Bearer {api_key}"
         self.timeout = timeout
+        self.state_dir = state_dir
 
-    def scrape_document(self, url: str) -> dict[str, Any]:
-        """先 Firecrawl fastMode；拿不到正文（请求失败、拦截页、空正文）时由 ego-lite 渲染。
-
-        Firecrawl 的浏览器引擎（容器内 Chromium）在本主机的 WSL1 上会卡住并把其他页面的内容返回给当前请求，
-        不再使用。404/410 是页面下架的证据，照常返回 Firecrawl 的结果。
-        """
-        response = requests.post(
+    def _fast_mode(self, url: str) -> requests.Response:
+        return requests.post(
             f"{self.api_url}/v1/scrape",
             headers=self.headers,
             json={
@@ -93,7 +90,19 @@ class SelfHostedMonitor:
             },
             timeout=self.timeout,
         )
+
+    def scrape_document(self, url: str) -> dict[str, Any]:
+        """先 Firecrawl fastMode；拿不到正文（请求失败、拦截页、空正文）时由 ego-lite 渲染。
+
+        Firecrawl 的浏览器引擎（容器内 Chromium）在本主机的 WSL1 上会卡住并把其他页面的内容返回给当前请求，
+        不再使用。404/410 是页面下架的证据，照常返回 Firecrawl 的结果。
+        fastMode 失败且本机直连不上该网站时，它的域名改经住宅代理出网（utils/egress_proxy.py），再抓一次。
+        """
+        response = self._fast_mode(url)
         payload, data = fast_mode_result(response)
+        if not (data is not None and (page_gone(data) or fetched_content(data))) and route_if_blocked(self.state_dir, url):
+            response = self._fast_mode(url)
+            payload, data = fast_mode_result(response)
         if data is not None and page_gone(data):
             if not response_markdown(payload).strip():
                 raise ScrapeFailure("firecrawl_empty_markdown", payload)
@@ -166,7 +175,7 @@ def run_monitor(config: dict[str, Any], name: str, *, api_url: str, api_key: str
     if urls_filter is not None:
         urls = [url for url in urls if url in urls_filter]
     urls = urls[:limit] if limit else urls
-    monitor = SelfHostedMonitor(api_url, api_key, timeout)
+    monitor = SelfHostedMonitor(api_url, api_key, timeout, state_dir)
     # 不核验可见性的监控组（会员页）只抓取，browser_results 为 None
     pages, browser_results = (capture_visible_pages(monitor, urls, browser_cache, workers) if scan_images
                               else (list(scrape_pages(monitor, urls, workers=workers)), None))

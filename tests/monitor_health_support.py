@@ -37,14 +37,17 @@ def fake_ego(directory, body):
 
 @pytest.fixture
 def monitor_services(tmp_path_factory, monkeypatch):
-    """监控运行前健康检查用到的三个服务全部正常：本机 Firecrawl、OCR 端点与 PATH 上应答的 ego-browser。"""
+    """监控运行前健康检查用到的服务全部正常：本机 Firecrawl、OCR 端点、mihomo 控制接口与 PATH 上应答的 ego-browser。"""
     firecrawl, firecrawl_url = serve({"/v0/health/liveness": (200, b'{"status":"ok"}')})
     ocr, ocr_url = serve({"/health": (200, b'{"ok": true}')})
+    egress, egress_url = serve({"/version": (200, b'{"version": "v1.19.27"}')})
     bin_dir = tmp_path_factory.mktemp("bin")
     fake_ego(bin_dir, 'echo "EGO_HEALTH function" >&2')
     monkeypatch.setattr(monitor_health, "FIRECRAWL_URL", firecrawl_url)
     monkeypatch.setattr(monitor_health, "OCR_URL", ocr_url)
+    monkeypatch.setattr(monitor_health, "EGRESS_CONTROLLER", egress_url)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     yield
     firecrawl.shutdown()
     ocr.shutdown()
+    egress.shutdown()

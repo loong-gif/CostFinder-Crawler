@@ -1,0 +1,30 @@
+# 监控主机的出网分流
+
+一些诊所网站在网络层丢弃监控主机（72.52.161.65）的连接，443 端口的 TCP 握手会超时。2026-11-15 核实时，
+skinmaison、clarebellaokc、h-md、smileyaesthetics、exelusmedspa 都是这样，涉及三家托管商：从别的地址访问正常，
+同一 CDN 上的其他网站监控主机也能访问。Firecrawl、ego-lite 与本机请求从同一个 IP 出去，所以都抓不到这些网站。
+
+## 组成
+
+- `infra/egress_proxy/install.sh` 在 WSL 中安装固定版本的 mihomo（v1.19.27，校验 sha256）到 `/home/loong/egress_proxy/`。
+- `utils/egress_proxy.py` 生成 mihomo 配置 `state/egress/config.yaml`（权限 600），只监听 `127.0.0.1:7891`，
+  控制接口在 `127.0.0.1:9091`。规则只有两条：名单 `state/egress/blocked_domains.txt` 里的域名走 Apify 住宅代理
+  （`proxy.apify.com:8000`，`groups-RESIDENTIAL,country-US`），其余直连。代理密码是 `.env` 的 `APIFY_PROXY_PASSWORD`，
+  部署时作为必需凭据写入主机 `.env`。
+- 服务启动脚本（`utils/monitor_launchers.services_launcher`，登录时以 root 运行）先安装 mihomo、生成配置并启动 mihomo，
+  再启动 Firecrawl 等容器。
+- Firecrawl api 的 `PROXY_SERVER` 指向 mihomo（`infra/firecrawl/docker-compose.override.yaml`），所以抓取与 Firecrawl
+  监控的检查都经它出网。
+- 监控、数据质量、发现与到期抓取任务的启动脚本设置 `HTTP(S)_PROXY`，本机服务与 tailnet 地址不经代理（`NO_PROXY`）。
+- 抓取前的健康检查包括 mihomo 的控制接口（`utils/monitor_health.py`）：mihomo 停了时本轮失败记为基础设施故障。
+
+## 名单如何维护
+
+`scripts/firecrawl_self_hosted_monitor.SelfHostedMonitor.scrape_document` 在 Firecrawl fastMode 拿不到正文时，
+先检测本机能否直连该主机的 443 端口（10 秒）。连不上，就把它的主域名加入名单、让 mihomo 立即重新加载规则，
+再抓一次。DNS 解析失败不算屏蔽。查看名单：`promo_pipeline.py egress-proxy blocked --state-dir state`。
+
+## 已知限制
+
+ego-lite 是 Windows 上的浏览器，没有代理设置，不经 mihomo 出网。这些网站的页面在处理阶段需要 ego-lite 渲染时，
+仍然打不开。

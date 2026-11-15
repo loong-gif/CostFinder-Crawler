@@ -46,14 +46,17 @@ def test_retry_runs_when_no_monitor_holds_the_lock(tmp_path):
 
 def test_host_env_carries_the_read_only_token_and_no_rest_credentials():
     from scripts.deploy_monitor_price_sync import host_env
-    values = {"SUPABASE_READONLY_TOKEN": "ro", "BAMBOO_API_KEY": "b", "SUPABASE_URL": "u", "SUPABASE_SECRET_KEY": "s",
-              "SUPABASE_SERVICE_ROLE_KEY": "r", "FEISHU_APP_ID": "f", "LLM_MODEL": ""}
-    assert host_env(values).decode() == 'SUPABASE_READONLY_TOKEN="ro"\nBAMBOO_API_KEY="b"\nFEISHU_APP_ID="f"\n'
-    # 部署整体替换主机 .env：本机缺少只读令牌或决策模型密钥时直接终止，避免主机丢失它们
+    values = {"SUPABASE_READONLY_TOKEN": "ro", "BAMBOO_API_KEY": "b", "APIFY_PROXY_PASSWORD": "p", "SUPABASE_URL": "u",
+              "SUPABASE_SECRET_KEY": "s", "SUPABASE_SERVICE_ROLE_KEY": "r", "FEISHU_APP_ID": "f", "LLM_MODEL": ""}
+    assert host_env(values).decode() == ('SUPABASE_READONLY_TOKEN="ro"\nBAMBOO_API_KEY="b"\nAPIFY_PROXY_PASSWORD="p"\n'
+                                         'FEISHU_APP_ID="f"\n')
+    # 部署整体替换主机 .env：本机缺少只读令牌、决策模型密钥或住宅代理密码时直接终止，避免主机丢失它们
     with pytest.raises(KeyError, match="SUPABASE_READONLY_TOKEN"):
         host_env({"FEISHU_APP_ID": "f"})
     with pytest.raises(KeyError, match="BAMBOO_API_KEY"):
         host_env({"SUPABASE_READONLY_TOKEN": "ro"})
+    with pytest.raises(KeyError, match="APIFY_PROXY_PASSWORD"):
+        host_env({"SUPABASE_READONLY_TOKEN": "ro", "BAMBOO_API_KEY": "b"})
 
 
 def test_deploy_leaves_the_server_control_file_alone(monkeypatch):
@@ -99,18 +102,27 @@ def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containe
     assert start < text.index("rm -rf /var/run/docker.pid") < text.index("setsid dockerd")
     assert text.index("setsid dockerd") < text.index("cd /home/loong/firecrawl && docker compose up -d")
     assert "cd /home/loong/cliproxyapi && docker compose up -d" in text
-    # dockerd 已在运行时直接启动容器：用假的 docker 命令执行脚本
+    # 出网分流的 mihomo 在容器之前就绪：Firecrawl 经它出网
+    assert text.index("egress_proxy/install.sh") < text.index("egress-proxy config") < text.index("if ! docker info")
+    # dockerd 与 mihomo 已在运行时直接启动容器：用假的 docker、curl 与安装脚本执行启动脚本
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "calls"
-    (bin_dir / "docker").write_text(f'#!/bin/sh\necho "$PWD $*" >> {calls}\n')
-    (bin_dir / "docker").chmod(0o755)
+    for name in ("docker", "curl"):
+        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $PWD $*" >> {calls}\n')
+        (bin_dir / name).chmod(0o755)
+    (tmp_path / "infra" / "egress_proxy").mkdir(parents=True)
+    (tmp_path / "infra" / "egress_proxy" / "install.sh").write_text(f'echo "install" >> {calls}\n')
     script = (text.replace(BASE, str(tmp_path)).replace("/home/loong/firecrawl", str(tmp_path))
               .replace("/home/loong/cliproxyapi", str(tmp_path)))
     _deploy_root(tmp_path)
-    subprocess.run(["sh", "-c", script], check=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, cwd=tmp_path)
-    assert calls.read_text().splitlines() == [f"{tmp_path} info", f"{tmp_path} compose up -d", f"{tmp_path} compose up -d",
-                                               f"{tmp_path} ps --format {{{{.Names}}}} {{{{.Status}}}}"]
+    subprocess.run(["sh", "-c", script], check=True, cwd=tmp_path,
+                   env={"PATH": f"{bin_dir}:/usr/bin:/bin", "APIFY_PROXY_PASSWORD": "secret"})
+    assert calls.read_text().splitlines() == [
+        "install", f"curl {tmp_path} -s -m 5 http://127.0.0.1:9091/version", f"docker {tmp_path} info",
+        f"docker {tmp_path} compose up -d", f"docker {tmp_path} compose up -d",
+        f"docker {tmp_path} ps --format {{{{.Names}}}} {{{{.Status}}}}"]
+    assert json.loads((tmp_path / "state" / "egress" / "config.yaml").read_text())["proxies"][0]["password"] == "secret"
     # 运行与退出码记入 costfinder.db
     [run] = _runs(tmp_path)
     assert run["task"] == "services" and run["exit_code"] == 0 and run["ended_at"]
@@ -120,8 +132,8 @@ def _deploy_root(base):
     """测试用的部署目录：scripts、utils 与 .venv/bin/python 指向本仓库与当前解释器。"""
     for name in ("scripts", "utils", "config"):
         (base / name).symlink_to(ROOT / name)
-    (base / ".venv" / "bin").mkdir(parents=True)
-    (base / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    # 整个 venv（含 pyvenv.cfg）：只链接解释器时加载不到 venv 里的第三方包
+    (base / ".venv").symlink_to(Path(sys.prefix))
 
 
 def _runs(base):

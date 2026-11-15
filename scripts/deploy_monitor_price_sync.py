@@ -29,7 +29,8 @@ from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, 
 
 # 主机 .env 由部署整体替换：只读令牌必须存在，其余凭据存在才写入
 # BAMBOO_API_KEY：语义判断交给决策模型（utils/decision_model.py）
-REQUIRED_KEYS = ("SUPABASE_READONLY_TOKEN", "BAMBOO_API_KEY")
+# APIFY_PROXY_PASSWORD：被网站屏蔽的域名经 Apify 住宅代理出网（utils/egress_proxy.py）
+REQUIRED_KEYS = ("SUPABASE_READONLY_TOKEN", "BAMBOO_API_KEY", "APIFY_PROXY_PASSWORD")
 OPTIONAL_KEYS = ("FIRECRAWL_SELF_HOSTED_API_KEY",
                  "LLM_API_KEY", "LLM_API_URL", "LLM_API_BASE", "LLM_MODEL", "LLM_BACKEND", "GEMINI_API_KEY", "CPA_API_KEY",
                  "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_NOTIFY_OPEN_ID")
@@ -151,7 +152,7 @@ def code_files() -> list[Path]:
         "scripts/extract_offers.py", "scripts/link_services.py",
         "scripts/monitor_rendered_page.js","scripts/monitor_ego_bridge.js","requirements_monitor_price_sync.txt",
         "service_name_dict.json","service_mapping_confirmations.json", "scripts/run_crawl_due.sh",
-        "scripts/topic_search.py")]
+        "scripts/topic_search.py", "scripts/egress_proxy.py", "infra/egress_proxy/install.sh")]
 
 
 # 部署后这些目录与本次部署的文件完全一致：仓库里删除的代码在服务器上也删除（先备份），各目录的 __pycache__ 清空

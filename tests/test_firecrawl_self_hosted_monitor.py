@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,7 @@ def _monitor(monkeypatch, response: _Response, rendered: list[str], *, ego_error
 
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.requests.post", post)
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.ego_scrape", ego)
-    return SelfHostedMonitor("http://local", "", 1), captured
+    return SelfHostedMonitor("http://local", "", 1, Path(tempfile.mkdtemp())), captured
 
 
 def test_monitor_scrapes_with_fast_mode_only(monkeypatch) -> None:
