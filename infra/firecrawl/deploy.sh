@@ -64,7 +64,9 @@ check() {
     attempt=$((attempt + 1)); [ "$attempt" -lt 8 ] || rollback "POST $1"; sleep 10
   done
 }
-check /v1/scrape '{"url":"https://example.com","formats":["markdown"]}' '"markdown":"[^"]'
-check /v2/scrape '{"url":"https://example.com","formats":["markdown"]}' '"markdown":"[^"]'
+# 只检查项目实际使用的 fastMode（监控抓取与 Firecrawl 监控检查都只用 fastMode）：本主机的浏览器引擎不可用，
+# 经出网代理（PROXY_SERVER）时默认抓取会卡在浏览器引擎上 30 秒超时
+check /v1/scrape '{"url":"https://example.com","formats":["markdown"],"fastMode":true}' '"markdown":"[^"]'
+check /v2/scrape '{"url":"https://example.com","formats":["markdown"],"fastMode":true}' '"markdown":"[^"]'
 check /v1/map '{"url":"https://example.com"}' '"success":true'
 echo firecrawl_monitor_ready
