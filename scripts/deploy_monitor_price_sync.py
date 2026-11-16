@@ -269,6 +269,27 @@ def ensure_console_session_task(host: str) -> str:
     return remote_powershell(script, host=host)
 
 
+OCR_TASK = "CostFinderOcrService"
+
+
+def ensure_ocr_task(host: str) -> str:
+    """OCR 服务：登录时启动，之后每 5 分钟检查一次，进程不在就重新启动（运行中时 IgnoreNew 忽略本次触发）。
+    11-14 两次整个进程树被外部结束且没有留下退出记录，原因无法从系统日志确定；
+    不设运行时长上限（未设置时 Task Scheduler 默认 72 小时后结束任务）。"""
+    script = (
+        "$action = New-ScheduledTaskAction -Execute 'C:\\Windows\\System32\\wsl.exe' "
+        "-Argument '-d Ubuntu -- /home/loong/costfinder_monitor/run_ocr_service.sh'\n"
+        "$triggers = @((New-ScheduledTaskTrigger -AtLogOn -User 'loong'), "
+        "(New-ScheduledTaskTrigger -Once -At (Get-Date '00:00') -RepetitionInterval (New-TimeSpan -Minutes 5)))\n"
+        "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
+        "$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) "
+        "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable\n"
+        f"Register-ScheduledTask -TaskName '{OCR_TASK}' -Action $action -Trigger $triggers "
+        "-Principal $principal -Settings $settings -Force | Out-Null\n"
+        f"(Get-ScheduledTask -TaskName '{OCR_TASK}').State\n")
+    return remote_powershell(script, host=host)
+
+
 def ensure_discovery_task(host: str) -> str:
     script = (
         "$action = New-ScheduledTaskAction -Execute 'C:\\Windows\\System32\\wsl.exe' "
@@ -302,6 +323,7 @@ def main():
     print(json.dumps({"console_session_task": ensure_console_session_task(args.host).strip().splitlines()[-1]}))
     print(json.dumps({"scheduled_discovery_task": ensure_discovery_task(args.host).strip().splitlines()[-1]}))
     print(json.dumps({"services_task": ensure_services_task(args.host).strip().splitlines()[-1]}))
+    print(json.dumps({"ocr_task": ensure_ocr_task(args.host).strip().splitlines()[-1]}))
 
 
 if __name__ == "__main__":
