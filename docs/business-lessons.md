@@ -88,6 +88,8 @@ Monitor 抓取运行、检测差异、发送通知和自动更新 Offer 是独�
 - 11-07：机房出口 IP 被 Cloudflare 拦截（LaserAway），fastMode 返回 200 的拦截页，原代码当作正常内容保存；Apify 住宅代理同样被拦。拦截页按标题识别后交给 ego-lite。
 - 11-08：Google Maps scraper 任务抓完后不写 CSV，卡在 working 并堵住队列。处理方法：重启 scraper 后删除任务。scraper 响应没有 charset，按 ISO-8859-1 解码把 Aère 变成乱码，改为 UTF-8。
 - 11-09：SSH 隧道频繁断开。Firecrawl、scraper、OCR 改为直接访问 `72.52.161.65:<端口>`（`utils/service_endpoints.py`），防火墙只放行本机 IP，IP 变化时运行 `service-access`；请求必须绕过本机代理 127.0.0.1:7890。
+- 11-16：主机 ssh 与 WSL 多次无响应。系统日志有 Tcpip 4231/4266（动态端口耗尽，11-10 起几乎每天一次），平时用量只有几百个端口。计划任务 CostFinderPortWatch（`utils/monitor_host_tasks.py`）每分钟检查，TCP 或 UDP 动态端口超过 8000 时把占用最多的进程写入应用程序日志（来源 CostFinderPortWatch），据此找到泄漏的进程。
+- 11-16：OCR 服务两次连同 run-task 进程被外部结束、没有退出记录。CostFinderOcrService 改为每 5 分钟检查一次，进程不在就重新启动，不设运行时长上限。
 
 ### ego-lite 与渲染核验
 
