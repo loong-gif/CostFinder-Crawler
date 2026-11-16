@@ -8,7 +8,6 @@ SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schema"
 
 EXTRACTION_SCHEMA_FILES = (
     "promotion_extraction_schema.json",
-    "offer_extraction_schema.json",
     "membership_extraction_schema.json",
     "clinic_services_firecrawl_extraction_schema.json",
 )
@@ -16,6 +15,13 @@ EXTRACTION_SCHEMA_FILES = (
 
 def _load_schema(name: str) -> dict:
     return json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
+
+
+def test_offer_extraction_has_no_explanation() -> None:
+    # 监控抽取不需要 explanation 这段自由文本，模型在其中陷入重复时会一直写到输出上限
+    schema = _load_schema("offer_extraction_schema.json")
+    assert "explanation" not in schema["properties"] and schema["required"] == ["offers"]
+    assert schema.get("additionalProperties") is False
 
 
 def test_extraction_schemas_have_top_level_explanation_first() -> None:

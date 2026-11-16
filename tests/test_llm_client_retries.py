@@ -14,7 +14,7 @@ ANSWER = {"candidates": [{"content": {"parts": [{"text": json.dumps({"offers": [
 @pytest.fixture
 def gemini():
     """本机的 generateContent 端点：按顺序返回 responses 里的 (延迟秒数, 状态码)，记录收到的请求数。"""
-    state = {"responses": [], "hits": 0}
+    state = {"responses": [], "hits": 0, "answer": ANSWER}
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
@@ -22,7 +22,7 @@ def gemini():
             delay, status = state["responses"][min(state["hits"], len(state["responses"]) - 1)]
             state["hits"] += 1
             time.sleep(delay)
-            body = json.dumps(ANSWER if status == 200 else {"error": "busy"}).encode()
+            body = json.dumps(state["answer"] if status == 200 else {"error": "busy"}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -49,6 +49,19 @@ def test_a_generation_that_times_out_is_sent_once(gemini, monkeypatch):
         client.create_json_response([{"role": "user", "content": "page"}])
     # 慢的生成重发一次同样慢：只请求一次，在一个超时之内失败
     assert state["hits"] == 1 and time.monotonic() - started < 2.5
+
+
+def test_an_answer_cut_off_at_the_output_limit_is_an_error(gemini):
+    # 模型陷入重复，写到输出上限：截断的 JSON 不能当作「没有 offer」
+    client, state = gemini
+    state["responses"] = [(0, 200)]
+    state["answer"] = {"candidates": [{"finishReason": "MAX_TOKENS",
+                                       "content": {"parts": [{"text": '{"offers": [{"item_name": "Xeomin\\n\\n\\n'}]}}]}
+    with pytest.raises(RuntimeError, match="llm_answer_incomplete: finish_reason=MAX_TOKENS"):
+        client.create_json_response([{"role": "user", "content": "page"}])
+    state["answer"] = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"offers": ['}]}}]}
+    with pytest.raises(RuntimeError, match="llm_answer_not_json"):
+        client.create_json_response([{"role": "user", "content": "page"}])
 
 
 def test_a_busy_service_is_still_retried(gemini):

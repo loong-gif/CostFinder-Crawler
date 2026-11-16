@@ -12,8 +12,18 @@ from urllib3.util.retry import Retry
 
 from utils.llm_quota_fallback import LLMQuotaExceeded
 
-# 生成请求的超时：实测 gemini-2.5-flash-lite 对一个 3000 字符的页面（带服务枚举的 JSON schema）用了 126 秒
-LLM_TIMEOUT_S = 240
+# 生成请求的超时：正常的页面抽取在 6 秒内返回
+LLM_TIMEOUT_S = 90
+
+
+def _json_answer(text: str, finish_reason: str | None) -> dict:
+    """模型回答必须完整结束且是合法 JSON：被输出上限截断或无法解析时抛出，不当作「没有 offer」。"""
+    if finish_reason not in (None, "STOP"):
+        raise RuntimeError(f"llm_answer_incomplete: finish_reason={finish_reason}")
+    parsed = parse_json_payload(text, None)
+    if parsed is None:
+        raise RuntimeError(f"llm_answer_not_json: {text[:200]!r}")
+    return parsed
 
 
 def parse_json_payload(value: Any, default: Any) -> Any:
@@ -124,7 +134,8 @@ class OpenAICompatibleClient:
         content = message.get("content", "")
         if isinstance(content, list):
             content = "".join(item.get("text", "") for item in content if isinstance(item, dict))
-        return parse_json_payload(content, {})
+        finish = choices[0].get("finish_reason")
+        return _json_answer(content, "STOP" if finish == "stop" else finish)
 
 
 @dataclass
@@ -178,7 +189,7 @@ class GeminiNativeClient:
         text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
         if not text.strip():
             raise RuntimeError("Gemini response missing text")
-        return parse_json_payload(text, {})
+        return _json_answer(text, candidates[0].get("finishReason"))
 
     def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str,
                                         json_schema=None, system_instruction=""):
@@ -215,6 +226,6 @@ class GeminiNativeClient:
         value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
         if not value.strip():
             raise RuntimeError("gemini_missing_text")
-        parsed = parse_json_payload(value, {})
+        parsed = _json_answer(value, candidates[0].get("finishReason"))
         return (parsed, {"model": self.model, "model_version": raw.get("modelVersion"),
                          "usage": raw.get("usageMetadata"), "raw_response": raw}) if return_metadata else parsed

@@ -3,10 +3,6 @@
   "title": "Promotion Offer Extraction Schema",
   "type": "object",
   "properties": {
-    "explanation": {
-      "type": "string",
-      "description": "Brief evidence-based summary: what was found, ambiguities, and why nulls were used. Write before filling offers."
-    },
     "offers": {
       "type": "array",
       "description": "仅提取诊所实际可购买的报价。排除标为 example、typical、comparison、estimated 的示例或假设价格，即使其中包含具体金额。",
@@ -78,7 +74,7 @@
           },
           "offer_raw_text": {
             "type": "string",
-            "description": "支持该报价的最小原文证据，不得改写成页面未出现的价格关系。"
+            "description": "One complete statement of the offer summarizing only facts shown on the page: what it applies to, every amount, percentage and quantity as shown, and all applicable conditions and dates. Never add a fact or price relation the page does not state."
           },
           "items": {
             "type": "array",
@@ -161,6 +157,6 @@
       }
     }
   },
-  "required": ["explanation", "offers"],
+  "required": ["offers"],
   "additionalProperties": false
 }

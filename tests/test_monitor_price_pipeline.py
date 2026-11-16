@@ -159,6 +159,29 @@ class FakeLLM:
         return {"offers":self.offers,"all_offers_extracted":True,"no_current_offers_quote":self.empty}
 
 
+def test_page_text_reaches_the_model_without_unicode_escapes(tmp_path):
+    sent=[]
+    class Recorder(FakeLLM):
+        def create_json_response(self,messages,**kwargs):
+            sent.append(messages[1]["content"])
+            return super().create_json_response()
+    extract_evidence({"url":"https://a.test"},{"accessible":True,"complete":True,"image_review_required":False,
+        "text":"Buy 20 units of Xeomin® – We’re open"},tmp_path,Recorder([]),SERVICE_NAMES)
+    # 转义成 ® 的原文让模型在抄写时陷入无尽的 \n
+    assert "Xeomin® – We’re open" in sent[0] and "\\u00ae" not in sent[0]
+
+
+def test_offer_text_may_summarize_but_its_amounts_must_be_on_the_page(tmp_path):
+    browser={"accessible":True,"complete":True,"image_review_required":False,
+             "text":"Xeomin® Package – 20 Units\n$\n199.80\nBuy 20 units of Xeomin and get 5 units FREE\n"
+                    "Total 25 units for $199.80 / $7.99 per unit"}
+    summary="Buy 20 Xeomin units and get 5 units free: 25 units for $199.80, $7.99 per unit."
+    invented="Buy 20 Xeomin units and get 5 units free: 25 units for $149.00."
+    evidence=extract_evidence({"url":"https://a.test"},browser,tmp_path,
+        FakeLLM([{"offer_raw_text":summary,"items":[]},{"offer_raw_text":invented,"items":[]}]),SERVICE_NAMES)
+    assert [o["visibility"] for o in evidence["offers"]] == ["visible_match","unverified"]
+
+
 def test_hidden_markdown_price_cannot_pass_visibility(tmp_path):
     evidence=extract_evidence({"url":"https://a.test","markdown":"Botox special $10/unit"},
         {"accessible":True,"complete":True,"text":"No current specials","image_review_required":False},tmp_path,
