@@ -7,7 +7,7 @@ import pytest
 from utils.monitor_image_evidence import compare_reads, blind_image_reads, pixel_digest, tile_ranges
 from utils.monitor_image_gate import image_write_block
 from utils.monitor_price_extract import extraction_schema, extract_evidence
-from utils.offer_extraction_llm import GeminiNativeClient
+from utils.llm_http_clients import GeminiNativeClient
 from monitor_price_plan_support import SOURCE, _graph, _offer
 from utils.monitor_price_plan import build_plan
 from monitor_image_support import SERVICE_NAMES, image_offer, reads

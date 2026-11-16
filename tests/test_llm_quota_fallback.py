@@ -3,7 +3,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from utils.llm_quota_fallback import FALLBACK_MODEL, LLMQuotaExceeded, QuotaFallbackClient
-from utils.offer_extraction_llm import GeminiNativeClient, OpenAICompatibleClient, build_client_from_env
+from utils.llm_http_clients import GeminiNativeClient, OpenAICompatibleClient
+from utils.offer_extraction_llm import build_client_from_env
 from utils.service_endpoints import CPA_URL
 
 MESSAGES = [{"role": "user", "content": "x"}]

@@ -5,7 +5,7 @@ from typing import Any, Mapping, Optional
 
 import requests
 
-from utils.offer_extraction_llm import OpenAICompatibleClient, parse_json_payload
+from utils.llm_http_clients import OpenAICompatibleClient, parse_json_payload
 
 
 def resolve_local_llm_api_key(environ: Mapping[str, str]) -> str:

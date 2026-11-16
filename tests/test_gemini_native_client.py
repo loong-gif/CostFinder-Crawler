@@ -1,7 +1,7 @@
 """Gemini native structured-output client self-check."""
 from unittest.mock import MagicMock, patch
 
-from utils.offer_extraction_llm import GeminiNativeClient, _schema_for_gemini
+from utils.llm_http_clients import GeminiNativeClient, _schema_for_gemini
 
 
 def test_schema_for_gemini_strips_meta_keys():
@@ -95,7 +95,7 @@ def test_create_json_response_with_image_uses_inline_image_and_schema():
 
 
 def test_openai_client_uses_json_schema_when_provided():
-    from utils.offer_extraction_llm import OpenAICompatibleClient
+    from utils.llm_http_clients import OpenAICompatibleClient
 
     client = OpenAICompatibleClient(
         api_url="https://example.com/v1/chat/completions",

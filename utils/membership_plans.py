@@ -60,7 +60,7 @@ def normalize_membership_plan(record: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def normalize_membership_payload(payload: Any) -> List[Dict[str, Any]]:
-    from utils.offer_extraction_llm import parse_json_payload
+    from utils.llm_http_clients import parse_json_payload
 
     data = parse_json_payload(payload, {})
     plans = data.get("membership_plans", []) if isinstance(data, dict) else []

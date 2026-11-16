@@ -30,7 +30,8 @@ def test_build_client_from_env_prefers_gemini_for_gemini_model(monkeypatch):
     monkeypatch.delenv("LLM_BACKEND", raising=False)
     monkeypatch.delenv("CPA_API_KEY", raising=False)
 
-    from utils.offer_extraction_llm import GeminiNativeClient, build_client_from_env
+    from utils.llm_http_clients import GeminiNativeClient
+    from utils.offer_extraction_llm import build_client_from_env
 
     client = build_client_from_env()
     assert isinstance(client, GeminiNativeClient)

@@ -21,7 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from utils.gemini_client import GEMINI_MODEL, build_gemini_client  # noqa: F401
 from utils.promo_extraction import llm_extract_promotions, merge_promotion_items
-from utils.offer_extraction_llm import GeminiNativeClient
+from utils.llm_http_clients import GeminiNativeClient
 from utils.supabase_rest import SupabaseRestClient, get_supabase_writer_key
 
 DEFAULT_PROMOTION_IDS = (686, 777, 788, 846)

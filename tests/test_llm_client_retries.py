@@ -1,0 +1,58 @@
+import json
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import pytest
+import requests
+
+from utils.llm_http_clients import GeminiNativeClient
+
+ANSWER = {"candidates": [{"content": {"parts": [{"text": json.dumps({"offers": []})}]}}]}
+
+
+@pytest.fixture
+def gemini():
+    """本机的 generateContent 端点：按顺序返回 responses 里的 (延迟秒数, 状态码)，记录收到的请求数。"""
+    state = {"responses": [], "hits": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            delay, status = state["responses"][min(state["hits"], len(state["responses"]) - 1)]
+            state["hits"] += 1
+            time.sleep(delay)
+            body = json.dumps(ANSWER if status == 200 else {"error": "busy"}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    client = GeminiNativeClient(api_key="k", model="gemini-test", timeout=1,
+                                base_url=f"http://127.0.0.1:{server.server_address[1]}")
+    yield client, state
+    server.shutdown()
+
+
+def test_a_generation_that_times_out_is_sent_once(gemini, monkeypatch):
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    client, state = gemini
+    state["responses"] = [(3, 200)]
+    started = time.monotonic()
+    with pytest.raises(requests.exceptions.ConnectionError):
+        client.create_json_response([{"role": "user", "content": "page"}])
+    # 慢的生成重发一次同样慢：只请求一次，在一个超时之内失败
+    assert state["hits"] == 1 and time.monotonic() - started < 2.5
+
+
+def test_a_busy_service_is_still_retried(gemini):
+    client, state = gemini
+    state["responses"] = [(0, 503), (0, 200)]
+    assert client.create_json_response([{"role": "user", "content": "page"}]) == {"offers": []}
+    assert state["hits"] == 2

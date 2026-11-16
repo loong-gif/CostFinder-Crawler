@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from utils.offer_extraction_llm import GeminiNativeClient
+from utils.llm_http_clients import GeminiNativeClient
 
 GEMINI_MODEL = "gemini-2.5-flash-lite"
 

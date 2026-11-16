@@ -3,19 +3,14 @@ LLM-driven offer extraction helpers.
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol
 
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
-
-from utils.llm_quota_fallback import LLMQuotaExceeded, with_cpa_fallback
+from utils.llm_http_clients import GeminiNativeClient, OpenAICompatibleClient, parse_json_payload
+from utils.llm_quota_fallback import with_cpa_fallback
 from utils.offer_scope_filter import filter_service_offers
 from utils.service_category_lookup import resolve_service_category
 
@@ -36,22 +31,6 @@ OFFER_OUTPUT_FIELDS = [
     "offer_raw_text",
     "evidence_segments",
 ]
-
-
-def parse_json_payload(value: Any, default: Any) -> Any:
-    if isinstance(value, (dict, list)):
-        return value
-    if value is None:
-        return default
-    raw = str(value).strip()
-    if not raw:
-        return default
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return default
 
 
 def load_service_name_dictionary() -> Dict[str, Any]:
@@ -246,197 +225,6 @@ def normalize_offer_payload(payload: Any, allowed_indexes: set[int]) -> Dict[str
             ]
         )
     }
-
-
-@dataclass
-class OpenAICompatibleClient:
-    api_url: str
-    api_key: str
-    model: str
-    timeout: int = 90
-    session: requests.Session = field(default_factory=lambda: _retrying_session(), repr=False)
-
-    def create_json_response(
-        self,
-        messages: List[Dict[str, str]],
-        *,
-        json_schema: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        # ponytail: reasoning 模型（gpt-5*/o1*/o3*）不支持 temperature=0，只允许默认 1。
-        body: Dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-        }
-        if json_schema:
-            body["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "structured_output",
-                    "strict": True,
-                    "schema": _schema_for_gemini(json_schema),
-                },
-            }
-        else:
-            body["response_format"] = {"type": "json_object"}
-        if not self._is_reasoning_model():
-            body["temperature"] = 0
-        response = self.session.post(
-            self.api_url,
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
-            json=body,
-            timeout=self.timeout,
-        )
-        if response.status_code == 429:
-            raise RuntimeError(
-                "LLM HTTP 429: "
-                f"{response.text[:500]} "
-                f"Retry-After: {response.headers.get('Retry-After', '')}"
-            )
-        response.raise_for_status()
-        payload = response.json()
-        choices = payload.get("choices", [])
-        if not choices:
-            raise RuntimeError("LLM response missing choices")
-        message = choices[0].get("message", {})
-        content = message.get("content", "")
-        if isinstance(content, list):
-            content = "".join(item.get("text", "") for item in content if isinstance(item, dict))
-        return parse_json_payload(content, {})
-
-    def _is_reasoning_model(self) -> bool:
-        name = (self.model or "").lower()
-        return name.startswith(("gpt-5", "o1", "o3", "o4"))
-
-
-def _schema_for_gemini(schema: Dict[str, Any]) -> Dict[str, Any]:
-    """Drop JSON Schema meta keys Gemini does not need."""
-    return {k: v for k, v in schema.items() if k not in ("$schema", "title", "description")}
-
-
-def _messages_to_gemini(messages: List[Dict[str, str]]) -> tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-    system_parts: List[str] = []
-    contents: List[Dict[str, Any]] = []
-    for message in messages:
-        role = str(message.get("role", "user")).lower()
-        text = str(message.get("content", ""))
-        if role == "system":
-            system_parts.append(text)
-            continue
-        gemini_role = "model" if role == "assistant" else "user"
-        contents.append({"role": gemini_role, "parts": [{"text": text}]})
-    system_instruction = {"parts": [{"text": "\n\n".join(system_parts)}]} if system_parts else None
-    return system_instruction, contents
-
-
-def _retrying_session() -> requests.Session:
-    """连接中断、SSL 断开、429 与 5xx 属于瞬时故障，由 urllib3 按指数退避重试；重试用尽后照常抛出。"""
-    session = requests.Session()
-    retry = Retry(total=5, connect=5, read=3, status=5, backoff_factor=2, allowed_methods=None,
-                  status_forcelist=(429, 500, 502, 503, 504), respect_retry_after_header=True,
-                  raise_on_status=False)
-    for prefix in ("https://", "http://"):
-        session.mount(prefix, HTTPAdapter(max_retries=retry))
-    return session
-
-
-@dataclass
-class GeminiNativeClient:
-    api_key: str
-    model: str
-    timeout: int = 90
-    base_url: str = "https://generativelanguage.googleapis.com/v1beta"
-    session: requests.Session = field(default_factory=_retrying_session, repr=False)
-
-    def create_json_response(
-        self,
-        messages: List[Dict[str, str]],
-        *,
-        json_schema: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        system_instruction, contents = _messages_to_gemini(messages)
-        generation_config: Dict[str, Any] = {"responseMimeType": "application/json"}
-        if json_schema:
-            generation_config["responseJsonSchema"] = _schema_for_gemini(json_schema)
-        if not self._is_reasoning_model():
-            generation_config["temperature"] = 0
-
-        body: Dict[str, Any] = {"contents": contents, "generationConfig": generation_config}
-        if system_instruction:
-            body["systemInstruction"] = system_instruction
-
-        model_path = self.model if self.model.startswith("models/") else f"models/{self.model}"
-        url = f"{self.base_url}/{model_path}:generateContent"
-        response = self.session.post(
-            url,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": self.api_key,
-            },
-            json=body,
-            timeout=self.timeout,
-        )
-        if response.status_code == 429:
-            raise LLMQuotaExceeded(
-                "Gemini HTTP 429: "
-                f"{response.text[:500]} "
-                f"Retry-After: {response.headers.get('Retry-After', '')}"
-            )
-        response.raise_for_status()
-        payload = response.json()
-        candidates = payload.get("candidates") or []
-        if not candidates:
-            raise RuntimeError("Gemini response missing candidates")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
-        if not text.strip():
-            raise RuntimeError("Gemini response missing text")
-        return parse_json_payload(text, {})
-
-    def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str,
-                                        json_schema=None, system_instruction=""):
-        return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)],
-                    json_schema=json_schema, system_instruction=system_instruction)
-
-    def create_json_response_with_images(self, prompt: str, *, images, json_schema=None,
-                                         system_instruction="", return_metadata=False, timeout=None):
-        """Transport at most eight images / 10 MiB; callers validate the facts."""
-        if not 1 <= len(images) <= 8 or sum(len(data) for data, _ in images) > 10 * 1024 * 1024:
-            raise ValueError("image_batch_limit")
-        if any(not data or not str(mime).startswith("image/") for data, mime in images):
-            raise ValueError("invalid_image")
-        config = {"responseMimeType": "application/json"}
-        if json_schema:
-            config["responseJsonSchema"] = _schema_for_gemini(json_schema)
-        if not self._is_reasoning_model():
-            config["temperature"] = 0
-        parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}}
-                 for data, mime in images] + [{"text": str(prompt or "")}]
-        body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
-        if system_instruction.strip():
-            body["systemInstruction"] = {"parts": [{"text": system_instruction.strip()}]}
-        model_path = self.model if self.model.startswith("models/") else f"models/{self.model}"
-        response = self.session.post(f"{self.base_url}/{model_path}:generateContent",
-                    headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
-                    json=body, timeout=min(self.timeout, timeout) if timeout is not None else self.timeout)
-        response.raise_for_status()
-        raw = response.json()
-        candidates = raw.get("candidates") or []
-        if not candidates:
-            raise RuntimeError("gemini_missing_candidates")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
-        if not value.strip():
-            raise RuntimeError("gemini_missing_text")
-        parsed = parse_json_payload(value, {})
-        return (parsed, {"model": self.model, "model_version": raw.get("modelVersion"),
-                         "usage": raw.get("usageMetadata"), "raw_response": raw}) if return_metadata else parsed
-
-    def _is_reasoning_model(self) -> bool:
-        name = (self.model or "").lower()
-        return name.startswith(("gpt-5", "o1", "o3", "o4"))
 
 
 def build_client_from_env(

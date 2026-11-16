@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import socket
 
+from conftest import CSS_HOST
 from utils.crawler_visibility import assess_page
 from utils.crawler_visibility_fetch import fetch_stylesheets
 
@@ -13,10 +14,11 @@ def _page(head: str, body: str) -> str:
 
 
 def _closed_port_url() -> str:
+    """测试主机名（css_site 把它解析到回环地址）上没有服务监听的端口：连接被拒绝。"""
     with socket.socket() as sock:
-        sock.bind(("0.0.0.0", 0))
+        sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    return f"http://{socket.gethostname()}:{port}/gone.css"
+    return f"http://{CSS_HOST}:{port}/gone.css"
 
 
 def test_unfetchable_stylesheet_makes_the_page_uncertain(css_site) -> None:

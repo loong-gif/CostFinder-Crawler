@@ -90,12 +90,15 @@ def _css_server():
         def log_message(self, *args):
             pass
 
-    # 监听所有接口：页面经本机主机名访问（不是回环地址，utils.url_safety 放行主机名），
-    # 回环地址同样可达，用来证明被安全检查拒绝的地址确实没有被请求
-    server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+    # 页面经固定的测试主机名访问（utils.url_safety 放行主机名、拒绝 IP 字面量；本机主机名可能就是 IP，
+    # 如 192.168.1.186），css_site 把它解析到回环地址；回环地址本身用来证明被安全检查拒绝的地址确实没有被请求
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://{socket.gethostname()}:{server.server_address[1]}", files, hits, posts
+    yield f"http://{CSS_HOST}:{server.server_address[1]}", files, hits, posts
     server.shutdown()
+
+
+CSS_HOST = "costfinder-css.test"
 
 
 # 决策模型的回答缓存在 outputs/（已加入 gitignore），跨测试运行保留：缓存键含模型、状态文本与问题全文，
@@ -117,9 +120,15 @@ def _no_production_firecrawl_monitor(monkeypatch):
 
 @pytest.fixture
 def css_site(_css_server, monkeypatch) -> CssSite:
-    # 本机测试站点不经本机的 HTTP 代理
-    no_proxy = f"127.0.0.1,localhost,{socket.gethostname()}"
+    # 本机测试站点不经本机的 HTTP 代理；测试主机名解析到回环地址，其余名称照常解析
+    no_proxy = f"127.0.0.1,localhost,{CSS_HOST}"
     monkeypatch.setenv("NO_PROXY", no_proxy)
     monkeypatch.setenv("no_proxy", no_proxy)
+    real_getaddrinfo = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        return real_getaddrinfo("127.0.0.1" if host == CSS_HOST else host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
     base, files, hits, posts = _css_server
     return CssSite(base, files, hits, posts)
