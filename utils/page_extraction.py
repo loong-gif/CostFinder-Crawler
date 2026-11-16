@@ -15,7 +15,7 @@ from utils.page_extraction_memberships import _plan_memberships
 from utils.page_extraction_promotions import _plan_promotions
 from utils.page_extraction_snapshot import _page_evidence
 from utils.page_extraction_source_review import SourceReviewValidationError, _source_review, verified_source_review
-from utils.pipeline_db import LOCK_PROMOTIONS, NEXT_PROMOTION_ID, do_block, literal, plan_digest, render
+from utils.pipeline_db import LOCK_PROMOTIONS, NEXT_PROMOTION_ID, do_block, literal, plan_digest, raise_exception, render
 from utils.promo_extraction import comparison_key
 from utils.promotion_enforcement import deactivate_statements
 from utils.promotion_rules import check_promotion
@@ -143,7 +143,7 @@ def _expect_target_row(entry: Mapping[str, Any], label: str) -> list[str]:
     """核对目标行：计划时不存在的行仍不存在，存在的行 updated_at 与计划一致（并加行锁）。
     旧数据中 updated_at 可能为 NULL，按 NULL 比较。"""
     table, where = _row_where(entry)
-    failure = f"raise exception {literal('stale_plan: ' + label)};"
+    failure = raise_exception("stale_plan: " + label)
     if entry["action"] == "insert":
         return [f"perform 1 from public.{table} where {where};", f"if found then {failure} end if;"]
     return [f"select updated_at into v_updated from public.{table} where {where} for update;",
@@ -173,7 +173,7 @@ def _entry_statements(entry: Mapping[str, Any]) -> list[str]:
     inserted = entry["action"] == "insert"
     outcome = "stale_plan: " + label + (" was not inserted" if inserted else " was inserted instead of updated")
     return [*_expect_target_row(entry, label), upsert.strip(),
-            f"if v_inserted is distinct from {literal(inserted)} then raise exception {literal(outcome)}; end if;"]
+            f"if v_inserted is distinct from {literal(inserted)} then {raise_exception(outcome)} end if;"]
 
 
 def _branch_statements(entries: list[Mapping[str, Any]]) -> list[str]:
@@ -195,16 +195,15 @@ def _branch_statements(entries: list[Mapping[str, Any]]) -> list[str]:
                   render("v_business_id := ({ids}::bigint[])[v_i];", ids=[e["business_id"] for e in ordered])]
     if inserted:
         statements += [f"perform 1 from public.clinic_promotions where {where};",
-                       f"if found then raise exception {literal('stale_plan: ' + label)}; end if;"]
+                       f"if found then {raise_exception('stale_plan: ' + label)} end if;"]
     else:
         statements += [f"select updated_at into v_updated from public.clinic_promotions where {where} for update;",
                        render("if not found or v_updated is distinct from ({ts}::timestamptz[])[v_i] then ",
                               ts=[e["expected_updated_at"] for e in ordered])
-                       + f"raise exception {literal('stale_plan: ' + label)}; end if;"]
+                       + f"{raise_exception('stale_plan: ' + label)} end if;"]
     outcome = "stale_plan: " + label + (" was not inserted" if inserted else " was inserted instead of updated")
     return statements + [upsert.strip(),
-                         f"if v_inserted is distinct from {literal(inserted)} then raise exception "
-                         f"{literal(outcome)}; end if;",
+                         f"if v_inserted is distinct from {literal(inserted)} then {raise_exception(outcome)} end if;",
                          "end loop;"]
 
 

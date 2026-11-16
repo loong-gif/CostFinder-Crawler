@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping
 
 from psycopg.types.json import Jsonb
 
-from utils.pipeline_db import literal
+from utils.pipeline_db import literal, raise_exception
 
 JSONB_COLUMNS = frozenset({"promotion_content", "benefits"})
 _TIMESTAMP_TEXT = re.compile(r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d(:?\d\d)?)?$")
@@ -55,7 +55,7 @@ def jsonb_literal(value: Any) -> str:
 
 
 def raise_if(condition: str, message: str) -> str:
-    return f"if {condition} then raise exception {literal(message)}; end if;"
+    return f"if {condition} then {raise_exception(message)} end if;"
 
 
 def id_array(values: Iterable[Any]) -> str:

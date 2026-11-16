@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES, _normalized_name, live_clinic_service_payload
 from utils.offer_purchase_semantics import service_supported_by_source
-from utils.pipeline_db import SERVICE_NAME_ENUM_SNAPSHOT, do_block, literal, plan_digest
+from utils.pipeline_db import SERVICE_NAME_ENUM_SNAPSHOT, do_block, literal, plan_digest, raise_exception
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.service_mapping_confirmations import confirmed_mappings
 from utils.service_price_guard import normalize_source_url
@@ -313,7 +313,7 @@ def render_apply(plan: Mapping[str, Any]) -> str:
     statements.append(
         f"select count(*) into v_count from ({BLANKET_CHECK_SQL.strip()}\n"
         f"  and i.offer_item_id = any({literal(linked)}::bigint[])) blanket_rows;")
-    statements.append(f"if v_count <> 0 then raise exception {literal('blanket_check_failed: linked items under blanket offers')}; end if;")
+    statements.append(f"if v_count <> 0 then {raise_exception('blanket_check_failed: linked items under blanket offers')} end if;")
     header = (f"link-services apply\nplan sha256 {plan_digest(plan)}\n"
               f"links {len(linked)}, unlinks {len(unlinks)}, services {len(specs)}")
     return do_block(statements, declare=declare, header=header)

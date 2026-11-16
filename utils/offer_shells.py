@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
-from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest
+from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
 
 USER_REFERENCES = {
     "claims": "deal_id", "saved_deals": "deal_id", "deal_reports": "offer_id",
@@ -55,10 +55,10 @@ def render_apply(plan: Mapping[str, Any]) -> str:
                   f"(select is_active from public.promo_offer_master where id = {offer_id})"]
         checks += [f"exists (select 1 from public.{table} where {column} = {offer_id})"
                    for table, column in USER_REFERENCES.items()]
-        statements.append(f"if {' or '.join(checks)} then raise exception {literal('stale_plan: ' + label + ' is no longer an unreferenced shell')}; end if;")
+        statements.append(f"if {' or '.join(checks)} then {raise_exception('stale_plan: ' + label + ' is no longer an unreferenced shell')} end if;")
         statements.append(f"delete from public.promo_offer_master where id = {offer_id};")
         statements.append("get diagnostics v_count = row_count;")
-        statements.append(f"if v_count <> 1 then raise exception {literal('stale_plan: ' + label + ' delete count')}; end if;")
+        statements.append(f"if v_count <> 1 then {raise_exception('stale_plan: ' + label + ' delete count')} end if;")
     header = (f"delete-offer-shells apply\nplan sha256 {plan_digest(plan)}\n"
               f"delete {len(plan['delete'])} shells, blocked {len(plan['blocked'])}")
     return do_block(statements, declare=["v_count bigint"], header=header)

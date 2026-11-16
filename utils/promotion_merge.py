@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from utils.page_title import PageGone, TitleUnavailable
 from utils.pipeline_db import (
-    LOCK_PROMOTIONS, NEXT_PROMOTION_ID, do_block, expect_updated_at, literal, plan_digest, render,
+    LOCK_PROMOTIONS, NEXT_PROMOTION_ID, do_block, expect_updated_at, literal, plan_digest, raise_exception, render,
 )
 from utils.promotion_rules import PromotionRejected, check_promotion
 from utils.source_url import hub_url, source_url_key
@@ -170,7 +170,7 @@ def _group_statements(group: Mapping[str, Any]) -> list[str]:
     statements.append(
         f"if coalesce((select array_agg(id order by id) from public.promo_offer_master where promotion_id = any({losers})), "
         f"'{{}}'::bigint[]) is distinct from {expected_offers} then "
-        f"raise exception {literal('stale_plan: offers under ' + label)}; end if;")
+        f"{raise_exception('stale_plan: offers under ' + label)} end if;")
     # keeper 为 inactive 时，迁入的 offer 一并停用（offer 不能挂在 inactive 促销下保持 active）
     statements.append(
         f"update public.promo_offer_master set promotion_id=v_keeper, is_active = is_active and "
@@ -180,7 +180,7 @@ def _group_statements(group: Mapping[str, Any]) -> list[str]:
     statements.append(f"delete from public.clinic_promotions where promotion_id = any({losers});")
     statements.append("get diagnostics v_count = row_count;")
     statements.append(f"if v_count <> {len(group['loser_ids'])} then "
-                      f"raise exception {literal('stale_plan: delete count for ' + label)}; end if;")
+                      f"{raise_exception('stale_plan: delete count for ' + label)} end if;")
     return statements
 
 

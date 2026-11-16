@@ -9,7 +9,7 @@ from typing import Any, Mapping
 
 from utils.offer_schema import base_offer_schema
 from utils.offer_scope_filter import ITEM_NAME_MAX_LENGTH, item_name_problem
-from utils.pipeline_db import do_block, literal, plan_digest, render
+from utils.pipeline_db import do_block, plan_digest, raise_exception, render
 from utils.promo_offer_items_db import is_blanket_offer_text
 
 ITEM_COLUMNS = "i.offer_item_id, i.offer_id, i.item_name, i.service_id, m.offer_raw_text"
@@ -135,12 +135,12 @@ def render_apply(plan: Mapping[str, Any]) -> str:
     """逐条核对当前 item_name 仍是计划记录的旧名称，再更新；影响行数不为 1 即整体回滚。"""
     statements = []
     for entry in plan["entries"]:
-        label = literal(f"stale_plan: promo_offer_items {entry['offer_item_id']}")
+        stale = raise_exception(f"stale_plan: promo_offer_items {entry['offer_item_id']}")
         statements += [
             render("update public.promo_offer_items set item_name = {new} where offer_item_id = {id} "
                    "and item_name = {old};", new=entry["new_name"], id=entry["offer_item_id"], old=entry["old_name"]),
             "get diagnostics v_rows = row_count;",
-            f"if v_rows <> 1 then raise exception {label}; end if;",
+            f"if v_rows <> 1 then {stale} end if;",
         ]
     header = f"rename-items apply\nplan sha256 {plan_digest(plan)}\nitems {len(plan['entries'])}"
     return do_block(statements, declare=["v_rows integer"], header=header)

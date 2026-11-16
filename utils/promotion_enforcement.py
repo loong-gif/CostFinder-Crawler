@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest
+from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
 from utils.promotion_rules import PromotionRejected, check_promotion
 
 SNAPSHOT_TABLES = {
@@ -49,7 +49,7 @@ def deactivate_statements(promotion_id: int, updated_at: str) -> list[str]:
             f"update public.clinic_promotions set is_active = false, updated_at = now() "
             f"where promotion_id = {literal(promotion_id)} and is_active;",
             "get diagnostics v_count = row_count;",
-            f"if v_count <> 1 then raise exception {literal('stale_plan: ' + label + ' not active')}; end if;"]
+            f"if v_count <> 1 then {raise_exception('stale_plan: ' + label + ' not active')} end if;"]
 
 
 def render_apply(plan: Mapping[str, Any]) -> str:

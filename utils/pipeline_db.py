@@ -45,6 +45,12 @@ def literal(value: Any) -> str:
     return sql.Literal(value).as_string(None)
 
 
+def raise_exception(message: str) -> str:
+    """PL/pgSQL 的 raise 语句。RAISE 的第一个字符串是格式串，其中每个 % 都是占位符；消息含页面数据
+    （URL 编码的 %20、"20% off"）时直接写进格式串会报 too few parameters。% 写成 %%，输出原样的 %。"""
+    return f"raise exception {literal(message.replace('%', '%%'))};"
+
+
 def render(template: str, **params: Any) -> str:
     """模板中的 {name} 替换为对应参数的 SQL 字面量。"""
     return sql.SQL(template).format(**{k: sql.Literal(v) for k, v in params.items()}).as_string(None)
@@ -183,7 +189,7 @@ def expect_updated_at(table: str, key_column: str, key: Any, updated_at: str | N
         condition = render(
             f"(select updated_at from public.{table} where {key_column} = {{key}}) is distinct from {{ts}}::timestamptz",
             key=key, ts=updated_at)
-    return f"if {condition} then raise exception {literal('stale_plan: ' + label)}; end if;"
+    return f"if {condition} then {raise_exception('stale_plan: ' + label)} end if;"
 
 
 def plan_digest(plan: Mapping[str, Any]) -> str:

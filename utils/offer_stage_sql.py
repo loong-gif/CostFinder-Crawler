@@ -4,15 +4,13 @@ import json
 from typing import Any, Mapping
 
 from utils.offer_stage_spec import BLANKET_CHECK_SQL, MASTER_COLUMNS, PROMOTIONS, SOURCE_SPEC
-from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest
+from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
+from utils.sql_checks import raise_if as _raise_if
 
 
 def _id_array(ids: list[int]) -> str:
     return literal(ids) + "::bigint[]"
 
-
-def _raise_if(condition: str, message: str) -> str:
-    return f"if {condition} then raise exception {literal(message)}; end if;"
 
 
 def _expect_existing_row_updated_at(table: str, key_column: str, key: Any, updated_at: str | None, label: str) -> str:
@@ -117,15 +115,15 @@ def _source_statements(source: dict[str, Any]) -> list[str]:
             if action["reactivate"]:
                 statements.append(f"update public.promo_offer_master set is_active=true, updated_at=now() where id={offer_id};")
             expected_true.append(action["offer_id"])
-    mismatch = literal(f"offer_activation_changed_by_database: {label}")
+    mismatch = raise_exception(f"offer_activation_changed_by_database: {label}")
     active_ids = f"(v_new || {_id_array(expected_true)})"
     statements.append(
         f"if (select count(*) from public.promo_offer_master where id = any({active_ids}) and is_active) "
-        f"<> cardinality({active_ids}) then raise exception {mismatch}; end if;")
+        f"<> cardinality({active_ids}) then {mismatch} end if;")
     if expected_false:
         statements.append(
             f"if (select count(*) from public.promo_offer_master where id = any({_id_array(expected_false)}) "
-            f"and not is_active) <> {len(expected_false)} then raise exception {mismatch}; end if;")
+            f"and not is_active) <> {len(expected_false)} then {mismatch} end if;")
     statements.append(f"v_touched := v_touched || {active_ids} || {_id_array(expected_false)};")
     return statements
 
