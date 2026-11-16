@@ -24,7 +24,9 @@ skinmaison、clarebellaokc、h-md、smileyaesthetics、exelusmedspa 都是这样
 先检测本机能否直连该主机的 443 端口（10 秒）。连不上，就把它的主域名加入名单、让 mihomo 立即重新加载规则，
 再抓一次。DNS 解析失败不算屏蔽。查看名单：`promo_pipeline.py egress-proxy blocked --state-dir state`。
 
-## 已知限制
+## ego-lite
 
-ego-lite 是 Windows 上的浏览器，没有代理设置，不经 mihomo 出网。这些网站的页面在处理阶段需要 ego-lite 渲染时，
-仍然打不开。
+ego-lite 是 Windows 上的 Chromium，不读 HTTP(S)_PROXY。部署时 `utils/monitor_host_tasks.ensure_ego_proxy_policy`
+在 `HKLM\SOFTWARE\Policies\Chromium` 写入 `ProxyMode=pac_script` 与 data: 形式的 `ProxyPacUrl`：全部请求交给 mihomo，
+由同一份名单决定直连还是走住宅代理；mihomo 不在时 PAC 的 `DIRECT` 照常直连，本机与 tailnet 地址直连。
+该键下已有的其他策略保留。

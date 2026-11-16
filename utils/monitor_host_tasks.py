@@ -4,6 +4,9 @@
 """
 from __future__ import annotations
 
+import base64
+
+from utils.egress_proxy import PROXY_URL
 from utils.monitor_host import remote_powershell
 
 CONSOLE_SESSION_TASK = "CostFinderKeepConsoleSession"
@@ -97,6 +100,27 @@ def ensure_port_watch_task(host: str) -> str:
     return remote_powershell(script, host=host)
 
 
+# ego-lite 是 Chromium，读取 HKLM\SOFTWARE\Policies\Chromium 的策略；它不经 HTTP(S)_PROXY，屏蔽监控主机 IP 的网站渲染不出来。
+# 全部请求交给 mihomo，由它的规则决定直连还是走住宅代理；mihomo 不在时 PAC 的 DIRECT 照常直连。本机与 tailnet 地址直连。
+EGO_PROXY_PAC = ("function FindProxyForURL(url, host) {\n"
+                 '  if (host == "localhost" || shExpMatch(host, "127.*") || shExpMatch(host, "100.*")) return "DIRECT";\n'
+                 f'  return "PROXY {PROXY_URL.removeprefix("http://")}; DIRECT";\n'
+                 "}\n")
+
+
+def ensure_ego_proxy_policy(host: str) -> str:
+    """写入 Chromium 的 ProxyMode=pac_script 与 data: 形式的 ProxyPacUrl，保留该键下已有的其他策略，再刷新组策略。"""
+    pac_url = "data:application/x-ns-proxy-autoconfig;base64," + base64.b64encode(EGO_PROXY_PAC.encode()).decode()
+    script = (
+        "$key = 'HKLM:\\SOFTWARE\\Policies\\Chromium'\n"
+        "if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }\n"
+        "Set-ItemProperty -Path $key -Name ProxyMode -Value 'pac_script'\n"
+        f"Set-ItemProperty -Path $key -Name ProxyPacUrl -Value '{pac_url}'\n"
+        "gpupdate /target:computer /force | Out-Null\n"
+        "(Get-ItemProperty -Path $key).ProxyMode\n")
+    return remote_powershell(script, host=host)
+
+
 def ensure_discovery_task(host: str) -> str:
     script = (
         "$action = New-ScheduledTaskAction -Execute 'C:\\Windows\\System32\\wsl.exe' "
@@ -114,5 +138,6 @@ def ensure_discovery_task(host: str) -> str:
 def ensure_host_tasks(host: str) -> dict[str, str]:
     """部署后注册（或覆盖）全部任务，返回每个任务的状态。"""
     steps = {"console_session_task": ensure_console_session_task, "scheduled_discovery_task": ensure_discovery_task,
-             "services_task": ensure_services_task, "ocr_task": ensure_ocr_task, "port_watch_task": ensure_port_watch_task}
+             "services_task": ensure_services_task, "ocr_task": ensure_ocr_task, "port_watch_task": ensure_port_watch_task,
+             "ego_proxy_policy": ensure_ego_proxy_policy}
     return {name: step(host).strip().splitlines()[-1] for name, step in steps.items()}

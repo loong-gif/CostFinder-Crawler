@@ -160,9 +160,10 @@ def test_scheduled_powershell_never_uses_encoded_commands(monkeypatch):
     sent = []
     monkeypatch.setattr(tasks, "remote_powershell", lambda script, **kwargs: sent.append(script) or "Ready")
     assert set(tasks.ensure_host_tasks("firecrawl").values()) == {"Ready"}
-    console, discovery, services, ocr, port_watch = sent
+    console, discovery, services, ocr, port_watch, ego_proxy = sent
     assert all("EncodedCommand" not in script for script in sent)
     assert "-Command \"$line = query session loong" in console and "-match ''\\s(\\d+)\\s+Disc''" in console
     assert "-AtLogOn -User 'loong'" in services and "-u root -- /home/loong/costfinder_monitor/run_services.sh" in services
     assert "run_ocr_service.sh" in ocr and "-RepetitionInterval (New-TimeSpan -Minutes 5)" in ocr
     assert "Write-EventLog -LogName Application -Source CostFinderPortWatch" in port_watch
+    assert "Set-ItemProperty -Path $key -Name ProxyMode -Value 'pac_script'" in ego_proxy
