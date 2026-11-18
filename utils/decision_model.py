@@ -44,7 +44,7 @@ def _state_dir() -> Path:
 def _session() -> requests.Session:
     session = requests.Session()
     retry = Retry(total=4, connect=4, read=2, status=4, backoff_factor=2, allowed_methods=None,
-                  status_forcelist=(429, 500, 502, 503, 504))
+                  status_forcelist=(429, 500, 502, 503, 504), raise_on_status=False)
     session.mount("https://", HTTPAdapter(max_retries=retry))
     return session
 
@@ -70,8 +70,7 @@ def _post(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[st
     load_dotenv(PROJECT_ROOT / ".env")
     response = _SESSION.post(URL, timeout=TIMEOUT, headers={"Authorization": f"Bearer {os.environ['BAMBOO_API_KEY']}"},
                              json={"model": MODEL, "state": state, "questions": questions, "think_mode": "auto"})
-    if response.status_code != 200:
-        raise RuntimeError(f"decision_request_failed: HTTP {response.status_code}: {response.text[:500]}")
+    response.raise_for_status()
     body = response.json()
     if body.get("model") != SERVED_MODEL or set(body.get("answers") or {}) != set(questions):
         raise RuntimeError(f"decision_response_invalid: {json.dumps(body)[:500]}")

@@ -73,10 +73,12 @@ def _item_statements(offer_ref: str, items: list[dict[str, Any]]) -> list[str]:
 
 
 def _activatable(action: Mapping[str, Any]) -> bool:
-    """单价 offer 要求每个 item 都关联到该商家的服务（触发器 prevent_incomplete_offer_activation）。
-    服务关联未确定不阻止写入（AGENTS.md）：这类 offer 以未激活状态写入，不在本批激活，也不核对为激活。"""
+    """单价 offer 必须有成交单价和服务映射；缺少时保留数据，等待补齐后激活。"""
     return not (action["master"]["price_model"] == "per_unit"
-                and any(item.get("service_id") is None for item in action["items"] if item["action"] != "delete"))
+                and (action["master"].get("discount_price") is None
+                     or not action["items"]
+                     or any(item.get("service_id") is None for item in action["items"]
+                            if item.get("action") != "delete")))
 
 
 def _insert_statements(action: Mapping[str, Any], values: str) -> list[str]:

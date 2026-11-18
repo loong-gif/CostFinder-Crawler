@@ -43,7 +43,8 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 1. 从 macOS 钥匙串读取可写访问令牌（服务名 `costfinder-supabase-write`）；缺少时立即终止并给出创建方法，不拉取、不执行。
 2. 经 ssh（主机别名 `firecrawl`，目录 `$BASE`，见 `utils/monitor_host.py`）把服务器 `$BASE/state/pending_sql/`
    里待执行的文件拉到 `output/self_hosted_monitor_state/pending_sql/`；本地已有或已登记执行的文件不再拉回，
-   自托管 Firecrawl 故障期间生成的文件不执行（`utils.pending_sql.FIRECRAWL_OUTAGES`）。
+   自托管 Firecrawl 故障期间生成的文件不执行（`utils.pending_sql.FIRECRAWL_OUTAGES`）。SSH ControlPath 按 Python 进程隔离，
+   同一进程内复用连接，连接每 10 秒探活、连续两次无响应即判失活，空闲 60 秒后关闭，避免后续进程复用失效的 master。
 3. 用官方 `mcp` 客户端（streamable HTTP，`Authorization: Bearer <令牌>`）连接托管 Supabase MCP
    `https://mcp.supabase.com/mcp?project_ref=kdlpkjzcnbkjcvwsvlwn&features=database`，按相对路径的文件名顺序
    对每个文件调用一次 `execute_sql`。一次调用的全部语句在同一个事务里提交，发送内容为：

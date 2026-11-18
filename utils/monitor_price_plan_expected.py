@@ -6,7 +6,6 @@ from utils.monitor_price_plan_offer import _resolve_items, _term_values, _valida
 from utils.monitor_price_plan_variant import _variant_catalog_complete, _variant_reconciliation_records
 from utils.monitor_price_writer_plan import WriterError
 from utils.offer_stage_spec import BENIGN_REASONS
-from utils.promo_offer_items_db import is_blanket_offer_text
 
 
 def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, observed_date: str | None,
@@ -38,8 +37,6 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
             if master is None:
                 warning(reason, index)
                 continue
-            if not is_blanket_offer_text(master["offer_raw_text"]) and any(i["service_id"] is None for i in resolved_items):
-                plan["notes"].append({"reason": "service_mapping_pending", "offer_index": index, "blocking": False})
             campaign = _campaign(raw, evidence)
             if observed_date and campaign["campaign_end_date"] and campaign["campaign_end_date"] < observed_date:
                 # 已过期的活动不写入；同一结束日期（和标题）的现有促销全部下架

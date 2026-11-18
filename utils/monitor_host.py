@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -13,9 +14,10 @@ HOST = "firecrawl"
 BASE = "/home/loong/costfinder_monitor"
 # 每次 ssh 调用取回的文件内容上限（字节）
 PULL_BATCH_BYTES = 1_000_000
-# 监控主机（Windows OpenSSH）连续新建连接时握手常超时：同一批调用复用一条连接，空闲 5 分钟后关闭
+# 监控主机（Windows OpenSSH）连续新建连接时握手常超时：同一进程内复用连接，失活探测后空闲 60 秒关闭
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ControlMaster=auto",
-               "-o", "ControlPath=~/.ssh/cm-%C", "-o", "ControlPersist=300"]
+               "-o", f"ControlPath=~/.ssh/cm-{os.getpid()}-%C", "-o", "ControlPersist=60",
+               "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2"]
 # 远程 PowerShell 从标准输入逐行读命令。主机的终端防护会结束带 -EncodedCommand 的进程（ssh 退出码 255、没有输出），
 # [Console]::In.ReadToEnd() 收不到结束而挂起，逐行执行又会让多行语句静默失效：整段脚本编码成一行再解码执行
 POWERSHELL_STDIN = "powershell -NoProfile -NonInteractive -Command -"

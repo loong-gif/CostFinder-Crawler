@@ -30,6 +30,7 @@ from utils.firecrawl_client import fetched_content, page_gone  # noqa: E402
 from utils.monitor_capture_record import record_page  # noqa: E402
 from utils.monitor_page_visibility import page_visibility, visibility_row  # noqa: E402
 from utils.monitor_price_store import atomic_json  # noqa: E402
+from utils.monitor_review_policy import failure_item  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -159,7 +160,18 @@ def capture_visible_pages(monitor: SelfHostedMonitor, urls: list[str], cache: di
 
     def capture_one(url):
         page = scrape_pages(monitor, [url], workers=1)[0]
-        return page, page_visibility(url, page, cache)
+        try:
+            rendered = page_visibility(url, page, cache)
+        except Exception as exc:
+            failure = failure_item(exc)
+            reason = failure["reason"]
+            failed_attempts = (*page.failed_attempts,
+                               {"error": reason, "raw_response": page.response, "failure": failure})
+            failed_page = PageResult(url=url, status="error", error=reason, markdown=page.markdown,
+                                     response=page.response, failed_attempts=failed_attempts,
+                                     captured_at=page.captured_at)
+            return failed_page, {"crawler_reasons": [reason]}
+        return page, rendered
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         captured = list(executor.map(capture_one, urls))
     return [page for page, _ in captured], {page.url: result for page, result in captured}

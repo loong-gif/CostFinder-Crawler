@@ -27,6 +27,7 @@ from utils.monitor_price_plan_identity import (
 )
 from utils.offer_stage_spec import BENIGN_REASONS
 from utils.monitor_price_plan_offer import _term_values
+from utils.offer_stage_sql import _activatable
 from utils.monitor_price_plan_variant import _check_variant_reconciliation
 
 
@@ -233,13 +234,23 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
                 tier = new_customer_tier_merge_patch(existing_offer, master)
                 if tier:
                     master_values = {**existing_offer, **master_values, **tier}
+            old_items = existing_items.get(existing_offer["id"], []) if existing_offer else []
+            blanket = is_blanket_offer_text(master["offer_raw_text"])
+            final_items = [match_existing_item(old_items, desired, blanket, services)
+                           for desired in desired_items]
+            resolved_items = [desired for desired, _ in final_items]
+            if not blanket and any(item["service_id"] is None for item in resolved_items):
+                plan["notes"].append({"reason": "service_mapping_pending", "offer_index": offer_index,
+                                      "blocking": False})
+            if not _activatable({"master": master_values, "items": resolved_items}):
+                master_values["is_active"] = False
+            if master_values["price_model"] == "per_unit" and master_values.get("discount_price") is None:
+                plan["notes"].append({"reason": "per_unit_price_missing", "offer_index": offer_index,
+                                      "blocking": False})
             offer_id = emit(OFFERS, master_values, existing_offer)
             if existing_offer:
                 matched.add(offer_id)
-            old_items = existing_items.get(offer_id, [])
-            blanket = is_blanket_offer_text(master["offer_raw_text"])
-            for desired in desired_items:
-                desired, existing_item = match_existing_item(old_items, desired, blanket, services)
+            for desired, existing_item in final_items:
                 emit(ITEMS, {**desired, "offer_id": offer_id}, existing_item)
             current_term = next((t for t in graph.get("terms", []) if t.get("offer_id") == offer_id), None)
             term_payload = {**terms, "offer_id": offer_id}
