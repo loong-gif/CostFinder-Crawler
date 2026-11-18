@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 _PRICE_TOKEN = re.compile(r"\$?\s*(\d+(?:\.\d+)?)")
 _WAS_NOW = re.compile(
@@ -13,6 +13,14 @@ _ARROW_PAIR = re.compile(
     r"\$?\s*(\d+(?:\.\d+)?)\s*(?:→|->|to)\s*\$?\s*(\d+(?:\.\d+)?)",
     re.IGNORECASE,
 )
+
+
+def discount_only_price_model(offer: Mapping[str, Any]) -> str:
+    if (not offer.get("is_package") and offer["price_model"] == "per_unit"
+            and offer.get("discount_price") is None
+            and (offer.get("discount_amount") is not None or offer.get("discount_percent") is not None)):
+        return "total"
+    return offer["price_model"]
 
 
 def parse_price(value: Any) -> Optional[float]:

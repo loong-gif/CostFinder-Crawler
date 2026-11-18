@@ -13,6 +13,7 @@ from utils.extraction_persist_pricing import build_master_from_offer, route_offe
 from utils.offer_conditions import card_condition_questions, card_conditions
 from utils.offer_evidence_validator import validate_offer_evidence
 from utils.offer_purchase_semantics import normalize_purchase_offers
+from utils.offer_price_normalize import discount_only_price_model
 from utils.offer_scope_filter import (
     clean_item_name, exclude_reason, item_name_problems, multiple_services_reason, non_promotable_reason,
     prefetch_offer_decisions, short_item_label)
@@ -73,9 +74,7 @@ def _finalize(validated: dict[str, Any], master: dict[str, Any], items: list[dic
         return "unresolved_purchase_composition"
     if master["is_package"]:
         items = [dict(item, unit_price=None) for item in items]
-    if (not master["is_package"] and master["price_model"] == "per_unit" and master.get("discount_price") is None
-            and (master.get("discount_amount") is not None or master.get("discount_percent") is not None)):
-        master["price_model"] = "total"
+    master["price_model"] = discount_only_price_model(master)
     if not master["is_package"] and master["price_model"] == "per_unit":
         price = master.get("discount_price")
         if price is None or price <= 0:

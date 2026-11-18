@@ -14,6 +14,7 @@ from utils.decision_questions import requires_new_customer
 from utils.service_price_guard import infer_explicit_per_unit_price
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.offer_purchase_semantics import service_supported_by_source
+from utils.offer_price_normalize import discount_only_price_model
 
 
 def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[dict]:
@@ -134,6 +135,7 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
     if model == "total" and prices["discount_price"] is not None and explicit_rate is not None:
         if abs(Decimal(str(explicit_rate))-Decimal(str(prices["discount_price"]))) <= Decimal(".0001"):
             model = "per_unit"
+    model = discount_only_price_model({**prices, "price_model": model, "is_package": package})
     if model == "from" and prices["discount_price"] is None and prices["regular_price"] is None:
         # Percent/amount-only discounts have no starting price to represent.
         model = "total"
