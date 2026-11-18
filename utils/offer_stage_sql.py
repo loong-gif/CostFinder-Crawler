@@ -74,11 +74,11 @@ def _item_statements(offer_ref: str, items: list[dict[str, Any]]) -> list[str]:
 
 def _activatable(action: Mapping[str, Any]) -> bool:
     """单价 offer 必须有成交单价和服务映射；缺少时保留数据，等待补齐后激活。"""
+    items = [item for item in action["items"] if item.get("action") != "delete"]
     return not (action["master"]["price_model"] == "per_unit"
                 and (action["master"].get("discount_price") is None
-                     or not action["items"]
-                     or any(item.get("service_id") is None for item in action["items"]
-                            if item.get("action") != "delete")))
+                     or not items
+                     or any(item.get("service_id") is None for item in items)))
 
 
 def _insert_statements(action: Mapping[str, Any], values: str) -> list[str]:
