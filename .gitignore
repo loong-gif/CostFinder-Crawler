@@ -117,3 +117,6 @@ target/coverage/
 /.agents/skills/maintain/
 /.agents/skills/transform/
 /.claude/skills/
+
+# 服务器部署中间文件
+/state/dockge_deploy/
