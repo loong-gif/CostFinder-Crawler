@@ -2,6 +2,8 @@ import os
 import threading
 import uuid
 
+import pytest
+
 from utils import decision_model
 from utils.state_db import transaction
 
@@ -43,6 +45,16 @@ def test_failed_startlux_falls_back_to_gemini_for_the_rest_of_the_process(monkey
                          (decision_model._key(state, DAMAGED, decision_model.FALLBACK_MODEL),)).fetchone()
     assert row["model"] == decision_model.FALLBACK_MODEL
     assert decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED}) == answers
+
+
+def test_answer_missing_required_field_is_invalid():
+    questions = {"queue": QUEUE, "damaged": DAMAGED}
+    complete = {"queue": {"choice": "billing"}, "damaged": {"noul": 0.2}}
+    assert decision_model._answers({"answers": complete}, questions, served_model=None) == complete
+    for broken in ({"queue": {"choice": "unknown"}, "damaged": {"noul": 0.2}},
+                   {"queue": {"choice": "billing"}, "damaged": {"confidence": 0.8}}):
+        with pytest.raises(decision_model.DecisionResponseInvalid):
+            decision_model._answers({"answers": broken}, questions, served_model=None)
 
 
 def test_states_are_asked_in_parallel_in_order():

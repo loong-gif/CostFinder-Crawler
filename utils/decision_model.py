@@ -81,8 +81,24 @@ def _cached(keys: Sequence[str]) -> dict[str, dict[str, Any]]:
     return found
 
 
+def _probability(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+
+def _complete(question: Mapping[str, Any], answer: Any) -> bool:
+    """调用方读取的字段齐全且取值有效：noul 有概率，choice 选中给定选项之一。"""
+    if not isinstance(answer, dict):
+        return False
+    if question["type"] == "noul":
+        return _probability(answer.get("noul"))
+    if question["type"] == "choice":
+        return answer.get("choice") in question["criteria"]
+    return True
+
+
 def _answers(body: dict, questions: Mapping[str, Any], *, served_model: str | None) -> dict[str, dict[str, Any]]:
-    if (served_model and body.get("model") != served_model) or set(body.get("answers") or {}) != set(questions):
+    if ((served_model and body.get("model") != served_model) or set(body.get("answers") or {}) != set(questions)
+            or not all(_complete(questions[name], answer) for name, answer in body["answers"].items())):
         raise DecisionResponseInvalid(f"decision_response_invalid: {json.dumps(body)[:500]}")
     return {name: {field: answer[field] for field in _ANSWER_FIELDS if field in answer}
             for name, answer in body["answers"].items()}
