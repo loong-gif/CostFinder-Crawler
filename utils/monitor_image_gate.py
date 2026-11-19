@@ -66,7 +66,8 @@ def _variant_block(evidence):
     for offer in evidence.get("offers", []):
         capture = offer.get("variant_evidence")
         if capture and (not Path(capture.get("screenshot_path", "__missing__")).is_file()
-                        or not capture_is_current(capture) or capture.get("offer_raw_text") != offer.get("offer_raw_text")):
+                        or not capture_is_current(capture)
+                        or capture.get("offer_raw_text") not in (offer.get("offer_raw_text"), offer.get("source_offer_raw_text"))):
             return "variant_capture_proof_mismatch"
     return None
 

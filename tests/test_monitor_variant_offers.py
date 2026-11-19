@@ -125,3 +125,23 @@ def test_ambiguous_or_different_item_non_member_offers_are_kept():
     different = [_text_offer("Members Botox $9/unit", True, 9.0, "Botox"),
                  _text_offer("Non-members Dysport $5/unit", False, 5.0, "Dysport")]
     assert merge_member_tiers(different) == different
+
+
+def _variant_evidence(tmp_path, raw):
+    from datetime import datetime, timezone
+    shot = tmp_path / "v.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+    return {"screenshot_path": str(shot), "offer_raw_text": raw,
+            "captured_at": datetime.now(timezone.utc).isoformat()}
+
+
+def test_variant_block_accepts_capture_text_equal_to_offer_or_source_text(tmp_path):
+    from utils.monitor_image_gate import _variant_block
+
+    source = "Lip Filler | 1/2 Syringe\n$149.00"
+    capture = _variant_evidence(tmp_path, source)
+    assert _variant_block({"offers": [{"offer_raw_text": source, "variant_evidence": capture}]}) is None
+    split = {"offer_raw_text": "Lips | " + source, "source_offer_raw_text": source, "variant_evidence": capture}
+    assert _variant_block({"offers": [split]}) is None
+    other = {"offer_raw_text": "Lips | other", "source_offer_raw_text": "other", "variant_evidence": capture}
+    assert _variant_block({"offers": [other]}) == "variant_capture_proof_mismatch"

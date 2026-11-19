@@ -1,7 +1,10 @@
+from datetime import date
+
 import pytest
 
 from monitor_price_plan_support import RAW, SOURCE, _evidence, _graph, _offer, _operation, _with_extra_offer
 from utils.monitor_price_plan import build_plan
+from utils.monitor_price_plan_campaign import _yearless
 
 
 def test_uncertain_price_skips_offer_without_clearing_original_or_borrowing_catalogue_price():
@@ -196,4 +199,22 @@ def test_explicit_two_digit_expired_year_retires_the_matching_campaign():
     evidence["date_text"] = "Expires 09/30/26"
     plan = build_plan(SOURCE, graph, evidence, {})
     assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert _operation(plan, "clinic_promotions", 3)["values"] == {"is_active": False}
+
+
+def test_yearless_leap_day_uses_the_latest_earlier_leap_year():
+    assert _yearless("February 29th", 2026) == date(2024, 2, 29)
+    assert _yearless("February 28th", 2026) == date(2026, 2, 28)
+    assert _yearless("February 30th", 2026) is None
+
+
+def test_offer_ending_on_a_nonexistent_leap_day_follows_the_expired_branch():
+    graph = _graph()
+    graph["promotions"][0]["campaign_end_date"] = "2024-02-29"
+    offer = _offer(campaign_end_date="February 29th")
+    evidence = _evidence([offer], campaign_end_date="February 29th", observed_date="2026-11-19",
+                         all_offers_extracted=True, image_review_complete=True)
+    plan = build_plan(SOURCE, graph, evidence, {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert [n["reason"] for n in plan["notes"]] == ["expired_campaign_not_written"]
     assert _operation(plan, "clinic_promotions", 3)["values"] == {"is_active": False}

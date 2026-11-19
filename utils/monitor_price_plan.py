@@ -20,6 +20,7 @@ from utils.monitor_price_plan_campaign import _campaign, _campaign_key, _date
 from utils.monitor_price_plan_common import (
     ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _service_name_key, _text,
 )
+from utils.monitor_price_plan_empty import without_offers_verified as page_without_offers
 from utils.monitor_price_plan_expected import collect_expected_offers
 from utils.monitor_price_plan_identity import (
     _catalog_items, _identity, _nullable_item_match, _offer_match_key, _promotion_content,
@@ -113,7 +114,6 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
                             and plan["evidence_summary"]["complete"] and bool(empty_quote)
                             and _text(empty_quote) in _text(markdown)
                             and bool(re.search(r"\bno\b.{0,50}\b(?:specials?|promotions?|offers?)\b|\b(?:specials?|promotions?|offers?)\b.{0,50}\bnot\s+(?:currently\s+)?available\b", empty_quote, re.I)))
-        current_quotes = [_text(o.get("offer_raw_text")) for o in offers if o.get("is_active") is True]
         page_campaign = _campaign({}, evidence)
         page_expired_matches = []
         if not raw_offers and observed_date and page_campaign["campaign_end_date"] and page_campaign["campaign_end_date"] < observed_date:
@@ -122,12 +122,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
                                     and p.get("campaign_end_date") == page_campaign["campaign_end_date"]
                                     and (not page_campaign["promotion_title"] or _text(p.get("promotion_title")) == _text(page_campaign["promotion_title"]))]
 
+        active_offers = [o for o in offers if o.get("is_active") is True]
+
         def without_offers_verified(expired_quotes=frozenset()) -> bool:
-            # 页面上仍出现的现有 offer 原文属于已过期活动时，不妨碍判定页面没有当前促销
-            return (evidence.get("complete") is True and evidence.get("all_offers_extracted") is True
-                    and evidence.get("accessible") is True and evidence.get("image_review_complete") is True
-                    and (bool(page_expired_matches) or all(q and (q in expired_quotes or q not in _text(markdown))
-                                                           for q in current_quotes)))
+            return page_without_offers(evidence, markdown, active_offers, page_expired_matches, expired_quotes)
         page_without_offers_verified = without_offers_verified()
         page_empty_verified = not raw_offers and page_without_offers_verified
         nothing_live = (not any(p.get("is_active") is True for p in promotions)

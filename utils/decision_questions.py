@@ -27,7 +27,9 @@ OFFER_KINDS = {
     "skincare_product": ("A price or discount on one particular retail skincare or beauty product that the customer "
                          "takes home (a serum, cream, sunscreen, cleanser or kit); not a treatment done at the clinic "
                          "(injections such as tox, Botox or fillers, lasers, facials) and not a discount on a whole product range."),
-    "gift_card_offer": "Buying a gift card, gift certificate or voucher, or a bonus or discount that comes with buying one.",
+    "gift_card_offer": ("Buying a gift card, gift certificate or voucher, or a bonus or discount that comes with buying one; "
+                        "also earning or redeeming loyalty points or a rewards program itself (for example points per "
+                        "treatment), which is not a direct discount on a treatment."),
     "non_service_target": "A discount on a membership, VIP program, event or party rather than on a treatment, service or product.",
     "gift_only": "Something free or a reward (credit, points, a free add-on) with no purchase and no price stated.",
     "fragment_offer_text": ("Not a complete offer: pieces joined from a sentence, list or table that do not say on their "
@@ -121,7 +123,9 @@ def customer_flag_question(requirement: str) -> dict[str, Any]:
 
 
 def new_customer_question(text: str) -> dict[str, Any]:
-    return {"type": "noul", "instructions": ("Is this offer only for new or first-time patients, clients or customers?\n"
+    return {"type": "noul", "instructions": ("Is this offer only for new or first-time patients, clients or customers? "
+                                             "A limit to new patients of a kind of service (for example new "
+                                             "<service> patients) is also a new customer restriction.\n"
                                              + _quoted("Offer and terms", text, None))}
 
 

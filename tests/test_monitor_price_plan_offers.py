@@ -2,6 +2,56 @@ import pytest
 
 from monitor_price_plan_support import RAW, SOURCE, _evidence, _graph, _offer, _operation, _with_extra_offer
 from utils.monitor_price_plan import build_plan
+from utils.monitor_price_plan_offer import _offer_block
+
+
+FILLER_OFFER = "Receive $150 off on select fillers*"
+
+
+def _filler_offer():
+    return _offer(offer_raw_text=FILLER_OFFER, regular_price=None, discount_price=None, discount_amount=150,
+                  is_new_customer_required=True, items=[{"item_name": "Fillers", "delivered_units": None}])
+
+
+def _no_rows_graph():
+    graph = _graph()
+    graph.update(promotions=[], offers=[], items=[], services=[])
+    return graph
+
+
+def test_new_customer_footnote_in_the_offer_block_is_kept():
+    markdown = ("## Filler Specials\n\n" + FILLER_OFFER + "\n\n"
+                "*Valid for new patients only. Cannot be combined with any other offers.\n\n"
+                "## Botox\n\nBotox 50 units Regular $450 Special $350")
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([_filler_offer()], markdown=markdown), {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert _operation(plan, "promo_offer_master", -1)["values"]["is_new_customer_required"] is True
+
+
+def test_new_customer_text_under_another_heading_does_not_support_the_flag():
+    # 新客字样只限定另一个标题下的 Botox：不证明 filler offer 的标志，页面整体也不要求新客，标志清除
+    markdown = ("## Filler Specials\n\n" + FILLER_OFFER + "\n\n"
+                "## Botox\n\nNew patients only. Valid for the first appointment.")
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([_filler_offer()], markdown=markdown), {})
+    assert plan["status"] == "ready", plan
+    assert _operation(plan, "promo_offer_master", -1)["values"]["is_new_customer_required"] is False
+
+
+def test_offer_block_uses_the_card_that_matches_the_whole_quote():
+    # 两张卡片都以 "Botox" 开头：按完整原文定位第二张卡片，第一张卡片的新客脚注不算它的条件
+    markdown = ("## Botox\n\nBotox\n$10/unit for new patients\n\n*New patients only.\n\n"
+                "## Members\n\nBotox\n$9/unit for members")
+    block = _offer_block("Botox\n$9/unit for members", markdown)
+    assert block is not None and "$9/unit for members" in block and "New patients only" not in block
+    assert _offer_block("Botox", markdown) is None
+
+
+def test_page_heading_above_the_offer_heading_supports_the_new_customer_flag():
+    # radiancemedspalouisville.com：页面标题 "New Patient Specials" 限定其下各子标题的卡片
+    markdown = "# New Patient Specials\n\n## Fillers\n\n" + FILLER_OFFER
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([_filler_offer()], markdown=markdown), {})
+    assert plan["status"] == "ready", plan
+    assert _operation(plan, "promo_offer_master", -1)["values"]["is_new_customer_required"] is True
 
 
 def test_partial_extraction_retains_unprocessed_promotion_content():
@@ -148,7 +198,8 @@ def test_unsupported_new_customer_flag_is_cleared_only_when_page_is_silent():
     offer = _offer(is_new_customer_required=True)
     silent = build_plan(SOURCE, _graph(), _evidence([offer]), {})
     assert silent["status"] == "ready" and silent["operations"] == [], silent
-    mentioned = build_plan(SOURCE, _graph(), _evidence([offer], markdown=RAW + "\nNew patient special"), {})
+    # 新客字样在 offer 区块之外（另一段）、页面整体写了新客限制：不能证明标志，也不能悄悄清除
+    mentioned = build_plan(SOURCE, _graph(), _evidence([offer], markdown=RAW + "\n\nNew patient special"), {})
     assert any(r["reason"] == "unsupported_scope_or_quantity" for r in mentioned["review"]), mentioned
 
 

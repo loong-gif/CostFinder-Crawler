@@ -31,6 +31,8 @@ _LABELLED_PRICE = {
 _AMOUNT = re.compile(
     rf"save\s*\$\s*{_NUMBER}\b|"
     rf"\$\s*{_NUMBER}\s*(?:off|discount)\b|"
+    rf"savings\s+of\s*\$\s*{_NUMBER}\b|"
+    rf"\$\s*{_NUMBER}\s*(?:saving|rebate)\b|"
     rf"(?:save\s*)?{_NUMBER}\s*(?:dollars?|bucks?)\s*off\b",
     re.IGNORECASE,
 )

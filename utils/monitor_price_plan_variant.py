@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 
-_UNIT_IN_TEXT = re.compile(r"\b(\d+)\s*(units?|sessions?|syringes?|treatments?)\b", re.I)
+_UNIT_IN_TEXT = re.compile(r"(?<![\d/.])\b(\d+)\s*(units?|sessions?|syringes?|treatments?)\b", re.I)
 
 
 def _variant_reconciliation_records(evidence: dict) -> list[dict]:
@@ -41,7 +41,10 @@ def _check_variant_reconciliation(evidence: dict, raw_offers: list, warning) -> 
     if not purchasable:
         purchasable = len(evidence.get("variant_captures") or [])
     variant_offers = [offer for offer in raw_offers if offer.get("purchase_variant")]
-    if purchasable and len(variant_offers) != purchasable:
+    # 变体被拆成多条 offer 时，同一个 source_offer_raw_text 仍是拆分前的一个变体
+    variant_count = len({offer["source_offer_raw_text"] for offer in variant_offers if offer.get("source_offer_raw_text")}
+                        ) + sum(1 for offer in variant_offers if not offer.get("source_offer_raw_text"))
+    if purchasable and variant_count != purchasable:
         warning("variant_reconciliation_mismatch", None)
     for index, raw in enumerate(raw_offers):
         if not raw.get("purchase_variant"):

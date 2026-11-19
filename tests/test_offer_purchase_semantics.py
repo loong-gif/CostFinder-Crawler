@@ -94,6 +94,55 @@ def test_slash_between_brands_still_splits():
     assert not reviews and {o["items"][0]["item_name"] for o in offers} == {"Botox", "Dysport"}
 
 
+def _single_offer(raw, **changes):
+    offers, reviews = normalize_purchase_offers([_offer(raw, **changes)], raw)
+    assert not reviews and len(offers) == 1 and offers[0]["offer_raw_text"] == raw
+    return offers[0]
+
+
+def test_fraction_syringe_is_not_split_at_slash():
+    _single_offer("Lip Filler | New Client Offer\n1/2 Syringe Lips\n$149.00", discount_price=149)
+
+
+def test_number_unit_spec_slash_is_not_split():
+    _single_offer("Radiesse | 6cc / 6 Vials\n$1,200.00", discount_price=1200)
+
+
+def test_variant_named_with_slash_is_not_split():
+    # nakedmd.com/collections/specials 的变体规格 "Shoulder/Trap TOX"
+    _single_offer("Shoulder/Trap TOX\n$799.00\n-11%\n~~$899.00~~", discount_price=799, regular_price=899,
+                  purchase_variant={"variant_id": "1"})
+
+
+def test_place_name_comma_state_is_not_split():
+    _single_offer("$10 per unit Botox is available now at our Vancouver, WA location",
+                  discount_price=10, price_model="per_unit")
+
+
+def test_choose_one_package_with_heading_is_not_split():
+    _single_offer("Celluma Facial - choose Wrinkle (Red Light) or Acne (Blue Light) $179 Value - Yours for ONLY $99!")
+
+
+def test_package_with_listed_areas_and_one_price_is_not_split():
+    _single_offer("$299 chin, stomach, legs, arms", discount_price=299, is_package=True)
+
+
+def test_variant_offer_is_kept_as_is():
+    raw = "Lip Filler | 1/2 Syringe or 1 Syringe\n$149.00"
+    offers, reviews = normalize_purchase_offers(
+        [_offer(raw, discount_price=149, purchase_variant={"variant_id": "1"})], raw)
+    assert not reviews and len(offers) == 1 and offers[0]["offer_raw_text"] == raw
+    assert "source_offer_raw_text" not in offers[0]
+
+
+def test_two_service_names_joined_by_or_still_split():
+    raw = "Botox or Dysport $10/unit"
+    offers, reviews = normalize_purchase_offers(
+        [_offer(raw, discount_price=10, price_model="per_unit",
+                items=[{"item_name": "Botox"}, {"item_name": "Dysport"}])], raw)
+    assert not reviews and {o["items"][0]["item_name"] for o in offers} == {"Botox", "Dysport"}
+
+
 def test_price_first_or_choice_splits():
     raw = "$99 Lip Flip or Brow Lift (regular $200)"
     offers, reviews = normalize_purchase_offers(

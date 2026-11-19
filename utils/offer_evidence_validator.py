@@ -22,7 +22,6 @@ from utils.offer_purchase_semantics import service_supported_by_source
 
 _CURRENCY = re.compile(r"\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)")
 # GFM 删除线可以是单个或两个波浪号（~$150~ 与 ~~$150~~）
-_STRUCK_PRICE = re.compile(r"(?<!~)~{1,2}\s*\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*~{1,2}(?!~)")
 _UNIT_WORDS = {
     "unit": r"u(?:nit)?s?",
     "syringe": r"syringes?",
@@ -35,6 +34,21 @@ _UNIT_WORDS = {
     "ml": r"m[lL]",
     "mg": r"m[gG]",
 }
+# 删除线内的价格可以带单位（~$12/unit~）
+_STRUCK_PRICE = re.compile(
+    r"(?<!~)~{1,2}\s*\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    rf"(?:\s*/\s*(?:{'|'.join(_UNIT_WORDS.values())}))?\s*~{{1,2}}(?!~)"
+)
+# 「$N Value」里的 Value 跟在金额之后，说明该金额是原价；其后的金额不是原价
+_REGULAR_PREFIX = re.compile(
+    r"\b(?:was|reg(?:ular(?:ly)?)?\.?|original|list\s+price|(?<!\d\s)(?<!\d)value|valued\s+at)"
+    r"(?:\s+price)?(?:\s+of)?\s*[:=]?\s*$",
+    re.I,
+)
+_REGULAR_WORD_SUFFIX = re.compile(r"^\s*[,;:()\-]*\s*(?:reg(?:ular(?:ly)?)?\.?|original|list\s+price)\b", re.I)
+_VALUE_WORD_SUFFIX = re.compile(r"^\s*[,;:()\-]*\s*value\b", re.I)
+# 紧挨 save 的金额是优惠额，不是候选现价
+_SAVE_PREFIX = re.compile(r"\b(?:you\s+)?save\s*$", re.I)
 
 
 @dataclass(frozen=True)
@@ -126,15 +140,8 @@ def _regular_price_supported(value: Any, raw_text: str) -> bool:
     if _same_number(parsed, value):
         return True
     for prefix, suffix in _currency_contexts(raw_text, value):
-        if re.search(
-            r"\b(?:was|reg(?:ular(?:ly)?)?\.?|original|list\s+price|value)(?:\s+price)?\s*[:=]?\s*$",
-            prefix,
-            re.I,
-        ) or (not _CURRENCY.search(suffix) and re.match(
-            r"^\s*[,;:()\-]*\s*(?:reg(?:ular(?:ly)?)?\.?|original|list\s+price|value)\b",
-            suffix,
-            re.I,
-        )):
+        if (_REGULAR_PREFIX.search(prefix) or _VALUE_WORD_SUFFIX.match(suffix)
+                or (not _CURRENCY.search(suffix) and _REGULAR_WORD_SUFFIX.match(suffix))):
             return True
     return False
 
@@ -165,22 +172,23 @@ def _discount_price_supported(value: Any, raw_text: str, member_context: bool = 
     target = _number(value)
     if target is None:
         return False
-    valid_amounts = [
+    valid_amounts = {
         amount
         for amount, start, end in mentions
         if not re.search(
             r"^\s*(?:off|discount|savings?)\b",
             raw_text[end : min(len(raw_text), end + 18)],
             re.I,
-        )
-    ]
+        ) and not _SAVE_PREFIX.search(raw_text[max(0, start - 12) : start])
+    }
     if target not in valid_amounts:
         return False
     if len(valid_amounts) >= 2:
-        regulars = [amount for amount in valid_amounts if _regular_price_supported(amount, raw_text)]
-        return len(regulars) == 1 and target not in regulars and len(set(valid_amounts) - set(regulars)) == 1
+        # 同一金额多次出现按一个计数
+        regulars = {amount for amount in valid_amounts if _regular_price_supported(amount, raw_text)}
+        return len(regulars) == 1 and target not in regulars and len(valid_amounts - regulars) == 1
     # 会员权益列表里的单个价格就是会员价；其余单个价格须由原文（或整张卡片）说明是促销价、首次或会员价
-    return bool(len(valid_amounts) == 1 and (member_context or states_promo_price(promo_context or raw_text)))
+    return bool(member_context or states_promo_price(promo_context or raw_text))
 
 
 def _badge_price_pair(raw_text: str) -> tuple[float, float] | None:
@@ -199,7 +207,7 @@ def stated_paid_and_delivered(raw_text: str) -> tuple[Decimal, Decimal] | None:
     for word,value in (("one",1),("two",2),("three",3),("four",4),("five",5),("six",6)):
         text = re.sub(r"\b"+word+r"\b",str(value),text,flags=re.I)
     units = "|".join(_UNIT_WORDS.values())
-    forward = re.search(rf"\bbuy\s+(\d+)\s+({units})\b.{{0,60}}?\bget\s+(?:in\s+)?(?:the\s+)?(\d+)(st|nd|rd|th)?\s*(?:({units})\s*)?(?:for\s+)?free\b",text,re.I|re.S)
+    forward = re.search(rf"\bbuy\s+(\d+)\s+({units})\b.{{0,60}}?\bget\s+(?:in\s+)?(?:(?:the|your)\s+)?(\d+)(st|nd|rd|th)?\s*(?:({units})\s*)?(?:for\s+)?free\b",text,re.I|re.S)
     if forward:
         paid,free = Decimal(forward[1]),Decimal(forward[3])
         if forward[5] and forward[2].lower().rstrip("s") != forward[5].lower().rstrip("s"):

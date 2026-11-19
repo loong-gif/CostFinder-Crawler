@@ -24,9 +24,12 @@ class OfferEvidenceIssue:
 
 
 def _normalize_text(value: Any) -> str:
-    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    # 商标符号在 NFKC 之前去掉（NFKC 会把 ™ 展开成 TM）；markdown 强调符 _ 与 * 不属于页面文字
+    text = re.sub(r"[™®©_*]", "", str(value or ""))
+    text = unicodedata.normalize("NFKC", text).casefold()
     text = text.replace("–", "-").replace("—", "-")
-    return re.sub(r"[^\w$%./+-]+", " ", text).strip()
+    text = re.sub(r"[^\w$%./+-]+", " ", text).strip()
+    return re.sub(r"\s*-\s*", "-", text)
 
 
 def card_sentences(card: str, offer_raw_text: str) -> list[str]:

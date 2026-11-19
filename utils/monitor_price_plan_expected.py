@@ -15,6 +15,7 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
     expected: list[tuple[dict, list[dict], dict, dict, int]] = []
     non_promo = 0
     expired_quotes: set[str] = set()
+    title_only: list = []
     for index, raw in enumerate(raw_offers):
         if not isinstance(raw, dict):
             warning("invalid_offer_evidence", index)
@@ -27,6 +28,24 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
             warning(reason, index)
             continue
         try:
+            campaign = _campaign(raw, evidence)
+            if observed_date and campaign["campaign_end_date"] and campaign["campaign_end_date"] < observed_date:
+                # 已过期的活动不写入（先于价格与条件核验判定）；同一结束日期（和标题）的现有促销全部下架
+                matches = [p for p in promotions if p.get("is_active") is True
+                           and p.get("campaign_end_date") == campaign["campaign_end_date"]
+                           and (not campaign["promotion_title"] or _text(p.get("promotion_title")) == _text(campaign["promotion_title"]))]
+                if not matches and campaign["promotion_title"]:
+                    # 现有促销没有结束日期时按相同的活动标题匹配；"Specials" 这类通用标题也可能是仍有效的促销，
+                    # 只在整页没有任何当前 offer 时才停用（循环结束后判定）
+                    title_only.extend(p["promotion_id"] for p in promotions if p.get("is_active") is True
+                                      and p.get("campaign_end_date") is None
+                                      and _text(p.get("promotion_title")) == _text(campaign["promotion_title"]))
+                expired_campaigns.extend(p["promotion_id"] for p in matches)
+                non_promo += 1
+                expired_quotes.add(_text(raw.get("offer_raw_text")))
+                plan["notes"].append({"reason": "expired_campaign_not_written", "offer_index": index,
+                                      "promotion_ids": [p["promotion_id"] for p in matches], "blocking": False})
+                continue
             resolved_items = _resolve_items(raw, services, business_id)
             master, reason = _validated_offer(raw, markdown, resolved_items)
             if master is None and reason in BENIGN_REASONS:
@@ -36,18 +55,6 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
                 continue
             if master is None:
                 warning(reason, index)
-                continue
-            campaign = _campaign(raw, evidence)
-            if observed_date and campaign["campaign_end_date"] and campaign["campaign_end_date"] < observed_date:
-                # 已过期的活动不写入；同一结束日期（和标题）的现有促销全部下架
-                matches = [p for p in promotions if p.get("is_active") is True
-                           and p.get("campaign_end_date") == campaign["campaign_end_date"]
-                           and (not campaign["promotion_title"] or _text(p.get("promotion_title")) == _text(campaign["promotion_title"]))]
-                expired_campaigns.extend(p["promotion_id"] for p in matches)
-                non_promo += 1
-                expired_quotes.add(_text(raw.get("offer_raw_text")))
-                plan["notes"].append({"reason": "expired_campaign_not_written", "offer_index": index,
-                                      "promotion_ids": [p["promotion_id"] for p in matches], "blocking": False})
                 continue
             if master["price_model"] == "from":
                 if _variant_reconciliation_records(evidence) and not _variant_catalog_complete(evidence):
@@ -60,4 +67,8 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
             expected.append((master, resolved_items, campaign, terms, index))
         except (_Review, WriterError) as exc:
             warning(str(exc), index)
+    if title_only and not expected:
+        matched = sorted(set(title_only) - set(expired_campaigns))
+        expired_campaigns.extend(matched)
+        plan["notes"].append({"reason": "expired_campaign_matched_by_title", "promotion_ids": matched, "blocking": False})
     return expected, non_promo, expired_quotes

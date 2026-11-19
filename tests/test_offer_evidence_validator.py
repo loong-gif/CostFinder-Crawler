@@ -364,3 +364,60 @@ def test_route_stats_count_evidence_rejections_as_quarantined() -> None:
     assert stats["skipped"] == 0
     assert stats["promo_writes"][0]["reason"] == "offer_raw_text_not_supported"
     assert "quarantine" not in stats
+
+
+from utils.offer_conditions import _normalize_text
+from utils.offer_evidence_validator import (
+    _discount_amount_supported,
+    _discount_price_supported,
+    _regular_price_supported,
+    stated_paid_and_delivered,
+)
+
+
+def test_discount_amount_accepts_savings_saving_and_rebate_wording():
+    assert _discount_amount_supported(350, "$1050 – cost of 100 units (1 bottle) of Botox. Savings of $350.")
+    assert _discount_amount_supported(725, "The Package is only $950, which is a savings of $725:")
+    assert _discount_amount_supported(100, "Hydrafacial treatment for just $168, a $100 saving.")
+    assert _discount_amount_supported(50, "thrilled to offer a $50 rebate on Botox treatments")
+
+
+def test_bare_amount_is_not_price_evidence():
+    for text in ("$100", "Botox $100"):
+        assert not _regular_price_supported(100, text)
+        assert not _discount_amount_supported(100, text)
+    assert not _discount_price_supported(150, "Save $150")
+
+
+def test_regular_price_accepts_regular_price_of_and_valued_at():
+    assert _regular_price_supported(2400, "only $1,920 which is 20% off our regular price of $2,400.")
+    assert _regular_price_supported(2900, "Package includes products and treatments valued at $2,900 for just $2,150.")
+
+
+def test_regular_price_accepts_value_followed_by_current_price():
+    assert _regular_price_supported(4200, "$4,200 Value $2,700 SAVE $1,500!")
+    assert _regular_price_supported(179, "Celluma Facial $179 Value - Yours for ONLY $99!")
+
+
+def test_regular_price_accepts_struck_price_with_unit():
+    assert _regular_price_supported(12, "$7.99/unit ~$12/unit~ Xeomin")
+
+
+def test_discount_price_ignores_amount_after_save():
+    assert _discount_price_supported(2700, "$4,200 Value $2,700 SAVE $1,500!")
+    assert _discount_price_supported(1125, "$1,125 ~$1275~\nSave $150")
+
+
+def test_discount_price_counts_repeated_regular_price_once():
+    assert _discount_price_supported(65, "$65 ~$135~ Custom Facial + Dermaplane, normally $135")
+
+
+def test_paid_and_delivered_accepts_your_ordinal_free():
+    assert stated_paid_and_delivered("Buy two sessions, get your 3rd free!") == (2, 3)
+
+
+def test_normalize_text_ignores_markdown_emphasis_dash_spacing_and_trademarks():
+    page = "_Cannot be combined with other offers or discounts. Additional exclusions may apply__._"
+    assert _normalize_text("Additional exclusions may apply.") in _normalize_text(page)
+    assert _normalize_text("new injection clients-receive toxins") == _normalize_text("new injection clients- receive toxins")
+    assert _normalize_text("SKINVIVE™ and receive") == _normalize_text("SKINVIVE and receive")

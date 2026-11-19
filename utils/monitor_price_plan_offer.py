@@ -7,6 +7,7 @@ import re
 from utils.monitor_price_plan_common import (
     _PRICE_FIELDS, _Review, _id, _number, _rounded, _service_name_key, _text,
 )
+from utils.offer_conditions import _normalize_text
 from utils.offer_evidence_validator import (
     stated_paid_and_delivered, validate_offer_evidence,
 )
@@ -70,6 +71,67 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
     return items
 
 
+_HEADING = re.compile(r"^\s{0,3}(#+)\s")
+
+
+def _offer_block(offer_raw_text: str, markdown: str) -> str | None:
+    """offer 所在的 markdown 区块，用作新客、会员等条件的核验范围；原文在 markdown 中找不到时返回 None。
+    有标题时取最近的上方标题到下一个同级或更高级标题之前，并在前面加上各级上层标题
+    （页面标题 "New Patient Specials" 下的子标题卡片同样受它限定）；没有标题时取所在段落，
+    再加上紧随其后以 * 或 _ 开头的脚注段落。"""
+    fragments = [_normalize_text(p) for p in re.split(r"[\n\r|•]+", offer_raw_text)]
+    fragments = [f for f in fragments if f]
+    if not fragments:
+        return None
+    lines = markdown.splitlines()
+    normalized = [_normalize_text(line) for line in lines]
+
+    def located(start: int) -> bool:
+        # 原文的各片段依次出现在 start 起的同一行或其后连续的非空行里（允许中间夹空行）
+        position = start
+        for fragment in fragments[1:]:
+            if fragment in normalized[position]:
+                continue
+            position += 1
+            while position < len(lines) and not normalized[position].strip():
+                position += 1
+            if position >= len(lines) or fragment not in normalized[position]:
+                return False
+        return True
+
+    # 多张卡片都以同一行开头（"Botox"）时按完整原文定位；仍有多处匹配就不猜测，交给整页核验
+    matches = [i for i in range(len(lines)) if fragments[0] in normalized[i] and located(i)]
+    if len(matches) != 1:
+        return None
+    index = matches[0]
+    start = next((i for i in range(index, -1, -1) if _HEADING.match(lines[i])), None)
+    if start is not None:
+        level = len(_HEADING.match(lines[start])[1])
+        end = next((i for i in range(index + 1, len(lines))
+                    if (m := _HEADING.match(lines[i])) and len(m[1]) <= level), len(lines))
+        ancestors, upper = [], level
+        for i in range(start - 1, -1, -1):
+            if (m := _HEADING.match(lines[i])) and len(m[1]) < upper:
+                ancestors.insert(0, lines[i])
+                upper = len(m[1])
+        return "\n".join(ancestors + lines[start:end])
+    start = index
+    while start > 0 and lines[start - 1].strip():
+        start -= 1
+    end = index + 1
+    while True:
+        while end < len(lines) and lines[end].strip():
+            end += 1
+        following = end
+        while following < len(lines) and not lines[following].strip():
+            following += 1
+        if following < len(lines) and lines[following].lstrip().startswith(("*", "_")):
+            end = following + 1
+        else:
+            break
+    return "\n".join(lines[start:end])
+
+
 def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict | None, str | None]:
     candidate = deepcopy(raw)
     for field in _PRICE_FIELDS:
@@ -94,7 +156,8 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
             and infer_explicit_per_unit_price(str(raw.get("offer_raw_text") or "")) is None
             and infer_explicit_per_unit_price(str(raw.get("offer_raw_text") or ""), prefer_first=True) is not None):
         return None, "ambiguous_unit_price_context"
-    decision = validate_offer_evidence(candidate, markdown)
+    block = _offer_block(str(raw.get("offer_raw_text") or ""), markdown)
+    decision = validate_offer_evidence(candidate, markdown, scope_text=block)
     if not decision.accepted:
         return None, decision.reason
     if any(issue.field in _PRICE_FIELDS for issue in decision.issues):
@@ -104,6 +167,7 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
     unsafe = [issue for issue in decision.issues if issue.field not in _PRICE_FIELDS and not issue.field.endswith(".service_name")]
     if any(issue.field.endswith(".unit_price") for issue in unsafe):
         return None, "unsupported_price_evidence"
+    # 区块外的新客字样不足以证明标志，但页面任何位置写了新客限制时不能悄悄清除标志
     if any(issue.field == "is_new_customer_required" for issue in unsafe) and requires_new_customer(markdown):
         return None, "unsupported_scope_or_quantity"
     for issue in unsafe:
@@ -135,6 +199,8 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
     if model == "total" and prices["discount_price"] is not None and explicit_rate is not None:
         if abs(Decimal(str(explicit_rate))-Decimal(str(prices["discount_price"]))) <= Decimal(".0001"):
             model = "per_unit"
+    # 只有折扣金额或百分比的按单位 offer 存为 total，但页面写明并通过核验的单位费率仍写入 item
+    stated_per_unit = model == "per_unit"
     model = discount_only_price_model({**prices, "price_model": model, "is_package": package})
     if model == "from" and prices["discount_price"] is None and prices["regular_price"] is None:
         # Percent/amount-only discounts have no starting price to represent.
@@ -174,7 +240,7 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
                 item["unit_price"] = _rounded(discount / delivered, "0.0001")
             else:
                 item["unit_price"] = float(discount)
-        elif not package and model == "per_unit":
+        elif not package and stated_per_unit:
             validated = offer["items"][item_index].get("unit_price")
             item["unit_price"] = float(_number(validated, "unit_price")) if validated is not None else None
     master = {**prices, "offer_raw_text": str(offer["offer_raw_text"]).strip(),

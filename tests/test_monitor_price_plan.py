@@ -9,6 +9,71 @@ from monitor_price_plan_support import (
 from utils.monitor_price_plan import build_plan
 
 
+def test_expired_offer_with_unsupported_price_wording_is_an_expired_campaign_not_a_price_review():
+    offer = _offer(offer_raw_text="Special 20% off Botox", regular_price=450, discount_price=350,
+                   discount_percent=20, items=[{"item_name": "Botox", "service_id": 12}],
+                   campaign_end_date="2026-09-30")
+    evidence = _evidence([offer], campaign_end_date="2026-09-30", observed_date="2026-10-11",
+                         all_offers_extracted=True, image_review_complete=True)
+    plan = build_plan(SOURCE, _graph(), evidence, {})
+    assert plan["review"] == [], plan
+    assert [n["reason"] for n in plan["notes"]] == ["expired_campaign_not_written"]
+
+
+def test_expired_campaign_matches_existing_promotion_without_end_date_by_title():
+    graph = _graph()
+    offer = _offer(campaign_title="Specials", campaign_end_date="2026-09-30")
+    evidence = _evidence([offer], campaign_end_date="2026-09-30", observed_date="2026-10-11",
+                         all_offers_extracted=True, image_review_complete=True)
+    plan = build_plan(SOURCE, graph, evidence, {})
+    assert {"reason": "expired_campaign_matched_by_title", "promotion_ids": [3], "blocking": False} in plan["notes"]
+    assert _operation(plan, "clinic_promotions", 3)["values"] == {"is_active": False}
+    other = deepcopy(graph)
+    other["promotions"][0]["promotion_title"] = "Another campaign"
+    plan = build_plan(SOURCE, other, evidence, {})
+    assert not any(note["reason"] == "expired_campaign_matched_by_title" for note in plan["notes"])
+
+
+def test_generic_title_match_is_skipped_when_the_page_still_has_current_offers():
+    # 过期卡片与仍有效的促销都叫 "Specials"、现有促销没有结束日期：页面还有当前 offer 时不按标题停用
+    graph = _graph()
+    graph["promotions"][0]["promotion_title"] = "Specials"
+    expired = _offer(offer_raw_text="Halloween facial $99 (regular $150)", discount_price=99, regular_price=150,
+                     campaign_title="Specials", campaign_end_date="2026-09-30")
+    evidence = _evidence([expired, _offer()], campaign_end_date=None, observed_date="2026-10-11",
+                         markdown=RAW + "\n\nHalloween facial $99 (regular $150)",
+                         all_offers_extracted=True, image_review_complete=True)
+    plan = build_plan(SOURCE, graph, evidence, {})
+    assert not any(note["reason"] == "expired_campaign_matched_by_title" for note in plan["notes"]), plan
+    assert not any(op.get("table") == "clinic_promotions" and op.get("values") == {"is_active": False}
+                   for op in plan["operations"]), plan
+
+
+def test_membership_only_page_is_empty_and_deactivates_membership_tiers():
+    # austinplasticsurgeon.com：会员档被存成了 offer，页面只有会员档时随页面停用
+    tier = "$199/MO + 10% Off Medspa Services And Products"
+    graph = _graph()
+    graph["offers"][0].update(offer_raw_text=tier, regular_price=None, discount_price=None, discount_percent=10)
+    evidence = _evidence([], markdown=f"## Memberships\n\n{tier}", all_offers_extracted=True,
+                         image_review_complete=True)
+    plan = build_plan(SOURCE, graph, evidence, {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert _operation(plan, "promo_offer_master", 4)["values"] == {"is_active": False}
+    assert _operation(plan, "clinic_promotions", 3)["values"] == {"is_active": False}
+
+
+def test_member_only_treatment_discount_on_page_is_not_treated_as_membership_content():
+    # 会员专享的治疗折扣仍是 offer：抽取为空而原文还在页面上时，不能判定页面没有优惠
+    benefit = "Members also get 15% off services and skincare year-round."
+    graph = _graph()
+    graph["offers"][0].update(offer_raw_text=benefit, regular_price=None, discount_price=None,
+                              discount_percent=15, is_membership_required=True)
+    evidence = _evidence([], markdown=f"## Membership\n\n{benefit}", all_offers_extracted=True,
+                         image_review_complete=True)
+    plan = build_plan(SOURCE, graph, evidence, {})
+    assert plan["status"] == "review", plan
+
+
 def test_unchanged_is_noop_and_arguments_are_immutable():
     args = (SOURCE, _graph(), _evidence(), {})
     before = deepcopy(args)

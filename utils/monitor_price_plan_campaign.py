@@ -27,14 +27,23 @@ def _yearless(value: str, year: int) -> date | None:
     text = value.strip().rstrip(".").casefold()
     numeric = re.fullmatch(r"(\d{1,2})/(\d{1,2})", text)
     named = re.fullmatch(r"([a-z]+)\.?\s*(\d{1,2})?(?:st|nd|rd|th)?", text)
-    try:
-        if numeric:
-            return date(year, int(numeric[1]), int(numeric[2]))
-        if named and named[1] in _MONTHS:
-            month = _MONTHS[named[1]]
-            return date(year, month, int(named[2]) if named[2] else calendar.monthrange(year, month)[1])
-    except ValueError:
+    if numeric:
+        month, day = int(numeric[1]), int(numeric[2])
+    elif named and named[1] in _MONTHS:
+        month = _MONTHS[named[1]]
+        day = int(named[2]) if named[2] else calendar.monthrange(year, month)[1]
+    else:
         return None
+    try:
+        return date(year, month, day)
+    except ValueError:
+        pass
+    # 该日期在观察年不存在（2 月 29 日）时，取观察年之前最近一个存在该日期的年份
+    for earlier in range(year - 1, year - 9, -1):
+        try:
+            return date(earlier, month, day)
+        except ValueError:
+            continue
     return None
 
 
