@@ -68,7 +68,7 @@ def test_text_plan_renders_pending_sql_without_any_control_file(tmp_path):
     assert receipt['status']=='pending_sql' and all(Path(path).is_file() for path in receipt['sql_paths'])
 
 
-def test_hidden_iframe_skips_subtree_and_query_failure_stays_partial():
+def test_hidden_iframe_skips_subtree_and_query_failure_keeps_unknown_visibility():
     from utils.monitor_rendered_cdp import frame_regions
     class Page:
         checked=[]

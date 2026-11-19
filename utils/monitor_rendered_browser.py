@@ -1,9 +1,5 @@
-"""Rendered evidence from ego-lite at the desktop (PC) viewport.
-
-WSL 1 cannot run the container Chromium processes reliably. Each render starts
-scripts/monitor_ego_bridge.js inside ego-lite, which relays CDP commands sent to
-it over loopback HTTP to the single page of one render slot's task space.
-"""
+# WSL 1 无法稳定运行容器内的 Chromium 进程。每次渲染在 ego-lite 内启动 scripts/monitor_ego_bridge.js，
+# 它把经 loopback HTTP 发来的 CDP 命令转给一个渲染槽任务空间的单个页面。
 from __future__ import annotations
 
 import base64
@@ -145,9 +141,8 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
             except RuntimeError:
                 failures.append("frame_scan_failed")
         embedded = frame_regions(page, frame_tree)
-        if embedded:
-            failures.append("embedded_region_partial")
-            if scans: scans[0]["regions"].extend(embedded)
+        if embedded and scans:
+            scans[0]["regions"].extend(embedded)
         title = page.evaluate("document.title")
         final_url = page.evaluate("location.href")
         metrics = page.call("Page.getLayoutMetrics")["cssContentSize"]
