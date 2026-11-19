@@ -29,11 +29,11 @@ from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, 
 
 
 # 主机 .env 由部署整体替换：只读令牌必须存在，其余凭据存在才写入
-# BAMBOO_API_KEY：语义判断交给决策模型（utils/decision_model.py）
+# BAMBOO_API_KEY：语义判断交给决策模型（utils/decision_model.py）；GEMINI_API_KEY：StartLux 失败时的 Gemini Decision 1
 # APIFY_PROXY_PASSWORD：被网站屏蔽的域名经 Apify 住宅代理出网（utils/egress_proxy.py）
-REQUIRED_KEYS = ("SUPABASE_READONLY_TOKEN", "BAMBOO_API_KEY", "APIFY_PROXY_PASSWORD")
+REQUIRED_KEYS = ("SUPABASE_READONLY_TOKEN", "BAMBOO_API_KEY", "GEMINI_API_KEY", "APIFY_PROXY_PASSWORD")
 OPTIONAL_KEYS = ("FIRECRAWL_SELF_HOSTED_API_KEY",
-                 "LLM_API_KEY", "LLM_API_URL", "LLM_API_BASE", "LLM_MODEL", "LLM_BACKEND", "GEMINI_API_KEY", "CPA_API_KEY",
+                 "LLM_API_KEY", "LLM_API_URL", "LLM_API_BASE", "LLM_MODEL", "LLM_BACKEND", "CPA_API_KEY",
                  "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_NOTIFY_OPEN_ID")
 
 

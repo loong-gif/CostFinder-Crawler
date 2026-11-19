@@ -4,7 +4,11 @@
 请求给出一段状态文本和若干带类型的问题（choice 在给定选项中选一个、noul 回答是否为真的概率），返回每个问题的校准概率。
 问题的写法集中在 utils/decision_questions.py。
 
+StartLux 请求失败（网络异常、HTTP 错误、回答不完整）时，本进程之后的请求改由 Gemini Decision 1
+（Gemini Decisions API，密钥 GEMINI_API_KEY）回答；它的问题与回答格式和 StartLux 相同。Gemini 也失败时直接抛出。
+
 回答按 (模型, 状态文本, 问题) 缓存在状态库的 decisions 表：同一内容重复处理时判断不变，也不再请求。
+两个模型的缓存都会读取，StartLux 的回答优先。
 同一状态的多个问题合成一次请求；ask_many 并行发送不同状态的请求。
 """
 from __future__ import annotations
@@ -12,6 +16,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -28,6 +34,8 @@ URL = "https://api.bamboonode.dev/v1/decisions"
 MODEL = "startlux-decision-27b-autothink"
 # 服务端返回带版本的模型名
 SERVED_MODEL = "startlux-decision-v1.1-27b-autothink"
+FALLBACK_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+FALLBACK_MODEL = "gemini-decision-1"
 # 缓存所在的状态目录；默认是部署目录的 state/
 STATE_ENV = "COSTFINDER_DECISION_STATE"
 MAX_QUESTIONS = 40
@@ -50,10 +58,17 @@ def _session() -> requests.Session:
 
 
 _SESSION = _session()
+_FALLBACK_SESSION = _session()
+# StartLux 在本进程内失败过：之后的请求直接交给 Gemini，不再逐次等待 StartLux 的重试
+_STARTLUX_DOWN = threading.Event()
 
 
-def _key(state: str, question: Mapping[str, Any]) -> str:
-    return hashlib.sha256(json.dumps([MODEL, state, question], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+class DecisionResponseInvalid(RuntimeError):
+    pass
+
+
+def _key(state: str, question: Mapping[str, Any], model: str = MODEL) -> str:
+    return hashlib.sha256(json.dumps([model, state, question], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def _cached(keys: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -66,32 +81,58 @@ def _cached(keys: Sequence[str]) -> dict[str, dict[str, Any]]:
     return found
 
 
-def _post(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    load_dotenv(PROJECT_ROOT / ".env")
-    response = _SESSION.post(URL, timeout=TIMEOUT, headers={"Authorization": f"Bearer {os.environ['BAMBOO_API_KEY']}"},
-                             json={"model": MODEL, "state": state, "questions": questions, "think_mode": "auto"})
-    response.raise_for_status()
-    body = response.json()
-    if body.get("model") != SERVED_MODEL or set(body.get("answers") or {}) != set(questions):
-        raise RuntimeError(f"decision_response_invalid: {json.dumps(body)[:500]}")
+def _answers(body: dict, questions: Mapping[str, Any], *, served_model: str | None) -> dict[str, dict[str, Any]]:
+    if (served_model and body.get("model") != served_model) or set(body.get("answers") or {}) != set(questions):
+        raise DecisionResponseInvalid(f"decision_response_invalid: {json.dumps(body)[:500]}")
     return {name: {field: answer[field] for field in _ANSWER_FIELDS if field in answer}
             for name, answer in body["answers"].items()}
 
 
+def _post_startlux(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    response = _SESSION.post(URL, timeout=TIMEOUT, headers={"Authorization": f"Bearer {os.environ['BAMBOO_API_KEY']}"},
+                             json={"model": MODEL, "state": state, "questions": questions, "think_mode": "auto"})
+    response.raise_for_status()
+    return _answers(response.json(), questions, served_model=SERVED_MODEL)
+
+
+def _post_gemini(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    response = _FALLBACK_SESSION.post(FALLBACK_URL, timeout=TIMEOUT,
+                                      headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+                                      json={"model": FALLBACK_MODEL, "input": state, "questions": questions})
+    response.raise_for_status()
+    return _answers(response.json(), questions, served_model=None)
+
+
+def _post(state: str, questions: dict[str, dict[str, Any]]) -> tuple[str, dict[str, dict[str, Any]]]:
+    """返回 (回答的模型, 回答)。"""
+    load_dotenv(PROJECT_ROOT / ".env")
+    if not _STARTLUX_DOWN.is_set():
+        try:
+            return SERVED_MODEL, _post_startlux(state, questions)
+        except (requests.RequestException, DecisionResponseInvalid) as exc:
+            _STARTLUX_DOWN.set()
+            print(f"decision_model_fallback: {FALLBACK_MODEL} ({type(exc).__name__}: {str(exc)[:200]})",
+                  file=sys.stderr, flush=True)
+    return FALLBACK_MODEL, _post_gemini(state, questions)
+
+
 def ask(state: str, questions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """同一状态文本的一组问题：先查缓存，其余每 MAX_QUESTIONS 个合成一次请求。返回 {问题名: 回答}。"""
+    """同一状态文本的一组问题：先查两个模型的缓存，其余每 MAX_QUESTIONS 个合成一次请求。返回 {问题名: 回答}。"""
     keys = {name: _key(state, question) for name, question in questions.items()}
-    cached = _cached(list(keys.values()))
-    missing = [name for name in questions if keys[name] not in cached]
+    fallback_keys = {name: _key(state, question, FALLBACK_MODEL) for name, question in questions.items()}
+    cached = _cached([*keys.values(), *fallback_keys.values()])
+    found = {name: cached.get(keys[name]) or cached.get(fallback_keys[name]) for name in questions}
+    missing = [name for name in questions if found[name] is None]
     for start in range(0, len(missing), MAX_QUESTIONS):
         batch = {name: dict(questions[name]) for name in missing[start:start + MAX_QUESTIONS]}
-        answers = _post(state, batch)
+        served, answers = _post(state, batch)
+        stored = keys if served == SERVED_MODEL else fallback_keys
         with transaction(_state_dir()) as db:
             db.executemany("insert or replace into decisions(key, model, created_at, question, answer) values (?, ?, ?, ?, ?)",
-                           [(keys[name], SERVED_MODEL, now(), json.dumps(batch[name], ensure_ascii=False),
+                           [(stored[name], served, now(), json.dumps(batch[name], ensure_ascii=False),
                              json.dumps(answers[name], ensure_ascii=False)) for name in batch])
-        cached.update((keys[name], answers[name]) for name in batch)
-    return {name: cached[keys[name]] for name in questions}
+        found.update(answers)
+    return found
 
 
 def ask_many(requests_: Sequence[tuple[str, Mapping[str, Mapping[str, Any]]]]) -> list[dict[str, dict[str, Any]]]:

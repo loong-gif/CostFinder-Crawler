@@ -163,6 +163,9 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
         if path != latest[normalize_source_url(event["url"])]:
             event.update(status="superseded", superseded_at=now())
             atomic_json(path,event)
+        elif retryable_only and limits.paused("processing", event["url"]):
+            # 暂停小时重试的来源由每日主任务抓到新正文后续跑，小时重试不选入、不计入报告与退出码
+            continue
         elif not retryable_only or event.get("status") == "retryable":
             selected.append(path)
     if event_limit:

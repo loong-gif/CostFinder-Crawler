@@ -145,6 +145,7 @@ def test_hourly_main_skips_capped_page_but_writes_independent_ready_source(tmp_p
     artifact = read_json(artifact_path)
     artifact["captured_at"] = "2026-10-10T00:00:00+00:00"
     atomic_json(artifact_path, artifact)
+    paused_event = read_json(paused_path); paused_event["status"] = "retryable"; atomic_json(paused_path, paused_event)
     ready_path = setup_event(tmp_path, "ready", ready)
     event = read_json(ready_path); event["status"] = "retryable"; atomic_json(ready_path, event)
     config = tmp_path / "config.json"; atomic_json(config, CONFIG)
@@ -157,6 +158,9 @@ def test_hourly_main_skips_capped_page_but_writes_independent_ready_source(tmp_p
     assert runner.main() == 0
     report = latest_record(tmp_path, "monitor_report", "failure_retry")
     assert writes == ["ready"]
+    # 暂停的来源不进小时重试的报告，也不让退出码变成 2
+    assert [row["url"] for row in report["sources"]] == [ready] and report["selected_events"] == 1
+    assert read_json(paused_path)["status"] == "retryable"
     assert {r["retry_stage"] for r in report["paused_retries"]} == {"scrape", "processing"}
     # 暂停小时重试只是通知，每日任务继续抓取，不进审查清单
     assert latest_record(tmp_path, "review_queue", "failure_retry") == []

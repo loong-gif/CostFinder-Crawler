@@ -1,11 +1,15 @@
 # 决策模型
 
 需要按含义下的判断交给 StartLux Decision 27B AutoThink，不写关键词正则。例如：这段文字是什么 offer、这个名称是不是服务名、这个页面是促销页还是文章、这个价格是不是促销价。
-模型经 Bamboo Relay 调用：`POST https://api.bamboonode.dev/v1/decisions`，密钥是 `.env` 中的 `BAMBOO_API_KEY`。监控主机部署时必须带上这个密钥，见 `scripts/deploy_monitor_price_sync.py` 的 `REQUIRED_KEYS`。
+模型经 Bamboo Relay 调用：`POST https://api.bamboonode.dev/v1/decisions`，密钥是 `.env` 中的 `BAMBOO_API_KEY`。
+StartLux 请求失败（网络异常、HTTP 错误、回答不完整）时，同一进程之后的请求改由 Gemini Decision 1 回答：
+`POST https://generativelanguage.googleapis.com/v1beta/decisions`，模型 `gemini-decision-1`，密钥 `GEMINI_API_KEY`。
+两者的问题（`noul`、`choice`、`criteria`）与回答字段相同；切换时运行输出一行 `decision_model_fallback`。Gemini 也失败时命令终止。
+监控主机部署时必须带上这两个密钥，见 `scripts/deploy_monitor_price_sync.py` 的 `REQUIRED_KEYS`。
 
 ## 用法
 
-- `utils/decision_model.py`：客户端。`ask(状态文本, {问题名: 问题})` 把同一状态文本的问题合成请求，每次请求最多 40 个问题；回答按（模型、状态文本、问题）缓存在状态库的 `decisions` 表，同一内容重复处理时判断不变，也不再请求。测试缓存放在已忽略的 `outputs/test_decision_cache`，跨运行保留（`tests/conftest.py`）。
+- `utils/decision_model.py`：客户端。`ask(状态文本, {问题名: 问题})` 把同一状态文本的问题合成请求，每次请求最多 40 个问题；回答按（模型、状态文本、问题）缓存在状态库的 `decisions` 表，两个模型的缓存都会读取、StartLux 的优先，同一内容重复处理时判断不变，也不再请求。测试缓存放在已忽略的 `outputs/test_decision_cache`，跨运行保留（`tests/conftest.py`）。
 - 问题有两种：`choice` 在给定选项中选一个，每个选项写明含义；`noul` 回答"是"的概率，判断阈值为 0.5。模型只返回概率，不返回理由。
 - 问题只在下列模块定义，调用方不自己写问题：
 

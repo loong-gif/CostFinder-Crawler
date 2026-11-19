@@ -1,4 +1,5 @@
 import os
+import threading
 import uuid
 
 from utils import decision_model
@@ -27,6 +28,21 @@ def test_questions_are_answered_by_the_model_and_cached():
     cached_answers = decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED})
     assert cached_answers == answers
     assert _stored() == before + 2
+
+
+def test_failed_startlux_falls_back_to_gemini_for_the_rest_of_the_process(monkeypatch):
+    # StartLux 地址换成真实返回 404 的路径：请求失败后由 Gemini Decision 1 回答，回答按 Gemini 的键缓存
+    monkeypatch.setattr(decision_model, "URL", "https://api.bamboonode.dev/v1/decisions-missing")
+    monkeypatch.setattr(decision_model, "_STARTLUX_DOWN", threading.Event())
+    state = f"{STATE} Order #{uuid.uuid4().hex[:8]}."
+    answers = decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED})
+    assert answers["queue"]["choice"] == "replacements" and answers["damaged"]["noul"] > 0.9
+    assert decision_model._STARTLUX_DOWN.is_set()
+    with transaction(os.environ["COSTFINDER_DECISION_STATE"]) as db:
+        row = db.execute("select model from decisions where key = ?",
+                         (decision_model._key(state, DAMAGED, decision_model.FALLBACK_MODEL),)).fetchone()
+    assert row["model"] == decision_model.FALLBACK_MODEL
+    assert decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED}) == answers
 
 
 def test_states_are_asked_in_parallel_in_order():
