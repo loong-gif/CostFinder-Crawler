@@ -1,7 +1,4 @@
-"""促销标题取自来源页面：<title> → og:title → 第一个 <h1>，原文不加工；通用标题跳过。
-
-抓取层结果（Firecrawl data）里没有可用标题时，由 utils.ego_browser.fetch_page_title 经 ego-lite 渲染页面取值。
-"""
+# 标题原文不加工；抓取层结果里没有可用标题时，由 utils.ego_browser.fetch_page_title 经 ego-lite 渲染页面取值
 from __future__ import annotations
 
 import re

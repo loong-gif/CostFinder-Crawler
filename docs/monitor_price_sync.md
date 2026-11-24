@@ -53,9 +53,8 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
 - Firecrawl 抓不到的页面（`error`，约 3%）由本项目的抓取（fastMode 失败时改用 ego-lite）每 7 天处理一次
   （`change_type=firecrawl_unreachable`）。
 - 另外抓取已过 `campaign_end_date` 仍 active 的促销来源与到复查时间的移出来源；抓取阶段暂停的来源每天抓一次
-  （站点失败按天计数）。已处理过的页面只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）：
-  处理阶段暂停的来源、数据质量复查过的来源（审核每天重新请求不算），页面没变时重新渲染、抽取得到的是同一个结果。
-  这些抓取只留证据，由各自的规则入队。
+  （站点失败按天计数）。数据质量复查过的来源只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）。
+  处理阶段暂停的来源由小时重试负责重新抓取（见下文）。这些抓取只留证据，由各自的规则入队。
 - 已知限制：Firecrawl 比较的是正文。同名图片换了内容（正文里图片地址不变）不算变化。
 - 每次运行结束，`run-task --notify`（见 [`monitor_run_records.md`](monitor_run_records.md)）以「小扣」机器人（`FEISHU_APP_ID`）私信
   `FEISHU_NOTIFY_OPEN_ID`：Firecrawl 检查结果、抓取、事件、待执行 SQL、自动处理（见下文「自动处理」）和失败页面；
@@ -78,10 +77,13 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 `data_quality_snapshot`、`data_quality_plan`、`data_quality_report` 记录，`quality --snapshot-record <ID>` 可重放；
 只读审计并定向重抓到期、缺权益和超过七天未成功核验的来源，不带 `--apply`，也共享 `.monitor.lock`。
 同一来源的抓取和浏览器/提取分别累计连续失败，达到 **3 轮**后暂停该阶段的
-小时重试，事件保持 `retryable`，不进入审查清单；小时重试不选入处理阶段暂停的事件，它们不出现在小时重试的报告里，也不影响退出码。
-每日主任务每天把暂停的页面加入抓取，自动续跑。
+小时重试，事件保持 `retryable`，不进入审查清单。处理阶段暂停的来源由小时重试每 24 小时重新抓取一次（含渲染），
+每轮最多 `--paused-retry-limit`（默认 12）个、最久未抓的优先（`utils/monitor_event_queue.retry_failed_scrape_urls`）；
+抓到新正文的来源在同一轮重新处理，没抓到的不出现在小时重试的报告里，也不影响退出码。
 抓取一轮内的两个 HTTP 尝试只算一轮失败；重启程序或新事件不会绕过来源上限。成功抓取后清除抓取计数；
-暂停的提取阶段在主任务取得该页新正文后重新核验，提取成功后清零。
+暂停的提取阶段取得该页新正文后重新核验，提取成功后清零。同一页面内容（正文与截图摘要相同）在第二次机会之后
+仍得到同样的内容类拒绝原因（`CONTENT_REJECTIONS`）时，事件记为 `excluded`、离开暂停清单，页面变化时重新处理。
+不在监控配置里的来源从重试记录清除，未完成事件记为 `superseded`（`superseded_reason=source_not_monitored`）。
 某一阶段成功不会清空其他阶段的失败计数。
 
 事件状态由 `utils/monitor_review_policy.py` 决定，只有证据无法判定的情形进入审查清单（`review_queue` 记录）：
@@ -129,8 +131,7 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 
 ### 状态文件
 
-服务器 `state` 下的工作文件（记录见上节 `documents`），可用 `scripts/export_monitor_price_sync.py` 导出到项目
-`output/monitor_price_sync/server_state`：
+服务器 `state` 下的工作文件（记录见上节 `documents`）：
 
 | 文件 | 含义 |
 | --- | --- |

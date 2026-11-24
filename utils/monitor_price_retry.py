@@ -1,4 +1,3 @@
-"""Bound hourly retries per source, using durable files under the monitor lock."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -81,6 +80,14 @@ class RetryLimits:
                                "first_failed_at": min(pair[0] for pair in remaining).isoformat(),
                                "last_failed_at": when.isoformat()}
         self.state["scrape"] = states
+        self.save()
+
+    def prune(self, configured):
+        """删除不在监控配置里的来源的处理与抓取记录：没有任务会再抓取它们。"""
+        keep = {normalize_source_url(url) for url in configured}
+        for stage in STAGES:
+            self.state[stage] = {key: value for key, value in self.state[stage].items()
+                                 if normalize_source_url(value["url"]) in keep}
         self.save()
 
     def paused_sources(self):

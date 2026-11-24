@@ -1,4 +1,3 @@
-"""Supabase helpers for promo_offer_items."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -21,6 +20,15 @@ _BLANKET_OFFER_RE = re.compile(
 # The AGENTS.md batch check, verbatim; usable as a Python regex and inside SQL `~*`.
 AGENTS_BLANKET_PATTERN = r"all services|any service|all products|all treatments|gift card|skin ?care products"
 AGENTS_BLANKET_RE = re.compile(AGENTS_BLANKET_PATTERN, re.IGNORECASE)
+# AGENTS.md 的 blanket 检查 SQL；各写入器在其后追加条件，只检查本批写入的 offer（存量的有意保留行由 batch-gate 登记）
+BLANKET_CHECK_SQL = f"""
+select m.id, m.offer_raw_text, i.item_name
+from public.promo_offer_master m
+join public.promo_offer_items i on i.offer_id = m.id
+where m.is_active
+  and i.service_id is not null
+  and m.offer_raw_text ~* '({AGENTS_BLANKET_PATTERN})'
+"""
 
 
 def is_blanket_offer_text(text: str) -> bool:

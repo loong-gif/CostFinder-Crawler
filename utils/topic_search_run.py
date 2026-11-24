@@ -1,13 +1,10 @@
-"""运行一次主题搜索并写出结果目录：topic-search 命令与 scheduled-discovery 的主题批次共用。
-
-out_dir 中的文件：
-  hits.json             全部搜索命中（query、url、title、description）
-  lookups.json          没对上诊所的站点在 Google Maps 补查到的地点（"<域名主体> <补查城市>, <州>"）
-  register_places.json  对上目标城市诊所的地点：register-businesses 的输入
-  seeds.json            每个站点的网站与促销类命中页：discover-pages --seeds 的输入
-  report.json           搜索精度（诊所命中率、外地与未匹配站点）
-同一 out_dir 再次运行时复用 hits.json 与 lookups.json，不重复搜索与补查。
-"""
+# out_dir 中的文件：
+#   hits.json             全部搜索命中（query、url、title、description）
+#   lookups.json          没对上诊所的站点在 Google Maps 补查到的地点（"<域名主体> <补查城市>, <州>"）
+#   register_places.json  对上目标城市诊所的地点：register-businesses 的输入
+#   seeds.json            每个站点的网站与促销类命中页：discover-pages --seeds 的输入
+#   report.json           搜索精度（诊所命中率、外地与未匹配站点）
+# 同一 out_dir 再次运行时复用 hits.json 与 lookups.json，不重复搜索与补查。
 from __future__ import annotations
 
 import argparse

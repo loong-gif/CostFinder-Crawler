@@ -1,4 +1,3 @@
-"""Supabase read/write helpers for clinic_services."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -49,29 +48,6 @@ def fetch_service_row_by_enum(
         limit=1,
     )
     return rows[0] if rows else None
-
-
-def seed_skeleton(
-    client: SupabaseRestClient,
-    business_id: int,
-    service_name: str,
-) -> Dict[str, Any]:
-    canonical_name = service_name_enum_hint(service_name)
-    if canonical_name is None:
-        raise ValueError("unsupported clinic service enum")
-    existing = fetch_service_row(client, business_id, canonical_name)
-    if existing:
-        return existing
-    inserted = client.insert_rows(
-        TABLE,
-        [
-            {
-                "business_id": business_id,
-                "service_name": canonical_name,
-            }
-        ],
-    )
-    return inserted[0]
 
 
 def _decimal_to_api(value: Optional[Decimal]) -> Optional[float]:

@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
-from utils.offer_stage_spec import BLANKET_CHECK_SQL, MASTER_COLUMNS, PROMOTIONS, SOURCE_SPEC
+from utils.offer_stage_spec import MASTER_COLUMNS, PROMOTIONS, SOURCE_SPEC
 from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
+from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 from utils.sql_checks import raise_if as _raise_if
 
 

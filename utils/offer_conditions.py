@@ -1,4 +1,3 @@
-"""offer 条件：从卡片原文取条件句，校验 LLM 给出的条件与来源证据。"""
 from __future__ import annotations
 
 import re
@@ -29,6 +28,8 @@ def _normalize_text(value: Any) -> str:
     text = unicodedata.normalize("NFKC", text).casefold()
     text = text.replace("–", "-").replace("—", "-")
     text = re.sub(r"[^\w$%./+-]+", " ", text).strip()
+    # 标点前的空白不属于页面文字（句号单独占一行时会产生）
+    text = re.sub(r"\s+(?=[.,;:!?)])", "", text)
     return re.sub(r"\s*-\s*", "-", text)
 
 
@@ -100,9 +101,8 @@ def sanitize_conditions(
         if not evidence:
             issues.append(OfferEvidenceIssue(f"{field}.evidence", "missing_evidence", raw.get("evidence")))
             continue
-        # 只写新客或会员限制的条件与布尔字段重复
+        # 只写新客或会员限制的条件与布尔字段重复，直接丢弃该条件
         if only_customer_flag(requirement):
-            issues.append(OfferEvidenceIssue(f"{field}.requirement", "duplicates_boolean_field", requirement))
             continue
         if not normalized_source or _normalize_text(evidence) not in normalized_source:
             issues.append(OfferEvidenceIssue(f"{field}.evidence", "not_supported_by_source", evidence))

@@ -203,7 +203,7 @@ def offer_statements(renderer):
                f"else 'n:' || lower(btrim(coalesce(i.item_name, ''))) end having count(*) > 1)", "duplicate_service"),
         _raise(f"exists (select 1 from {source} and {active} and exists (select 1 from public.clinic_promotions p "
                f"where p.promotion_id = m.promotion_id and (not coalesce(p.is_active, false) "
-               f"or (p.campaign_end_date is not null and p.campaign_end_date::date < current_date))))",
+               f"or (p.campaign_end_date is not null and p.campaign_end_date::date < public.fn_campaign_today()))))",
                "inactive_promotion"),
     ]
 

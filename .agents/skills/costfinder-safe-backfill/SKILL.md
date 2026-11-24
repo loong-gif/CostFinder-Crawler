@@ -7,7 +7,7 @@ description: Use when planning or applying a CostFinder bulk repair, historical 
 
 让批量修复可审核、可跳过冲突，并且不会在执行期间被持续写入链路重新污染。
 
-数据语义和验收门禁遵循 [`costfinder-offer-quality`](../costfinder-offer-quality/SKILL.md)。若只是一次性诊断或单域修复，同时遵守 [`costfinder-architecture`](../../../.cursor/skills/costfinder-architecture/SKILL.md) 的脚本放置约定。
+数据语义和验收门禁遵循 [`costfinder-offer-quality`](../costfinder-offer-quality/SKILL.md)。
 
 ## 先判断缺陷是否仍在产生
 
@@ -34,7 +34,7 @@ description: Use when planning or applying a CostFinder bulk repair, historical 
 
 冲突记录跳过并写入 apply 结果，不自动重跑、不覆盖人工值。保留字段已有的状态语义，例如 `NULL` 表示未可靠处理、空数组表示已确认没有内容。
 
-Schema 或长期业务不变量用正式迁移；可复用运维流程可以保留脚本；真正一次性的脚本放 `one-off/`。不要为了回滚想象、兼容未发生的格式或一次性计数增加框架。
+Schema 或长期业务不变量用正式迁移；可复用运维流程可以保留脚本；新脚本必须接入 `scripts/promo_pipeline.py` 的 `COMMANDS`（pre-commit 禁止 `one-off/`）。不要为了回滚想象、兼容未发生的格式或一次性计数增加框架。
 
 ## 验收与停止条件
 

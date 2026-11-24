@@ -1,4 +1,3 @@
-"""Pure scheduling rules: due selection, tier adaptation and monitor bucket building."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta

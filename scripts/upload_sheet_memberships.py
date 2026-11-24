@@ -1,9 +1,5 @@
-"""把上传表 clinic_memberships 工作表中的会员行经渲染核验后写入数据库：
-
-  plan --xlsx F [--snapshot F]     读取只读快照（未给出时自动执行 read.sql 生成 snapshot.json），筛选可写入的行，
-                                   自动完成渲染核验（分片、ego-lite 渲染、可见性清单），写 plan.json（entries 与 rejected 及原因）
-  apply-sql --plan F [--batch-size N]   核对同目录可见性清单后渲染 apply_01.sql ...（每批一个 DO 块），经 MCP 执行
-"""
+# plan 自动完成渲染核验（分片、ego-lite 渲染、可见性清单），plan.json 含 entries 与 rejected 及原因；
+# apply-sql 先核对同目录可见性清单。
 from __future__ import annotations
 
 import argparse
@@ -22,7 +18,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "upload_sheet_memberships"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="把上传表 clinic_memberships 工作表中的会员行经渲染核验后写入数据库（plan 生成计划，apply-sql 渲染 apply_NN.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     plan_parser = sub.add_parser("plan")
     plan_parser.add_argument("--snapshot", type=Path)

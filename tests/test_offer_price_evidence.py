@@ -138,3 +138,15 @@ def test_per_unit_pair_with_member_price_is_explicit_price_evidence():
         "discount_amount": 2.5,
         "discount_percent": 18.52,
     }
+
+
+def test_you_save_with_colon_is_discount_amount_evidence():
+    evidence = extract_price_evidence("Your Price: $700 | You Save: $475")
+
+    assert evidence["discount_amount"] == 475.0
+
+
+def test_saving_you_amount_is_discount_amount_evidence():
+    evidence = extract_price_evidence("$530 ($730 value) , saving you $200!")
+
+    assert evidence["discount_amount"] == 200.0

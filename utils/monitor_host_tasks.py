@@ -1,7 +1,4 @@
-"""监控主机上由部署注册的 Windows 计划任务。
-
-主机的终端防护会结束带 -EncodedCommand 的 PowerShell：任务里的 PowerShell 命令以明文 -Command 传入，命令内只用单引号。
-"""
+# 主机的终端防护会结束带 -EncodedCommand 的 PowerShell：任务里的 PowerShell 命令以明文 -Command 传入，命令内只用单引号
 from __future__ import annotations
 
 import base64

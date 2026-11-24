@@ -1,8 +1,5 @@
-"""让本机直接调用监控服务器上的 Firecrawl、Google Maps scraper 与 OCR 服务。
-
-在服务器上执行的 PowerShell：防火墙只放行本次 ssh 会话的来源 IP（与原有内网网段）访问三个服务端口，
-scraper 改为监听所有网卡，OCR 服务未运行时启动。IP 变化后重新执行即可，规则按名称整条替换。
-"""
+# 在服务器上执行的 PowerShell：防火墙只放行本次 ssh 会话的来源 IP（与原有内网网段）访问三个服务端口，
+# scraper 改为监听所有网卡，OCR 服务未运行时启动。IP 变化后重新执行即可，规则按名称整条替换。
 from __future__ import annotations
 
 from utils.service_endpoints import PORTS

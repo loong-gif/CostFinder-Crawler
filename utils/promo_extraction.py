@@ -1,8 +1,3 @@
-"""Promotion extraction core: LLM payload validation, evidence checks and item merging.
-
-Moved out of scripts/extract_clinic_promotions_from_scrape_raw.py unchanged so that other scripts can
-import it without importing a command-line script.
-"""
 from __future__ import annotations
 
 from datetime import date
@@ -126,10 +121,6 @@ def _normalized_evidence_text(value: Any) -> str:
         " ",
         str(value or "").replace("\u2013", "-").replace("\u2014", "-"),
     ).strip().casefold()
-
-def _text_is_verbatim_evidence(value: Any, evidence: str) -> bool:
-    needle = _normalized_evidence_text(value)
-    return bool(needle and needle in _normalized_evidence_text(evidence))
 
 def _restore_strikethrough(title: str, segments: list[str], evidence: str) -> list[str]:
     """按原文顺序对齐一个优惠的片段：从标题位置起依次查找每个片段，所在原文行恰为 ~~原价~~ 时整行取原文。
@@ -258,7 +249,6 @@ def merge_promotion_items(
     items: Sequence[dict[str, Any]],
     evidence: str,
     *,
-    webpage_title: str | None = None,
     source_url: str | None = None,
 ) -> dict[str, Any]:
     """Validate each extracted promotion, then merge a page into one lossless row.
@@ -266,8 +256,8 @@ def merge_promotion_items(
     Input objects are deep-copied.  The merge deliberately includes each promotion
     title next to its source segments so multiple offers on one page remain
     distinguishable in the single page-anchored ``clinic_promotions`` record.
-    When supplied, ``webpage_title`` is the row title: the extracted titles stay
-    in ``promotion_content`` as offer-level evidence.
+    The extracted titles stay in ``promotion_content`` as offer-level evidence; the
+    row's ``promotion_title`` is the page ``<title>``, set by the caller.
     """
     accepted: list[dict[str, Any]] = []
     for original in copy.deepcopy(list(items)):
@@ -304,7 +294,6 @@ def merge_promotion_items(
     if not accepted:
         raise ValueError("no validated promotions")
 
-    titles = _unique_text(item.get("promotion_title") for item in accepted)
     blocks = [[item.get("promotion_title"), *(item.get("promotion_content") or [])] for item in accepted]
     content = merge_content_blocks(blocks)
     campaign_start_date = _consensus_date(accepted, "campaign_start_date")
@@ -319,9 +308,7 @@ def merge_promotion_items(
     url_date_range = campaign_date_range_from_url(source_url or "")
     if campaign_start_date is None and campaign_end_date is None and url_date_range:
         campaign_start_date, campaign_end_date = url_date_range
-    resolved_webpage_title = str(webpage_title or "").strip()
     return {
-        "promotion_title": resolved_webpage_title or " / ".join(titles),
         "promotion_content": content,
         "promotion_blocks": blocks,
         "campaign_start_date": campaign_start_date,

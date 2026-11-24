@@ -1,8 +1,5 @@
-"""项目交给决策模型（utils/decision_model.py）的问题，只在这里定义。
-
-offer 的问题共用同一段状态文本，offer 原文与所在卡片写在问题里：同一条 offer 在 offers 阶段、监控、修复与审计中
-问到的是同一个问题，判断一致且只请求一次；一个页面的全部问题合成一次请求。
-"""
+# offer 的问题共用同一段状态文本，offer 原文与所在卡片写在问题里：同一条 offer 在 offers 阶段、监控、修复与审计中
+# 问到的是同一个问题，判断一致且只请求一次；一个页面的全部问题合成一次请求。
 from __future__ import annotations
 
 import json

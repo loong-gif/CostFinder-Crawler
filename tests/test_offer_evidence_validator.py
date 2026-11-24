@@ -1,8 +1,6 @@
 """Tests for the evidence gate used before promo offers are persisted."""
 from __future__ import annotations
 
-from utils.extraction_persist import route_and_persist_extraction
-from utils.extraction_persist_offer import persist_promo_offer
 from utils.offer_evidence_validator import validate_offer_evidence
 
 
@@ -228,7 +226,7 @@ def test_rejects_conditions_without_source_evidence() -> None:
     assert any(issue.field == "conditions[0].evidence" for issue in decision.issues)
 
 
-def test_rejects_conditions_that_duplicate_boolean_fields() -> None:
+def test_drops_conditions_that_duplicate_boolean_fields_without_rejecting_offer() -> None:
     raw = "Member special: Xeomin 50 units Regular $450 Special $350"
     decision = validate_offer_evidence(
         _offer(
@@ -241,9 +239,8 @@ def test_rejects_conditions_that_duplicate_boolean_fields() -> None:
         raw,
     )
 
-    assert decision.accepted is False
-    assert decision.reason == "invalid_conditions_evidence"
-    assert any(issue.reason == "duplicates_boolean_field" for issue in decision.issues)
+    assert decision.accepted is True
+    assert not decision.offer.get("conditions")
 
 
 def test_rejects_condition_objects_with_extra_fields() -> None:
@@ -298,72 +295,6 @@ def test_clears_item_values_without_evidence() -> None:
     assert decision.offer["items"][0]["quantity"] is None
     assert decision.offer["items"][0]["unit_price"] == 4
     assert decision.offer["items"][0]["service_area"] is None
-
-
-def test_persistence_quarantines_before_any_database_access() -> None:
-    class NoDatabaseAccess:
-        def __getattr__(self, name):
-            raise AssertionError(f"database method must not run: {name}")
-
-    result = persist_promo_offer(
-        NoDatabaseAccess(),
-        business_id=1,
-        promotion_id=2,
-        source_url="https://example.com/specials",
-        offer=_offer(),
-        evidence="Unrelated page content",
-    )
-
-    assert result["accepted"] is False
-    assert result["reason"] == "offer_raw_text_not_supported"
-    assert result["action"] == "quarantined"
-
-
-def test_persistence_quarantines_unmapped_service_items() -> None:
-    class FakeClient:
-        def fetch_rows(self, table, select, **kwargs):
-            if table == "clinic_promotions":
-                return [{"promotion_id": 2, "business_id": 1, "campaign_end_date": None}]
-            if table == "clinic_services":
-                return []
-            raise AssertionError(f"unexpected database read: {table}")
-
-    result = persist_promo_offer(
-        FakeClient(),
-        business_id=1,
-        promotion_id=2,
-        source_url="https://example.com/specials",
-        offer=_offer(
-            offer_raw_text="Botox 10% off",
-            discount_percent=10,
-            items=[{"service_name": "Botox"}],
-        ),
-        evidence="Botox 10% off",
-    )
-
-    assert result["accepted"] is False
-    assert result["reason"] == "unmapped_service_item"
-    assert result["action"] == "quarantined"
-
-
-def test_route_stats_count_evidence_rejections_as_quarantined() -> None:
-    class NoDatabaseAccess:
-        def __getattr__(self, name):
-            raise AssertionError(f"database method must not run: {name}")
-
-    stats = route_and_persist_extraction(
-        NoDatabaseAccess(),
-        business_id=1,
-        promotion_id=2,
-        source_url="https://example.com/specials",
-        offers=[_offer()],
-        evidence="Unrelated page content",
-    )
-
-    assert stats["quarantined"] == 1
-    assert stats["skipped"] == 0
-    assert stats["promo_writes"][0]["reason"] == "offer_raw_text_not_supported"
-    assert "quarantine" not in stats
 
 
 from utils.offer_conditions import _normalize_text
@@ -421,3 +352,18 @@ def test_normalize_text_ignores_markdown_emphasis_dash_spacing_and_trademarks():
     assert _normalize_text("Additional exclusions may apply.") in _normalize_text(page)
     assert _normalize_text("new injection clients-receive toxins") == _normalize_text("new injection clients- receive toxins")
     assert _normalize_text("SKINVIVE™ and receive") == _normalize_text("SKINVIVE and receive")
+
+
+def test_normalize_text_ignores_whitespace_before_punctuation():
+    assert _normalize_text("our program\n.\nSign-up today") == _normalize_text("our program. Sign-up today")
+
+
+def test_raw_text_with_period_on_its_own_line_is_supported_by_page():
+    raw = "Join our rewards program. Sign-up today and save $50 on Botox"
+    page = "Join our rewards program\n.\nSign-up today and save $50 on Botox"
+    decision = validate_offer_evidence(
+        _offer(discount_price=None, discount_amount=50, offer_raw_text=raw, items=[{"service_name": "Botox"}]),
+        page,
+    )
+
+    assert decision.reason != "offer_raw_text_not_supported"

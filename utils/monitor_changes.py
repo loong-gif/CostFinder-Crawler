@@ -1,18 +1,17 @@
-"""页面变化由自托管 Firecrawl 的 /v2/monitor 判定（utils/firecrawl_monitor.py），本模块把检查结果变成要抓取的页面。
-
-状态文件 <state>/firecrawl_monitors.json：
-- buckets：桶名 -> {monitor_id, kind, urls}。桶的划分以它为准，URL 不会换桶（换桶会让 Firecrawl 失去基线）。
-- collected_through：监控 ID -> 已读取到的最后一次检查的结束时间。
-- pages：URL -> {status, checked_at, last_success_at, last_change, captured_change, last_unreachable_capture_at}。
-
-规则：
-- Firecrawl 判定为有意义的变化（judgment.meaningful，判定缺失按有意义处理）的页面抓取一次并入队处理；
-  抓取失败的页面下一轮仍在清单里，抓取成功后记下已处理的检查。
-- 第一次出现（new）只建立基线：页面进入队列时已由发现流程抽取过。
-- Firecrawl 抓不到（error）的页面由本项目的抓取（Firecrawl fastMode 失败时改用 ego-lite）每 UNREACHABLE_DAYS 天处理一次。
-- 已处理过的页面（处理失败暂停的事件、数据质量复查）只在 Firecrawl 判定上次处理之后有意义的变化、或距上次处理满
-  UNREACHABLE_DAYS 天时再处理（due_again）：页面没变时重新渲染、抽取得到的是同一个结果。
-"""
+# 页面变化由自托管 Firecrawl 的 /v2/monitor 判定（utils/firecrawl_monitor.py）。
+#
+# 状态文件 <state>/firecrawl_monitors.json：
+# - buckets：桶名 -> {monitor_id, kind, urls}。桶的划分以它为准，URL 不会换桶（换桶会让 Firecrawl 失去基线）。
+# - collected_through：监控 ID -> 已读取到的最后一次检查的结束时间。
+# - pages：URL -> {status, checked_at, last_success_at, last_change, captured_change, last_unreachable_capture_at}。
+#
+# 规则：
+# - Firecrawl 判定为有意义的变化（judgment.meaningful，判定缺失按有意义处理）的页面抓取一次并入队处理；
+#   抓取失败的页面下一轮仍在清单里，抓取成功后记下已处理的检查。
+# - 第一次出现（new）只建立基线：页面进入队列时已由发现流程抽取过。
+# - Firecrawl 抓不到（error）的页面由本项目的抓取（Firecrawl fastMode 失败时改用 ego-lite）每 UNREACHABLE_DAYS 天处理一次。
+# - 已处理过的页面（处理失败暂停的事件、数据质量复查）只在 Firecrawl 判定上次处理之后有意义的变化、或距上次处理满
+#   UNREACHABLE_DAYS 天时再处理（due_again）：页面没变时重新渲染、抽取得到的是同一个结果。
 from __future__ import annotations
 
 import fcntl

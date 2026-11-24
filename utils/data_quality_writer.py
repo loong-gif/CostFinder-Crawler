@@ -1,4 +1,4 @@
-"""数据质量修复：把冻结的补丁渲染为每个业务一个 DO 块（pending SQL），CAS 核对与写后核对都在 SQL 中；Python 不写库。"""
+# 数据质量修复：把冻结的补丁渲染为每个业务一个 DO 块（pending SQL），CAS 核对与写后核对都在 SQL 中；Python 不写库。
 from __future__ import annotations
 
 from copy import deepcopy
@@ -6,9 +6,9 @@ from datetime import datetime
 from pathlib import Path
 
 from utils.data_quality_evidence import TABLES, _protected
-from utils.monitor_price_writer_plan import BLANKET_CHECK_SQL
 from utils.pending_sql import write_pending
 from utils.pipeline_db import do_block, literal, plan_digest
+from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 from utils.sql_checks import (
     id_array, jsonb_literal, raise_if, row_matches, sql_value, versions_differ, write_value,
 )

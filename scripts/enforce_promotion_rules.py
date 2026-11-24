@@ -1,9 +1,3 @@
-"""按入库规则复查存量 active 促销，违规行改为 inactive：
-
-  plan [--snapshot F]  读取只读快照（未给出时自动执行 read.sql 生成 snapshot.json），
-                       列出违反 active 规则的促销及原因，写 plan.json
-  apply-sql --plan F   渲染 apply.sql（单个 DO 块），经 MCP 执行
-"""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +13,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "enforce_promotion_rules"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="按入库规则复查存量 active 促销，违规行改为 inactive（plan 生成计划，apply-sql 渲染 apply.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     sub.add_parser("plan").add_argument("--snapshot", type=Path)
     sub.add_parser("apply-sql").add_argument("--plan", type=Path, required=True)

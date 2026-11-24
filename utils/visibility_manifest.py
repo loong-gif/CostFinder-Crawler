@@ -1,7 +1,4 @@
-"""extract-pages 的可见性清单：计划中每页抽出的内容行交给 ego-lite 深度渲染核验，按渲染后可见文本逐行判定。
-
-清单格式即 rendered_visibility_gate 读取的 {url: {status, claimResults: [{recordType, claim, status}]}}。
-"""
+# 清单格式即 rendered_visibility_gate 读取的 {url: {status, claimResults: [{recordType, claim, status}]}}
 from __future__ import annotations
 
 import json

@@ -12,7 +12,7 @@ description: 当需要把新商家、新发现的促销页、会员页从发现�
 - 数据库读写全部经 Supabase MCP（`execute_sql`，项目 `kdlpkjzcnbkjcvwsvlwn`）。Python 不连库、不使用 `DB_URL`，直接写库路径会被 `utils/pipeline_run.py` 拒绝。
 - 写库命令两步：`plan` 自动写 read.sql 并用 Supabase CLI（`--linked`）执行得到同目录 `snapshot.json`，据此生成 plan.json（`--snapshot` 重放已有快照）→ `apply-sql --plan plan.json` 生成 apply.sql → 用 MCP 执行（单个 DO 块，失败整体回滚）。
 - 不新增表和列；硬约束放在数据库触发器、函数、约束与索引中（`supabase/migrations/20261103043251_promotion_identity_guards.sql`）。
-- 未确认项直接进入 ego-lite 渲染核验，不向用户询问是否核验（见记忆 `render-verify-unconfirmed-pages`）。
+- 未确认项直接进入 ego-lite 渲染核验，不向用户询问是否核验。
 - 抓取使用自托管 Firecrawl（`FIRECRAWL_SELF_HOSTED_API_URL`）。每个批次通过 `COSTFINDER_RAW_DIR` 隔离原始抓取文件。
 
 ## 步骤
@@ -51,7 +51,7 @@ description: 当需要把新商家、新发现的促销页、会员页从发现�
 每批写入后运行 `batch-gate` 与 AGENTS.md 的 blanket-offer SQL，结果必须为零行，或把保留行记录在批次结果里。监控队列由 `clinic_promotions` / `clinic_memberships` 的 source_url 动态生成，写入数据库的 add 页面下次监控运行时自动入队，不需要维护 URL 清单。
 
 ## 维护命令
-- `recrawl-sources`：已有促销/会员重新抓取。`recrawl-sources --promotion-id N --plan-id N --business-id N` 自动读取快照并写运行目录的 decisions.json（`--business-id` 选该商家全部 active 促销与全部会员），再 `COSTFINDER_RAW_DIR=<目录>/raw crawl --decisions <目录>/decisions.json`，之后按第 4、5 步执行。`extract-offers` 对原文互相包含的旧 offer 唯一匹配时沿用其 ID，同一候选包含的多条旧 offer 保留最长者、其余停用。
+- `recrawl-sources`：已有促销/会员重新抓取。`recrawl-sources --promotion-id N --plan-id N --business-id N` 自动读取快照并写运行目录的 decisions.json（`--business-id` 选该商家全部 active 促销与全部会员），再 `COSTFINDER_RAW_DIR=<目录>/raw crawl --decisions <目录>/decisions.json`，之后按第 4、5 步执行；已有 offer 的来源用 `extract-offers plan --promotion-id N --plan-id N` 重新抽取。`extract-offers` 对原文互相包含的旧 offer 唯一匹配时沿用其 ID，同一候选包含的多条旧 offer 保留最长者、其余停用。
 - `read-snapshot <read.sql>`：用 Supabase CLI 只读执行 read.sql，写同目录 snapshot.json。
 - `merge-promotions`：按两步合并重复促销与 hub 子页面。
 - `enforce-promotion-rules`：按两步停用违反写入规则的现有启用促销；`plan --deactivate <promotion_id> <原因>`（可重复）只停用人工确认的促销，下游 offer 由触发器一并停用。
@@ -60,4 +60,4 @@ description: 当需要把新商家、新发现的促销页、会员页从发现�
 - `delete-offer-shells`：按两步删除没有 item、没有用户引用的停用 offer（门禁 I）。
 - `deactivate-expired`：生成停用过期促销的 apply.sql。
 - `monitor`、`quality`：已有促销的复查与数据质量审计；监控主机上运行时只把待执行 SQL 写入 `state/pending_sql/`。
-- `pending-sql`：自动从监控主机拉回并列出待执行的 SQL 文件；用 MCP 执行后 `--mark-applied` 在本地与监控主机上同时标记为已执行。
+- `pending-sql`：从监控主机拉回并列出待执行的 SQL 文件；`--apply` 经 MCP 逐个执行并标记，本机 launchd 每 5 分钟自动运行 `pending-sql --apply`（`config/launchd/com.costfinder.pending-sql-apply.plist`）；`--mark-applied` 在本地与监控主机上同时标记为已执行。

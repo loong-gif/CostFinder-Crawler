@@ -10,7 +10,7 @@ SERVICE_NAMES = ['Botox', 'Dermal Filler', 'Others']
 
 def image_offer():
     return {**_offer(),'terms_complete':True,'evidence_regions':[0],
-            'campaign_start_date':None,'campaign_end_date':None,'campaign_title':None}
+            'campaign_start_date':None,'campaign_end_date':None}
 
 
 def reads(offer):

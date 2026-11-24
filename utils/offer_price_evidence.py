@@ -1,14 +1,10 @@
-"""Conservative, text-backed validation for promo offer price fields.
-
-The planner never infers a discount from an unlabelled single price.  A field is
-cleared only when ``offer_raw_text`` explicitly identifies a contradictory
-price, discount amount, or discount percentage.
-"""
+# 不从没有标签的单个价格推断折扣；只有 offer_raw_text 明确写出相矛盾的价格、折扣金额或折扣百分比时才清除字段。
 from __future__ import annotations
 
 import re
 from typing import Any, Dict, Mapping, Optional
 
+from utils.offer_price_normalize import parse_price as _number
 
 _NUMBER = r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?!\d|,\d)"
 _REGULAR_TO_SALE = re.compile(
@@ -29,9 +25,10 @@ _LABELLED_PRICE = {
     ),
 }
 _AMOUNT = re.compile(
-    rf"save\s*\$\s*{_NUMBER}\b|"
+    rf"save\s*:?\s*\$\s*{_NUMBER}\b|"
     rf"\$\s*{_NUMBER}\s*(?:off|discount)\b|"
     rf"savings\s+of\s*\$\s*{_NUMBER}\b|"
+    rf"saving\s+you\s*\$\s*{_NUMBER}\b|"
     rf"\$\s*{_NUMBER}\s*(?:saving|rebate)\b|"
     rf"(?:save\s*)?{_NUMBER}\s*(?:dollars?|bucks?)\s*off\b",
     re.IGNORECASE,
@@ -43,15 +40,6 @@ _PER_UNIT_PAIR = re.compile(
     rf"(?:regular(?:ly)?|reg\.?|non[-\s]?members?)\D{{0,30}}?\$?\s*{_NUMBER}\s*(?:/|per)\s*(?:u(?:nit)?s?)\b",
     re.IGNORECASE | re.DOTALL,
 )
-
-
-def _number(value: Any) -> Optional[float]:
-    if value is None or value == "":
-        return None
-    try:
-        return float(str(value).replace(",", "").replace("$", "").strip())
-    except (TypeError, ValueError):
-        return None
 
 
 def _different(actual: Any, expected: float) -> bool:

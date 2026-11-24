@@ -1,9 +1,5 @@
-"""Local JSONL store for raw Firecrawl responses.
-
-The production database has no ``firecrawl_scrape_raw`` / ``firecrawl_search_raw`` tables, so
-``SupabaseRestClient`` routes those two tables here. The interface mirrors the REST client
-(PostgREST-style filters, order, limit, offset) so callers do not change.
-"""
+# 生产库没有 firecrawl_scrape_raw / firecrawl_search_raw 表，SupabaseRestClient 把这两张表路由到这里；
+# 接口与 REST client 一致（PostgREST 风格的过滤、排序、limit、offset），调用方无需改动。
 from __future__ import annotations
 
 import fcntl

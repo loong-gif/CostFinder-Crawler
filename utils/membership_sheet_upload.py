@@ -1,10 +1,8 @@
-"""把上传表 clinic_memberships 工作表中经渲染核验的会员行写入数据库。
-
-筛选条件：会员名称非空；价格为正数；权益是非空字符串组成的列表且不含链接残留；
-同一（商家、页面身份键、会员名称）只保留一行，且数据库中尚无该行；
-方案名称与"名称 $费用"在 ego-lite 渲染页面上可见（权益全部可见才写入，否则为 NULL）。
-写入按唯一索引 uq_clinic_memberships_business_source_name 的键，已存在的行不覆盖。
-"""
+# 把上传表 clinic_memberships 工作表中经渲染核验的会员行写入数据库。
+# 筛选条件：会员名称非空；价格为正数；权益是非空字符串组成的列表且不含链接残留；
+# 同一（商家、页面身份键、会员名称）只保留一行，且数据库中尚无该行；
+# 方案名称与"名称 $费用"在 ego-lite 渲染页面上可见（权益全部可见才写入，否则为 NULL）。
+# 写入按唯一索引 uq_clinic_memberships_business_source_name 的键，已存在的行不覆盖。
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +13,7 @@ from typing import Any, Mapping
 
 import openpyxl
 
+from utils.offer_price_normalize import parse_price_strict
 from utils.page_extraction_common import _visibility_for, index_manifest
 from utils.page_extraction_memberships import _claims_visible, _name_and_fee_visible
 from utils.pipeline_db import do_block, literal, plan_digest
@@ -58,12 +57,6 @@ def read_sheet_rows(path: Path) -> list[dict[str, Any]]:
     return result
 
 
-def _number(value: Any) -> float | None:
-    if value is None or str(value).strip() == "":
-        return None
-    return float(str(value).replace("$", "").replace(",", "").strip())
-
-
 def screen_row(row: Mapping[str, Any], businesses: set[int]) -> tuple[dict[str, Any] | None, str]:
     """返回 (可写入的行, "")；不可写入时返回 (None, 原因)。"""
     if row.get("business_id") is None or int(row["business_id"]) not in businesses:
@@ -73,7 +66,7 @@ def screen_row(row: Mapping[str, Any], businesses: set[int]) -> tuple[dict[str, 
         return None, "empty_name"
     if len(name) > NAME_MAX_LENGTH:
         return None, "name_too_long"
-    price = _number(row.get("membership_price"))
+    price = parse_price_strict(row.get("membership_price"))
     if price is None or price <= 0:
         return None, "price_missing_or_not_positive"
     benefits = json.loads(row["benefits"]) if isinstance(row.get("benefits"), str) else row.get("benefits")
@@ -86,7 +79,7 @@ def screen_row(row: Mapping[str, Any], businesses: set[int]) -> tuple[dict[str, 
     period = row.get("billing_period")
     if period is not None and period not in BILLING_PERIODS:
         return None, "billing_period_unknown"
-    months = _number(row.get("minimum_commitment_months"))
+    months = parse_price_strict(row.get("minimum_commitment_months"))
     if months is not None and (months < 0 or months != int(months)):
         return None, "commitment_months_not_whole_number"
     months = None if months is None else int(months)

@@ -1,4 +1,4 @@
-"""Offer identity fingerprint shared with ``fn_compute_offer_fingerprint``."""
+# 与数据库函数 fn_compute_offer_fingerprint 共用同一套身份指纹规则。
 from __future__ import annotations
 
 import hashlib

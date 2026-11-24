@@ -1,4 +1,3 @@
-"""Source-backed purchase choices and comparable Offer semantics."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -255,6 +254,18 @@ def normalize_purchase_offers(offers: list[dict], evidence: str | Mapping[str, A
             expanded, semi_reviews = normalize_purchase_offers(semicolon, evidence)
             output.extend(expanded)
             reviews.extend({**review, "offer_index": index} for review in semi_reviews)
+            continue
+        if offer.get("purchase_type") == "any_combination":
+            # 模型标注的组合优惠：每个适用治疗一个单项 offer，叠加要求（原文）写入 conditions，min_items 传给条款
+            min_items = offer.get("min_items")
+            branches = _split_by_evidence_items(offer, raw)
+            if isinstance(min_items, bool) or not isinstance(min_items, int) or min_items < 2 or not branches:
+                reviews.append({"offer_index": index, "offer_raw_text": raw, "reason": "unresolved_purchase_choices"})
+                continue
+            stack = {"requirement": raw, "evidence": raw}
+            for branch in branches:
+                output.append({**branch, "min_items": min_items,
+                               "conditions": [*(branch.get("conditions") or []), stack]})
             continue
         per_unit = infer_explicit_per_unit_price(raw) is not None or offer.get("price_model") == "per_unit"
         if per_unit and re.search(JOIN_PLUS, raw):

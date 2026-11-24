@@ -1,7 +1,5 @@
-"""按入库规则复查存量 active 促销：违反 active 规则（过期、价目页无折扣证据、hub 子页面、空标题）的行改为 inactive。
-
-数据库触发器只拦截新的写入；本模块处理触发器上线前已存在的违规行。下游 offer 由 trg_cascade_promotion_active_to_offers 一并停用。
-"""
+# 数据库触发器只拦截新的写入；本模块处理触发器上线前已存在的违规行。
+# 下游 offer 由 trg_cascade_promotion_active_to_offers 一并停用。
 from __future__ import annotations
 
 from datetime import datetime, timezone

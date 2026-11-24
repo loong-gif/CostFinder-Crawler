@@ -1,16 +1,13 @@
-"""抓取页面归属哪家商家，以及促销内容取哪些文字。
-
-页面是不是另一个城市的分店、一段文字是样板还是乱码、是否写了价格或折扣，由决策模型判断（utils/page_decisions.py）；
-长度、空格、金额与百分号格式的检查是确定性的。
-"""
+# 页面是不是另一个城市的分店、一段文字是样板还是乱码、是否写了价格或折扣，由决策模型判断（utils/page_decisions.py）；
+# 长度、空格、金额与百分号格式的检查是确定性的。
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 from typing import NamedTuple, Sequence
-from urllib.parse import urlparse
 
 from utils.page_decisions import BOILERPLATE, GARBLED, OFFER_TEXT, is_other_branch_page, segment_kinds
+from utils.promo_paths import normalized_host
 
 SHARED_HOSTS = {"facebook.com", "zoca.com"}
 # 金额、百分比与单价的书写格式
@@ -23,15 +20,6 @@ class GateDecision:
     accepted: bool
     business_id: int | None
     reason: str
-
-
-def _parse_url(url: str):
-    value = str(url or "").strip()
-    return urlparse(value if "://" in value else f"https://{value}")
-
-
-def normalize_host(url: str) -> str:
-    return (_parse_url(url).hostname or "").lower().removeprefix("www.")
 
 
 def _identity_blob(source: dict) -> str:
@@ -78,8 +66,8 @@ def resolve_business(
     businesses: Sequence[dict],
     multilocation_hosts: set[str],
 ) -> GateDecision:
-    host = normalize_host(source.get("url", ""))
-    matches = [row for row in businesses if normalize_host(row.get("website", "")) == host]
+    host = normalized_host(source.get("url", ""))
+    matches = [row for row in businesses if normalized_host(row.get("website", "")) == host]
     if len(matches) != 1:
         return GateDecision(False, None, "ambiguous_host" if matches else "unmatched_host")
     business = matches[0]

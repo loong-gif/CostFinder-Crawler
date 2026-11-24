@@ -1,4 +1,4 @@
-"""offer 抽取 schema：service_name 枚举由调用方传入（来自快照的 clinic_service_name_enum）并注入。"""
+# service_name 枚举由调用方传入（来自快照的 clinic_service_name_enum）并注入 schema
 from __future__ import annotations
 
 import copy

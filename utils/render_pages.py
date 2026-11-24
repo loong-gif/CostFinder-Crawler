@@ -1,9 +1,5 @@
-"""render-pages：发现批次中等待渲染核验的页面在 ego-lite 中深度渲染，按展开后的可见文本与图片 OCR 判定，结论写回决策。
-
-  verified          证据行在渲染后可见（正文或图片文字）：decision=add
-  not_visible       页面正常渲染但证据行不可见：decision=skip
-  page_unavailable  多次渲染仍导航失败、空白或被拦截：保留 add_with_review，下次运行再渲染
-"""
+# 结论：verified（证据行在渲染后可见，含图片文字）→ decision=add；not_visible（页面正常渲染但证据行不可见）→ skip；
+# page_unavailable（多次渲染仍导航失败、空白或被拦截）→ 保留 add_with_review，下次运行再渲染。
 from __future__ import annotations
 
 import collections

@@ -1,7 +1,5 @@
-"""服务、服务类别与会员相关、交给决策模型（utils/decision_model.py）的问题，只在这里定义。
-
-与 offer 的问题（utils/decision_questions.py）共用同一段状态文本：同一批名称或 offer 的问题合成一次请求。
-"""
+# 服务、服务类别与会员相关的决策模型问题只在这里定义。
+# 与 offer 的问题（utils/decision_questions.py）共用同一段状态文本：同一批名称或 offer 的问题合成一次请求。
 from __future__ import annotations
 
 import json

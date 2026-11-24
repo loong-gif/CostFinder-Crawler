@@ -1,4 +1,3 @@
-"""Guards and normalization for clinic_services catalog prices."""
 from __future__ import annotations
 
 import re
@@ -17,11 +16,17 @@ _PER_UNIT_SIGNAL = re.compile(
     r"\$\s*\d+(?:\.\d+)?\s*(?:(?:/|per)\s*|a\s+)(?:u(?:nit)?s?)\b",
     re.IGNORECASE,
 )
+_PRICE_NUMBER = r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+_UNIT_WORDS = r"(?:u(?:nit)?s?|half[-\s]?syringes?|syringes?|vials?|sessions?|treatments?|areas?|shots?|ml|mg)"
 _EXPLICIT_PER_UNIT_PRICE = re.compile(
-    r"\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:(?:/|per)\s*|a\s+)"
-    r"(?:u(?:nit)?s?|half[-\s]?syringes?|syringes?|vials?|sessions?|treatments?|areas?|ml|mg)\b",
+    rf"\$\s*{_PRICE_NUMBER}\s*(?:(?:/|per)\s*|a\s+){_UNIT_WORDS}\b"
+    rf"|\$\s*{_PRICE_NUMBER}\s+each\b"
+    rf"|\beach\s+{_UNIT_WORDS}\s+is\s+(?:only\s+)?\$\s*{_PRICE_NUMBER}",
     re.IGNORECASE,
 )
+# 节省额：前缀 save/saving/savings (of)，或后缀 off
+_SAVINGS_PREFIX = re.compile(r"\b(?:save|saving|savings)\s*(?:of\s*)?[:\-]?\s*$", re.IGNORECASE)
+_SAVINGS_SUFFIX = re.compile(r"\s*(?:off|discount)\b", re.IGNORECASE)
 _VALID_CLINIC_SERVICE_UNITS = frozenset(
     {"unit", "syringe", "vial", "session", "treatment", "area", "shot"}
 )
@@ -111,9 +116,11 @@ def infer_explicit_per_unit_price(text: str, *, prefer_first: bool = False) -> f
             re.IGNORECASE,
         ):
             continue
+        if _SAVINGS_PREFIX.search(prefix) or _SAVINGS_SUFFIX.match(source, match.end()):
+            continue
         try:
-            value = float(match.group(1).replace(",", ""))
-        except (TypeError, ValueError):
+            value = float(next(group for group in match.groups() if group is not None).replace(",", ""))
+        except (TypeError, ValueError, StopIteration):
             continue
         if value > 0:
             candidates.append(value)

@@ -1,8 +1,5 @@
-"""监控抓取阶段每个页面的可见性证据：爬虫内容经 CSS 层叠判定完全可见时直接作为证据。
-
-抓取阶段不渲染：判定不了的页面没有可见性证据，只有入队处理的事件在处理时由 ego-lite 渲染
-（run_monitor_price_sync.prepare_event）。抓取的页面多数不处理，渲染每页约半分钟，fastMode 只要几秒。
-"""
+# 抓取阶段不渲染：判定不了的页面没有可见性证据，只有入队处理的事件在处理时由 ego-lite 渲染
+# （run_monitor_price_sync.prepare_event）。抓取的页面多数不处理，渲染每页约半分钟，fastMode 只要几秒。
 from __future__ import annotations
 
 from urllib.parse import urlsplit

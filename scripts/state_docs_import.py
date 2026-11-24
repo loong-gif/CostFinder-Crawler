@@ -1,8 +1,5 @@
-"""Move the record files of a state directory into its costfinder.db (utils/state_docs.locate decides which files).
-
-Runs once per state directory after the deploy that moved these records into SQLite, holding the monitor run lock
-and the scheduled discovery lock. Each file is inserted, then deleted; rerunning continues where it stopped.
-"""
+# 记录文件改存 SQLite 的部署之后，每个 state 目录运行一次；持有 monitor 运行锁与 scheduled discovery 锁。
+# 每个文件先插入再删除，重复运行从中断处继续。
 from __future__ import annotations
 
 import argparse
@@ -52,7 +49,7 @@ def import_files(state: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Move the record files of a state directory into its costfinder.db (utils/state_docs.locate decides which files)")
     parser.add_argument("--state-dir", type=Path, required=True)
     args = parser.parse_args()
     state = args.state_dir.resolve()

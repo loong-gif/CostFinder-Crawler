@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Run the batch completion checks (A-J) as one read-only snapshot; exit 1 on any undocumented row."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +13,7 @@ from utils.monitor_price_store import read_json
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Run the batch completion checks (A-J) as one read-only snapshot; exit 1 on any undocumented row")
     parser.add_argument("--state-dir", type=Path, default=OUTPUT_STATE_DIR)
     args = parser.parse_args()
     retained = read_json(args.state_dir / RETAINED_FILE, {})

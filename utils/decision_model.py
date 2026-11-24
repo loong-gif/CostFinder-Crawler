@@ -1,16 +1,12 @@
-"""语义判断（这段文字是什么、这个页面是什么、这个价格是不是促销价）交给决策模型，不用关键词正则。
-
-模型：StartLux Decision 27B AutoThink，经 Bamboo Relay 调用（POST /v1/decisions，密钥 BAMBOO_API_KEY）。
-请求给出一段状态文本和若干带类型的问题（choice 在给定选项中选一个、noul 回答是否为真的概率），返回每个问题的校准概率。
-问题的写法集中在 utils/decision_questions.py。
-
-StartLux 请求失败（网络异常、HTTP 错误、回答不完整）时，本进程之后的请求改由 Gemini Decision 1
-（Gemini Decisions API，密钥 GEMINI_API_KEY）回答；它的问题与回答格式和 StartLux 相同。Gemini 也失败时直接抛出。
-
-回答按 (模型, 状态文本, 问题) 缓存在状态库的 decisions 表：同一内容重复处理时判断不变，也不再请求。
-两个模型的缓存都会读取，StartLux 的回答优先。
-同一状态的多个问题合成一次请求；ask_many 并行发送不同状态的请求。
-"""
+# 语义判断交给决策模型，不用关键词正则。
+# 主模型 StartLux Decision 27B AutoThink，经 Bamboo Relay 调用（POST /v1/decisions，密钥 BAMBOO_API_KEY）。
+# 请求给出一段状态文本和若干带类型的问题（choice 在给定选项中选一个、noul 回答是否为真的概率），返回每个问题的校准概率。
+# 问题的写法集中在 utils/decision_questions.py。
+# StartLux 请求失败（网络异常、HTTP 错误、回答不完整）时，本进程之后的请求改由 Gemini Decision 1
+# （密钥 GEMINI_API_KEY）回答，问题与回答格式相同；Gemini 也失败时直接抛出。
+# 回答按 (模型, 状态文本, 问题) 缓存在状态库的 decisions 表，同一内容重复处理时判断不变也不再请求；
+# 两个模型的缓存都会读取，StartLux 的回答优先。
+# 同一状态的多个问题合成一次请求；ask_many 并行发送不同状态的请求。
 from __future__ import annotations
 
 import hashlib

@@ -1,21 +1,22 @@
-"""Find new promotion / membership pages from a site map and keep only pages with real price evidence.
-
-页面种类（看 URL）、单价行是否指向具体服务、页面是哪种 offer 页面由决策模型判断（utils/page_decisions.py）；
-价格、折扣、日期的格式与可见性检查是确定性的。
-"""
+# 从站点地图找新的促销 / 会员页面，只保留有真实价格证据的页面。
+# 页面种类（看 URL）、单价行是否指向具体服务、页面是哪种 offer 页面由决策模型判断（utils/page_decisions.py）；
+# 价格、折扣、日期的格式与可见性检查是确定性的。
 from __future__ import annotations
 
+import datetime as _dt
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
+from utils import promotion_rules
 from utils.crawler_visibility import CSS_UNCERTAIN_REASONS, assess_page
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
 from utils.page_decisions import (
     ARTICLE, MEMBERSHIP, OFFER_PAGE_KINDS, PROMOTION, article_offers, name_priced_items, page_offer_kind,
     search_hits_offer, url_kinds)
+from utils.promo_paths import normalized_host
 from utils.price_decisions import (
     holds, free_with_purchase_question, promotion_text_question,
 )
@@ -54,11 +55,6 @@ def registrable_root(host: str) -> str:
     return ".".join(parts[-2:]) if len(parts) >= 2 else host.lower()
 
 
-def _host(url: str) -> str:
-    host = (urlparse(url).hostname or "").lower()
-    return host[4:] if host.startswith("www.") else host
-
-
 _LANG_PREFIX = re.compile(r"^/([a-z]{2}(?:-[a-z]{2})?)/", re.I)
 
 
@@ -82,7 +78,7 @@ def candidate_urls(
     limit: int = 10,
 ) -> List[Dict[str, str]]:
     """Same-site URLs that look like a promotion, membership or price page and that are new to us."""
-    root = registrable_root(_host(canonical_scrape_url(website)))
+    root = registrable_root(normalized_host(canonical_scrape_url(website)))
     urls: List[str] = []
     mapped = list(mapped)
     all_urls = {canonical_scrape_url(m) for m in mapped}
@@ -95,7 +91,7 @@ def candidate_urls(
             bare = url.replace(f"/{lang.group(1)}/", "/", 1)
             if bare in all_urls or bare.rstrip("/") in all_urls:
                 continue
-        host = _host(url)
+        host = normalized_host(url)
         if not host or registrable_root(host) != root:
             continue
         path = urlparse(url).path or "/"
@@ -229,7 +225,7 @@ def hub_links(
     promoted products). Generic collection, treatment and service pages are navigation, not offers."""
     parser = _MainLinks()
     parser.feed(raw_html or "")
-    root = registrable_root(_host(canonical_scrape_url(hub_url)))
+    root = registrable_root(normalized_host(canonical_scrape_url(hub_url)))
     hub_canonical = canonical_scrape_url(hub_url)
     all_links = {canonical_scrape_url(urljoin(hub_url, href)) for href in parser.links}
     links: List[str] = []
@@ -239,7 +235,7 @@ def hub_links(
         url = canonical_scrape_url(urljoin(hub_url, href.split("#")[0]))
         if not url or url == hub_canonical or url in links or url in known or url in visited:
             continue
-        host = _host(url)
+        host = normalized_host(url)
         if not host or registrable_root(host) != root:
             continue
         path = urlparse(url).path or "/"
@@ -256,8 +252,6 @@ def hub_links(
 
 
 # --- search results as candidates, and offer end dates ------------------------------------------
-import datetime as _dt  # noqa: E402
-
 AGGREGATOR_HOSTS = frozenset({
     "groupon.com", "yelp.com", "facebook.com", "instagram.com", "tiktok.com", "twitter.com", "x.com",
     "youtube.com", "pinterest.com", "google.com", "maps.google.com", "linkedin.com", "reddit.com",
@@ -282,13 +276,13 @@ def search_candidates(
 ) -> List[Dict[str, str]]:
     """Same-site pages returned by a site-restricted search that are offer pages by URL, or whose title and
     snippet show the clinic's offers or prices."""
-    root = registrable_root(_host(canonical_scrape_url(website)))
+    root = registrable_root(normalized_host(canonical_scrape_url(website)))
     hits: Dict[str, Mapping[str, Any]] = {}
     for item in results:
         url = canonical_scrape_url(str(item.get("url") or ""))
         if not url or url in hits or url in known:
             continue
-        host = _host(url)
+        host = normalized_host(url)
         if not host or registrable_root(host) != root or is_aggregator(host):
             continue
         path = urlparse(url).path or "/"
@@ -309,8 +303,6 @@ def search_candidates(
     return found[:limit]
 
 
-_MONTHS = {m: i for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
 END_DATE_RE = re.compile(
     r"(?:valid\s+(?:through|until|thru)|expires?(?:\s+on)?|good\s+(?:through|until)|offer\s+ends?|ends?(?:\s+on)?|"
     r"ending|through|until|thru)\W{0,8}"
@@ -320,7 +312,7 @@ END_DATE_RE = re.compile(
 
 def extract_end_dates(text: str, today: Optional[_dt.date] = None) -> List[str]:
     """页面写明的活动结束日期（ISO 格式）。月日没有年份时取当前年份。"""
-    today = today or _dt.date.today()
+    today = today or promotion_rules.today()
     found: Set[str] = set()
     for match in END_DATE_RE.finditer(str(text or "")):
         raw = match.group(1).lower().replace(".", "")
@@ -333,7 +325,7 @@ def extract_end_dates(text: str, today: Optional[_dt.date] = None) -> List[str]:
                     year += 2000
             else:
                 tokens = re.findall(r"[a-z]+|\d+", raw)
-                month = _MONTHS[tokens[0][:3]]
+                month = promotion_rules.MONTHS[tokens[0][:3]]
                 day = int(tokens[1])
                 year = int(tokens[2]) if len(tokens) > 2 and len(tokens[2]) == 4 else None
             found.add(_dt.date(year or today.year, month, day).isoformat())

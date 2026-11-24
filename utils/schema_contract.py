@@ -1,4 +1,3 @@
-"""Canonical table/column names for the live Supabase schema."""
 from __future__ import annotations
 
 # Tables

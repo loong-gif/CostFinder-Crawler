@@ -1,14 +1,10 @@
-"""监控状态目录里的 JSON 记录存在该目录的 costfinder.db（documents 表），不再是单独的文件。
-
-哪些路径是记录由 locate 决定（相对状态目录）：
-- events/<名>.json、evidence/<名>.json、failed_evidence/<名>.json
-- sync/<事件ID>/<名>.json 与 data_quality/captures/<目录>/<名>.json，browser.json 除外
-- scheduled_discovery/<批次>/state.json（批次所处阶段）
-
-browser.json 与截图、区域图同属渲染产物，由 ego-lite 渲染流程按路径写入、OCR 按路径读取，仍是文件。
-utils/monitor_price_store.read_json / atomic_json 对这些路径自动改用本模块，记录里保存的路径字符串
-（artifact_path、evidence_path 等）照旧是文件路径的写法。
-"""
+# 监控状态目录里的 JSON 记录存在 costfinder.db 的 documents 表；哪些路径是记录由 locate 决定（相对状态目录）：
+# - events/<名>.json、evidence/<名>.json、failed_evidence/<名>.json
+# - sync/<事件ID>/<名>.json 与 data_quality/captures/<目录>/<名>.json，browser.json 除外
+# - scheduled_discovery/<批次>/state.json（批次所处阶段）
+# browser.json 与截图、区域图同属渲染产物，由 ego-lite 渲染流程按路径写入、OCR 按路径读取，仍是文件。
+# utils/monitor_price_store.read_json / atomic_json 对记录路径自动改用本模块，记录里保存的路径字符串
+# （artifact_path、evidence_path 等）照旧是文件路径的写法。
 from __future__ import annotations
 
 import json

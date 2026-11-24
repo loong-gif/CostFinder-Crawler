@@ -1,4 +1,3 @@
-"""重写 active offer 中有问题的 item_name：LLM 按 item_name 的定义给出短名称，校验通过后用单个 DO 块更新。"""
 from __future__ import annotations
 
 import hashlib

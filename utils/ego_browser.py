@@ -1,8 +1,6 @@
-"""经 ego-lite（真实浏览器）渲染页面，转为与 Firecrawl scrape 的 data 字段同构的结果。
-
-本机（macOS）直接调用 PATH 上的 ego-browser；monitor 主机在 WSL 中运行，调用 Windows 端的 ego-browser.exe，
-要求进程以普通权限运行在已登录的桌面会话中（ego-lite 拒绝管理员权限的连接）。
-"""
+# 渲染结果与 Firecrawl scrape 的 data 字段同构。
+# 本机（macOS）直接调用 PATH 上的 ego-browser；monitor 主机在 WSL 中运行，调用 Windows 端的 ego-browser.exe，
+# 要求进程以普通权限运行在已登录的桌面会话中（ego-lite 拒绝管理员权限的连接）。
 from __future__ import annotations
 
 import json

@@ -1,10 +1,8 @@
-"""流水线不使用 DB_URL，不建立数据库连接。
-
-读：命令的 plan 步骤经 fresh_snapshot 生成只读快照查询（read.sql），本机用 Supabase CLI（--linked），
-    监控主机用 Management API 只读端点执行，写入 snapshot.json；加载时逐表核对 count 与行数。
-写：命令把计划渲染为单个 DO 块（apply.sql），经 Supabase MCP（execute_sql）执行；块内先核对计划生成后
-    数据未变化，再写入，最后执行收尾检查；任何一步失败整体回滚。
-"""
+# 流水线不使用 DB_URL，不建立数据库连接。
+# 读：命令的 plan 步骤经 fresh_snapshot 生成只读快照查询（read.sql），本机用 Supabase CLI（--linked），
+#     监控主机用 Management API 只读端点执行，写入 snapshot.json；加载时逐表核对 count 与行数。
+# 写：命令把计划渲染为单个 DO 块（apply.sql），经 Supabase MCP（execute_sql）执行；块内先核对计划生成后
+#     数据未变化，再写入，最后执行收尾检查；任何一步失败整体回滚。
 from __future__ import annotations
 
 import hashlib

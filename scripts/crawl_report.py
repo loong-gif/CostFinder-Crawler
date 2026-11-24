@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Summarise crawl scheduling state: cities, tiers, due counts and failures (read-only)."""
 from __future__ import annotations
 
 import sys

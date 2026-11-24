@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # 直接连接数据库的存量文件（冻结名单，只减不增）。
 LEGACY_DB_CLIENTS = frozenset({
     "scripts/apply_sql_migration.py",
-    "utils/sag_persistent.py",
     "tests/test_pending_sql_apply.py",
 })
 
@@ -21,16 +20,13 @@ OCR_ALLOWED_FILES = frozenset({"utils/paddle_ocr_markdown.py", "utils/ocr_servic
 EXISTING_GATE_NAMES = frozenset({
     "scripts/apply_sql_migration.py::_check_drop_gate_rest",
     "scripts/run_batch_gate_checks.py",
-    "utils/agent_bridge.py::delegate",
     "utils/batch_gate_checks.py",
     "utils/batch_gate_checks.py::write_gate_sql",
     "utils/batch_gate_checks.py::run_batch_gate",
     "utils/crawler_visibility_media.py::_negated",
-    "utils/monitor_image_evaluation.py::freeze_truth",
     "utils/monitor_image_gate.py",
     "utils/monitor_review_policy.py::gate_status",
     "utils/offer_stage_spec.py::content_hash",
-    "utils/p0_p1_acceptance.py::acceptance_gate_counts",
     "utils/recent_raw_extraction.py::GateDecision",
     "utils/rendered_visibility_gate.py",
     "utils/search_scrape_gate.py",
@@ -38,7 +34,6 @@ EXISTING_GATE_NAMES = frozenset({
 
 # 代码目录之外的存量 .py 文件（冻结名单，只减不增）。
 LEGACY_OUTSIDE_CODE_DIRS = frozenset({
-    ".cursor/skills/costfinder-architecture/scripts/validate_trace.py",
     "config/__init__.py",
     "config/discovery_filters.py",
     "config/settings.py",

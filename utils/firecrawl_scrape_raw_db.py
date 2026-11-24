@@ -1,4 +1,3 @@
-"""Persist Firecrawl Scrape API responses (one row per URL)."""
 from __future__ import annotations
 
 import hashlib

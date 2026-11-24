@@ -1,11 +1,5 @@
-"""Value review of discovered promotion / membership pages and the add-to-monitor decision.
-
-The review never writes anything: it scores a page that already passed the price-evidence gate and
-returns ``add``, ``add_with_review`` or ``skip`` with reasons. Adding a URL to the monitor only starts
-baseline capture; the monitor's own visibility and review gates still decide what reaches the database.
-Whether a page is for another city's branch, an educational cost article or a blog post, and whether its
-evidence names a service, is answered by the decision model (utils/page_decisions.py).
-"""
+# 评审只打分、不写任何数据：加入监控只开始基线抓取，写入数据库的内容仍由监控自己的可见性与评审关口决定。
+# 页面是否属于其他城市分店、是否教育性费用文章或博客、证据是否点名服务，由决策模型回答（utils/page_decisions.py）。
 from __future__ import annotations
 
 import datetime as dt

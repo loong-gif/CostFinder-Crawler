@@ -1,4 +1,3 @@
-"""discover-pages 与 review-pages 的只读数据库快照：pipeline_db.fresh_snapshot 生成并执行 read.sql（Supabase CLI --linked）。"""
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,8 +1,6 @@
-"""在 ego-lite 中深度渲染一批页面（scripts/render_review_deep.js：展开折叠面板与标签页，滚动加载，收集可见文本与图片）。
-
-页面切成分片并行渲染，分片与输出文件名由代码确定。导航失败、空白页或拦截页在新的任务空间中重新渲染，
-最多 MAX_ATTEMPTS 次；仍失败的页面由调用方保留，下次运行再渲染，不当作页面不可见。
-"""
+# 渲染脚本是 scripts/render_review_deep.js（展开折叠面板与标签页，滚动加载，收集可见文本与图片）。
+# 导航失败、空白页或拦截页在新的任务空间中重新渲染，最多 MAX_ATTEMPTS 次；
+# 仍失败的页面由调用方保留，下次运行再渲染，不当作页面不可见。
 from __future__ import annotations
 
 import json

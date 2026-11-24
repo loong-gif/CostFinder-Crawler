@@ -1,7 +1,4 @@
-"""Shared URL helpers for the promotion scripts.
-
-Whether a URL is a promotion page is decided by the shared URL page-kind question in ``utils/page_decisions.py``.
-"""
+# 网址是否为促销页由 utils/page_decisions.py 的网址页面种类问题判定，这里只放主机名与输出路径的共用处理。
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,9 +1,5 @@
-"""为已有促销/会员生成重新抓取用的决定文件（crawl 与 extract-pages 的输入）：
-
-  [--promotion-id N] [--plan-id N] [--business-id N] [--snapshot F]
-      选出指定的促销与会员，以及指定商家的全部 active 促销与会员；未给出 --snapshot 时自动执行只读查询
-      read.sql 得到 snapshot.json。写运行目录 decisions.json：每个来源 decision=add，kind 为 promotion/membership
-"""
+# 选出指定的促销与会员，以及指定商家的全部 active 促销与会员；
+# 写运行目录 decisions.json：每个来源 decision=add，kind 为 promotion/membership。
 from __future__ import annotations
 
 import argparse
@@ -36,7 +32,7 @@ def _tables(promotion_ids: list[int], plan_ids: list[int], business_ids: list[in
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="为已有促销/会员生成重新抓取用的决定文件（crawl 与 extract-pages 的输入）")
     parser.add_argument("--promotion-id", type=int, action="append", default=[])
     parser.add_argument("--plan-id", type=int, action="append", default=[])
     parser.add_argument("--business-id", type=int, action="append", default=[])

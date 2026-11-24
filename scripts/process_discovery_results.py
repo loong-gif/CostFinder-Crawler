@@ -1,15 +1,7 @@
-#!/usr/bin/env python3
-"""Register discovered places (JSON list) in the catalogue and crawl state.
-
-Input items: google_place_id, name, address, city, review_count, score, category, website.
-Existing businesses are read with read-sql + read-snapshot (or ``--snapshot``). The command classifies every
-place (insert / promote / link / refresh by the confirmed filter line) and renders
-``output/pipeline/register_businesses/<UTC timestamp>/apply.sql``: one DO block whose statements skip places
-that are already registered, so re-running the same places never registers them twice. Run it through the
-Supabase MCP; the next ``crawl-schedule plan`` adds the new businesses to the crawl schedule. Places whose
-website matches several existing businesses that the street address cannot separate are listed in
-``ambiguous.json`` and re-evaluated on the next discovery. Existing businesses are never deleted or demoted.
-"""
+# 输入项字段：google_place_id, name, address, city, review_count, score, category, website。
+# apply.sql 是单个 DO 块，其语句跳过已登记的地点，同一批地点重复运行不会重复登记；经 Supabase MCP 执行，
+# 下一次 crawl-schedule plan 把新商家加入抓取排期。网站匹配多个现有商家且街道地址无法区分的地点写入
+# ambiguous.json，下次发现时重新判定。现有商家不会被删除或降级。
 from __future__ import annotations
 
 import argparse
@@ -28,7 +20,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "register_businesses"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Register discovered places (JSON list) in the catalogue and crawl state, rendering apply.sql")
     parser.add_argument("--input", required=True, help="JSON file with discovered places")
     parser.add_argument("--city", help="city name this run covered (updates its discovery timestamps)")
     parser.add_argument("--state", default="", help="state code for --city")

@@ -1,10 +1,5 @@
-"""定时发现：不带子命令时恢复全部批次并按日程开始到期城市（监控主机每 5 分钟运行）。
-
-topic：在监控主机上建立主题搜索批次并立即启动定时任务，之后定时任务依次完成主题搜索与登记、页面发现、审核、渲染、
-抓取、页面抽取、offer 抽取、服务关联与激活。每一阶段的 SQL 写入监控主机 state/pending_sql/，由本机 pending-sql --apply
-拉回执行，执行后进入下一阶段。命令每 5 分钟打印一次批次阶段与已生成的 SQL 文件，批次完成时退出（--no-follow 建立后即退出）。
-status：打印批次的阶段与 SQL 文件；--follow 持续跟踪到批次完成。
-"""
+# topic 批次的定时任务依次完成主题搜索与登记、页面发现、审核、渲染、抓取、页面抽取、offer 抽取、服务关联与激活。
+# 每一阶段的 SQL 写入监控主机 state/pending_sql/，由本机 pending-sql --apply 拉回执行，执行后进入下一阶段。
 from __future__ import annotations
 
 import argparse
@@ -48,7 +43,7 @@ def follow(name: str) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="定时发现：不带子命令时恢复全部批次并按日程开始到期城市；topic 建立主题搜索批次；status 打印批次阶段与 SQL 文件")
     commands = parser.add_subparsers(dest="action")
     topic = commands.add_parser("topic", help="create a topic-search batch on the monitor host")
     add_topic_arguments(topic)

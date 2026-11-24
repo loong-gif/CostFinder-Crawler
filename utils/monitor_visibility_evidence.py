@@ -1,9 +1,7 @@
-"""监控的页面可见性证据：ego-lite 渲染结果，或经 CSS 层叠过滤后判定完全可见的爬虫内容。
-
-两种证据存为同一形状的字典（抓取证据的 ``rendered.browser``、事件目录的 ``browser.json``），由
-``visibility_source`` 区分。爬虫证据只能由 ``CrawlerVisibility`` 生成：它没有截图、图块、逐宽度覆盖和商品选项截图，
-也从不需要图片审查；含促销图片的页面不会被判定为干净，交给渲染。
-"""
+# 两种证据（ego-lite 渲染结果、经 CSS 层叠判定完全可见的爬虫内容）存为同一形状的字典
+# （抓取证据的 rendered.browser、事件目录的 browser.json），由 visibility_source 区分。
+# 爬虫证据只能由 CrawlerVisibility 生成：它没有截图、图块、逐宽度覆盖和商品选项截图，
+# 也从不需要图片审查；含促销图片的页面不会被判定为干净，交给渲染。
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass

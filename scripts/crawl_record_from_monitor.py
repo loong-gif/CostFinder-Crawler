@@ -1,12 +1,5 @@
-#!/usr/bin/env python3
-"""Turn Firecrawl monitor checks into ``crawl_scheduler.py record`` results for the businesses in ``due.json``.
-
-Reads the checks finished since the last collection (utils/monitor_changes.collect), then for every due business:
-``ok`` is true when the latest check of at least one of its pages fetched it, false when every checked page failed;
-``changed`` is true when Firecrawl judged a meaningful change on any of its pages after the business's last crawl.
-A business none of whose pages has been checked yet (pages enter the crawl monitors on the day they are scheduled)
-produces no result and stays due. Writes only ``--out``.
-"""
+# 结果规则：ok = 商家至少一个页面的最新检查抓取成功；changed = Firecrawl 判定该商家任一页面在上次 crawl 之后有实质变化。
+# 商家的页面都还没被检查过（页面在排期当天才进入 crawl monitor）时不产生结果，商家保持 due。
 from __future__ import annotations
 
 import argparse
@@ -49,7 +42,7 @@ def results_from_pages(due_businesses: Iterable[Mapping[str, Any]],
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Turn Firecrawl monitor checks into crawl_scheduler.py record results for the businesses in due.json")
     parser.add_argument("--due", type=Path, required=True, help="due.json from crawl_scheduler.py plan --apply")
     parser.add_argument("--monitor-state-dir", type=Path, default=PROJECT_ROOT / "state",
                         help="state directory holding firecrawl_monitors.json (the monitor host's state/)")

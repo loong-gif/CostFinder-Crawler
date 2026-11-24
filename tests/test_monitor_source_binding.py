@@ -59,7 +59,7 @@ def test_cached_ready_membership_plan_is_replaced_with_review(tmp_path,monkeypat
     monkeypatch.setattr("scripts.run_monitor_price_sync.render_page",lambda *a, **k:pytest.fail("cached source must stop before rendering"))
     plan=prepare_event(path,{"promotions":[],"services":[],"businesses":[{"business_id":1,"website":"a.test"}]},{},tmp_path)
     assert plan["status"] == "review" and plan["operations"] == []
-    assert plan["review"] == [{"reason":"membership_source_requires_review"}]
+    assert plan["review"] == [{"reason":"membership_source_requires_review","step":"bind"}]
     assert read_json(directory / "plan_attempt_1.json") == cached
     assert read_json(path)["status"] == "excluded"
 
@@ -74,7 +74,7 @@ def test_live_same_domain_membership_redirect_stops_before_extraction(tmp_path,m
     snapshot={"promotions":[],"services":[],"offers":[],"items":[],"service_names":SERVICE_NAMES,"businesses":[{"business_id":1,"website":"a.test"}]}
     plan=prepare_event(path,snapshot,{},tmp_path)
     assert plan["status"] == "review" and plan["operations"] == []
-    assert plan["review"] == [{"reason":"membership_source_requires_review"}]
+    assert plan["review"] == [{"reason":"membership_source_requires_review","step":"render"}]
 
 
 @pytest.mark.parametrize("code,reason,status",[
@@ -97,7 +97,7 @@ def test_extraction_http_failures_preserve_queue_with_safe_categories(tmp_path,m
     snapshot={"promotions":[],"services":[],"offers":[],"items":[],"service_names":SERVICE_NAMES,"businesses":[{"business_id":1,"website":"a.test"}]}
     plan=prepare_event(path,snapshot,{},tmp_path)
     assert plan["status"] == "review" and plan["operations"] == []
-    assert plan["review"] == [{"reason":reason,"transient":True}]
+    assert plan["review"] == [{"reason":reason,"transient":True,"step":"extract"}]
     assert read_json(path)["status"] == status
 
 

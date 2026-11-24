@@ -1,4 +1,3 @@
-"""Bounded public-page fallback when the primary crawler is unavailable."""
 from __future__ import annotations
 
 from typing import Any

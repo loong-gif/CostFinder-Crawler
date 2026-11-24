@@ -100,17 +100,10 @@ master_business_info.website
   -> promo_offer_quality_reviews when a quality rule requires review
 ```
 
-[`scripts/run_domain_architecture_pipeline.py`](../scripts/run_domain_architecture_pipeline.py) is the domain-level path for search, scrape, extraction, and persistence. [`scripts/run_clinic_services_firecrawl.py`](../scripts/run_clinic_services_firecrawl.py) is the service-catalogue discovery path. Both preserve search and scrape evidence independently of normalized writes.
+The stages run as `python scripts/promo_pipeline.py <command>` (`COMMANDS` in [`scripts/promo_pipeline.py`](../scripts/promo_pipeline.py)); crawled evidence is preserved independently of normalized writes.
 
 Catalogue-price writes are guarded by [`utils/service_price_guard.py`](../utils/service_price_guard.py): promotional and blog sources, unsupported market ranges, unnormalised package totals, and mismatched sub-treatments must not overwrite `clinic_services.regular_price`. Service-to-offer matching is deterministic within the same `business_id`; uncertain matches remain unlinked rather than creating a cross-business association.
 
-## SAG projection
-
-`sag` is a rebuildable, server-only projection for the Structured Agentic Graph (SAG) pilot. It is not a source-of-truth business schema and must not be used to update public catalogue or promotion tables.
-
-The pilot reads structured service, membership, and promotion records, then creates versioned `sag.document` rows. Documents are split into `sag.chunk` rows, enriched as `sag.event` and `sag.entity` records linked through `sag.event_entity`, and indexed through the corresponding chunk, event, and entity embedding tables. `sag.index_version` identifies each corpus build, while `sag.index_job` tracks asynchronous upsert or delete work.
-
-The current project accesses SAG through server-side database connectivity used by [`scripts/sag_persistent_pilot.py`](../scripts/sag_persistent_pilot.py). It is intentionally outside client access: as verified on 2026-07-30, the `anon`, `authenticated`, and `public` roles have no `USAGE` on the `sag` schema and no `SELECT` access to its tables. RLS is not currently enabled on these private tables, so documentation must not describe SAG as RLS-protected.
 ## Firecrawl Monitor sync
 
 Monitor-specific exceptions (NULL service/date; `is_offer_extracted` derived by database triggers from offer existence) are defined in [`AGENTS.md`](../AGENTS.md) and [`monitor_price_sync.md`](monitor_price_sync.md).

@@ -1,10 +1,5 @@
-"""Send the Feishu notice after a scheduled run (called by scripts/run_task.py --notify).
-
-Monitor runs: the report is the latest ``monitor_report`` record of the run type when it was generated after the run
-started and the monitor exited with 0 or 2; otherwise the run is reported as terminated, with the tail of its output.
-Hourly retries that captured no page and processed no event send nothing. Data quality runs notify only on failure.
-From the command line, ``--run-id`` reports a recorded run of costfinder.db.
-"""
+# 监控运行：run 开始之后生成、且 monitor 退出码为 0 或 2 时，报告取该运行类型最新的 monitor_report 记录；
+# 否则报告该运行已终止并附输出末尾。没有抓取页面也没有处理事件的每小时重试不发送通知。数据质量运行只在失败时通知。
 from __future__ import annotations
 
 import argparse
@@ -50,7 +45,7 @@ def notify(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Send the Feishu notice after a scheduled run; --run-id reports a recorded run of costfinder.db")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--run-id", type=int, required=True, help="costfinder.db runs.id")
     parser.add_argument("--dry-run", action="store_true", help="print the message instead of sending it")

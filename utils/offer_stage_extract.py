@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from utils.clinic_service_extraction import is_promo_offer
+from utils.db_write_rules import offer_text_problem
 from utils.decision_questions import (
     MEMBER_BENEFITS, answers, new_customer_question, offer_kind, requires_new_customer, terms_paragraphs)
 from utils.extraction_persist_pricing import build_master_from_offer, route_offer
@@ -75,6 +76,9 @@ def _finalize(validated: dict[str, Any], master: dict[str, Any], items: list[dic
     if master["is_package"]:
         items = [dict(item, unit_price=None) for item in items]
     master["price_model"] = discount_only_price_model(master)
+    # 套餐 items 的 unit_price 为 NULL，数据库激活守卫要求单价 offer 每个 item 的 unit_price 等于成交单价，套餐单价 offer 永远无法激活
+    if master["is_package"] and master["price_model"] == "per_unit":
+        return "per_unit_package"
     if not master["is_package"] and master["price_model"] == "per_unit":
         price = master.get("discount_price")
         if price is None or price <= 0:
@@ -205,9 +209,9 @@ def candidates_from_payload(payload: dict[str, Any], table: str, row: dict[str, 
             reject(master["offer_raw_text"], outcome)
             continue
         master, items = outcome
-        multiple = multiple_services_reason(master)
-        if multiple:
-            reject(master["offer_raw_text"], multiple)
+        problem = multiple_services_reason(master) or offer_text_problem(master["offer_raw_text"], master["price_model"])
+        if problem:
+            reject(master["offer_raw_text"], problem)
             continue
         hints = [i.get("service_name") for i in validated.get("items") or []]
         # LLM 给出的 item 名称必须是不超过 ITEM_NAME_MAX_LENGTH 的短语；

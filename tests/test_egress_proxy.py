@@ -67,3 +67,12 @@ def test_a_site_that_drops_the_connection_is_routed_once_and_a_reachable_one_is_
     assert egress_proxy.route_if_blocked(tmp_path, "https://reachable.example/specials") is False
     assert egress_proxy.blocked_domains(tmp_path) == ["dropped.example"] and len(controller) == 1
     listener.close()
+
+
+def test_model_apis_bypass_mihomo_and_clinic_sites_do_not():
+    # mihomo 在监控主机上转发约 250KB 以上的请求体会挂起：模型接口按 NO_PROXY 直连
+    from requests.utils import should_bypass_proxies
+    model_urls = ["https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+                  "https://api.bamboonode.dev/v1/decisions"]
+    assert all(should_bypass_proxies(url, no_proxy=egress_proxy.NO_PROXY) for url in model_urls)
+    assert not should_bypass_proxies("https://clinic.example/specials", no_proxy=egress_proxy.NO_PROXY)

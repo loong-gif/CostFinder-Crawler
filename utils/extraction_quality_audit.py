@@ -1,4 +1,3 @@
-"""Unified read-only QA for clinic extraction tables + raw lineage."""
 from __future__ import annotations
 
 import re

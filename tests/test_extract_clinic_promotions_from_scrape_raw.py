@@ -236,7 +236,6 @@ Save 20% on filler.
 
     merged = merge_promotion_items(items, evidence)
 
-    assert merged["promotion_title"] == "Botox Bonus / Filler Friday"
     # 每个优惠是一个条目，标题与它的价格、条件在同一条目内
     assert merged["promotion_content"] == ["Botox Bonus\nBotox $10/unit for members.",
                                            "Filler Friday\nSave 20% on filler."]
@@ -262,7 +261,7 @@ def test_merge_promotion_items_rejects_an_offer_with_unsupported_model_text() ->
         merge_promotion_items(items, evidence)
 
 
-def test_merge_promotion_items_uses_webpage_title_for_the_row_title() -> None:
+def test_merge_promotion_items_keeps_extracted_titles_as_content_only() -> None:
     merged = merge_promotion_items(
         [
             {
@@ -279,10 +278,9 @@ def test_merge_promotion_items_uses_webpage_title_for_the_row_title() -> None:
             },
         ],
         "# Clinic July Specials\nBotox Bonus\nBotox $10/unit for members.\nFiller Friday\nSave 20% on filler.",
-        webpage_title="Clinic | July Specials",
     )
 
-    assert merged["promotion_title"] == "Clinic | July Specials"
+    assert "promotion_title" not in merged
     assert merged["promotion_content"] == ["Botox Bonus\nBotox $10/unit for members.",
                                            "Filler Friday\nSave 20% on filler."]
 

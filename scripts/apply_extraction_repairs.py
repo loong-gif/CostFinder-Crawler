@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Apply deterministic extraction quality repairs (default dry-run)."""
 from __future__ import annotations
 
 import argparse

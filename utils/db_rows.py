@@ -1,4 +1,3 @@
-"""Pydantic validators for Supabase insert payloads (not LLM extraction schemas)."""
 from __future__ import annotations
 
 from datetime import datetime

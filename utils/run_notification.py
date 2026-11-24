@@ -1,11 +1,9 @@
-"""监控运行结束后的飞书通知：汇总本轮 sync_report，以「小扣」机器人私信发给负责人。
-
-凭据来自环境变量 ``FEISHU_APP_ID``、``FEISHU_APP_SECRET``，收件人为 ``FEISHU_NOTIFY_OPEN_ID``。
-"""
+# 凭据来自环境变量 FEISHU_APP_ID、FEISHU_APP_SECRET，收件人为 FEISHU_NOTIFY_OPEN_ID
 from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
@@ -54,6 +52,7 @@ def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int
     for row in pending[:MAX_LISTED]:
         lines.append(f"  · {row['url']}")
     lines.extend(remediation_lines(report))
+    lines.extend(final_rejection_lines(report))
     errors = [error for row in monitors for error in row.get("page_errors", [])]
     if errors:
         lines.append(f"抓取失败页面（列出 {min(len(errors), MAX_LISTED)}/{len(errors)}）：")
@@ -81,16 +80,29 @@ def remediation_lines(report: Mapping[str, Any]) -> list[str]:
         lines.append(f"站点无法访问：{len(remediation['site_failures'])} 个来源在计数，"
                      f"最长 {remediation['site_failures'][0]['days']}/{REMOVAL_DAYS} 天")
     generated = datetime.fromisoformat(report["generated_at"])
-    groups: dict[str, list[int]] = {}
+    groups: dict[str, list[tuple[int, datetime]]] = {}
     for row in report.get("paused_retries", []):
         if classify(row["last_reason"]) == "pipeline":
             days = (generated - datetime.fromisoformat(row["first_failed_at"])).days
-            groups.setdefault(row["last_reason"], []).append(days)
+            groups.setdefault(row["last_reason"], []).append(
+                (days, datetime.fromisoformat(row["last_failed_at"].replace("Z", "+00:00"))))
     if groups:
         ordered = sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0]))
         lines.append("流水线问题（每日自动重试，不移出监控）：" + "，".join(
-            f"{reason} {len(days)} 个（最长 {max(days)} 天）" for reason, days in ordered))
+            f"{reason} {len(rows)} 个（最长 {max(day for day, _ in rows)} 天，"
+            f"最近失败 {max(failed for _, failed in rows).astimezone(PACIFIC).strftime('%m-%d')}）"
+            for reason, rows in ordered))
     return lines
+
+
+def final_rejection_lines(report: Mapping[str, Any]) -> list[str]:
+    """本轮因同一页面内容上重复的内容拒绝而终结的来源，按原因分组计数。"""
+    final = report.get("final_rejections", [])
+    if not final:
+        return []
+    counts = Counter(reason for row in final for reason in row["reasons"])
+    return [f"页面信息不足、已终结 {len(final)} 个：" + "，".join(
+        f"{reason} {count}" for reason, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])))]
 
 
 def crash_message(*, run_type: str, started_at: str, exit_code: int, log_tail: Sequence[str]) -> str:

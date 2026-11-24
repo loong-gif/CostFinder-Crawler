@@ -1,9 +1,5 @@
-"""Visibility of crawler HTML computed from the page's own CSS, used to decide whether a browser render is needed.
-
-The cascade of the hiding-relevant properties is resolved from the raw HTML and the fetched stylesheets for a
-1440px-wide screen at rest. ``assess_page`` returns ``needs_browser=True`` whenever a stylesheet, selector,
-condition or JavaScript-driven content leaves visibility undecided, so the browser stays the judge for those pages.
-"""
+# 按 1440px 宽、静止状态，从原始 HTML 和抓取的样式表解析与隐藏相关属性的层叠。
+# 样式表、选择器、条件或 JavaScript 内容使可见性无法判定时，assess_page 返回 needs_browser=True，由浏览器渲染裁决。
 from __future__ import annotations
 
 import hashlib

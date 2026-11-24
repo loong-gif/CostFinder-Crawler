@@ -1,10 +1,10 @@
-"""offer 能否作为服务 offer 存储：offer 是什么、item 名称是否合格由决策模型判断（utils/decision_questions.py），
-括号配对、长度、标点等结构检查是确定性的。"""
+# offer 是什么、item 名称是否合格由决策模型判断（utils/decision_questions.py）；括号配对、长度、标点等结构检查是确定性的
 from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Sequence
 
+from utils.db_write_rules import ITEM_NAME_MAX_LENGTH, parentheses_balanced, stored_item_name_problem
 from utils.decision_questions import (
     ITEM_NAME, REGULAR_PRICE, TERMS_PARAGRAPH, answers, item_name_kinds, item_name_question, member_target_question,
     price_only, price_only_question,
@@ -73,9 +73,6 @@ def prefetch_offer_decisions(entries: Sequence[tuple[Dict[str, Any], str | None]
     answers(questions)
 
 
-ITEM_NAME_MAX_LENGTH = 60
-
-
 def short_item_label(text: Any) -> str:
     """整句原文充当 item 名称时的短标签：折叠空白，超长时在单词边界截断，截断后括号不成对则去掉未闭合部分。"""
     label = re.sub(r"\s+", " ", str(text or "")).strip()
@@ -100,9 +97,6 @@ def multiple_services_reason(offer: Dict[str, Any]) -> str:
     return "multiple_services_in_offer" if len(_services_in(offer.get("offer_raw_text"))) > 1 else ""
 
 
-_PRICE_WORD_RE = re.compile(r"[$%]|\b(?:off|free|save|discount|savings?|percent)\b", re.IGNORECASE)
-
-
 _TRAILING_PRICE_PHRASE_RE = re.compile(r"\s+at\s+(?:standard|regular|member|everyday)\s+prices?\s*$", re.IGNORECASE)
 _LEADING_QUANTITY_RE = re.compile(
     r"^(?:one|two|three|four|five|a|an|\d+)\s+(?:full\s+|single\s+)?(?:syringes?|vials?|units?|sessions?)\s+of\s+",
@@ -117,24 +111,11 @@ def clean_item_name(name: Any) -> str:
 
 
 def _format_problem(text: str) -> str:
-    """名称的结构问题（确定性检查）。"""
-    if not text.strip():
-        return "empty"
-    if len(text) > ITEM_NAME_MAX_LENGTH:
-        return "too_long"
-    if re.search(r"[\r\n]", text):
-        return "multiline"
-    if _PRICE_WORD_RE.search(text):
-        return "price_or_discount_words"
-    if len(_services_in(text)) > 1:
-        return "multiple_services"
-    if text.count("(") != text.count(")"):
-        return "unbalanced_parenthesis"
-    if re.match(r"^\s*(?:\d+\)|[\)\(;:|.,-])", text):
-        return "fragment_start"
-    if re.search(r"[\s,;:|.-]$", text):
-        return "trailing_punctuation"
-    return ""
+    """名称的结构问题（确定性检查）：数据库触发器同口径的结构规则，加上名称里并列多个服务。"""
+    problem = stored_item_name_problem(text, "")
+    if problem:
+        return problem
+    return "multiple_services" if len(_services_in(text)) > 1 else ""
 
 
 def item_name_problems(names: Sequence[Any]) -> list[str]:
@@ -157,8 +138,7 @@ def non_promotable_reason(offer: Dict[str, Any], card: str | None = None) -> str
     """offer 带有价格或折扣数值，但原文是残缺的片段、条款、会员预付或礼品卡优惠、常规价格，
     或折扣对象不是服务或商品时给出原因，否则返回空串。"""
     raw = str(offer.get("offer_raw_text") or "")
-    bracketed = re.sub(r"(?m)^\s*\d+\)\s*", "", raw)
-    if bracketed.count("(") != bracketed.count(")"):
+    if not parentheses_balanced(raw):
         return "fragment_offer_text"
     # offer 原文本身必须是完整陈述（只有价格的 "$689" 不是，即使卡片里写了套餐内容）
     if price_only([raw])[0]:

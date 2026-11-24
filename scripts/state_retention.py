@@ -1,8 +1,4 @@
-"""Delete history files the monitor host no longer needs (rules in utils/state_retention.py).
-
-Without --apply it prints what would be deleted. With --apply it holds the monitor run lock and the scheduled
-discovery lock, deletes, and saves the list as a ``state_retention`` record in state/costfinder.db.
-"""
+# --apply 时持有 monitor 运行锁与 scheduled discovery 锁，删除后把清单存为 state/costfinder.db 的 state_retention 记录。
 from __future__ import annotations
 
 import argparse
@@ -43,7 +39,7 @@ def summary(base: Path, paths: list[Path]) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Delete history files the monitor host no longer needs (prints the list without --apply)")
     parser.add_argument("--base", type=Path, default=ROOT, help="deploy directory (default: this checkout)")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()

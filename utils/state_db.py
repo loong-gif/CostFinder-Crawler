@@ -1,9 +1,7 @@
-"""监控主机的运行记录库：<state_dir>/costfinder.db，所有进程只经这里打开。
-
-监控主机是 WSL1：WAL 跨进程报 locking protocol，默认的 fcntl 字节范围锁并发写入会损坏数据库（2026-11-14 实测）。
-WSL1 的 flock 可靠且进程终止即释放，因此每个事务（包括只读）先对 costfinder.db.lock 加 flock 排他锁，
-SQLite 自身用 unix-none VFS 不再加锁。
-"""
+# 所有进程只经这里打开 <state_dir>/costfinder.db。
+# 监控主机是 WSL1：WAL 跨进程报 locking protocol，默认的 fcntl 字节范围锁并发写入会损坏数据库（2026-11-14 实测）。
+# WSL1 的 flock 可靠且进程终止即释放，因此每个事务（包括只读）先对 costfinder.db.lock 加 flock 排他锁，
+# SQLite 自身用 unix-none VFS 不再加锁。
 from __future__ import annotations
 
 import fcntl

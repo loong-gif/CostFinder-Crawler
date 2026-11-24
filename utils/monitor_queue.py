@@ -1,13 +1,10 @@
-"""监控队列：由数据库 clinic_promotions / clinic_memberships 的 source_url 动态生成，不再手写 URL 清单。
-
-页面分两类：
-- ``promotion``：出现在 clinic_promotions 的页面（同时出现在 clinic_memberships 的页面也按促销处理）
-- ``membership``：只出现在 clinic_memberships 的页面
-
-URL 按类别分桶，桶名 ``daily_NN`` / ``membership_NN``，每桶最多 ``BUCKET_SIZE`` 个，每桶对应一个 Firecrawl 监控
-（utils/monitor_changes.py）。已有桶里的页面保持原桶，新页面放进有空位的第一个桶，桶满再开新桶：
-页面换桶会让 Firecrawl 失去这个页面的基线。
-"""
+# 队列由数据库 clinic_promotions / clinic_memberships 的 source_url 动态生成，不手写 URL 清单。
+# 页面分两类：
+# - promotion：出现在 clinic_promotions 的页面（同时出现在 clinic_memberships 的页面也按促销处理）
+# - membership：只出现在 clinic_memberships 的页面
+# URL 按类别分桶，桶名 daily_NN / membership_NN，每桶最多 BUCKET_SIZE 个，每桶对应一个 Firecrawl 监控
+# （utils/monitor_changes.py）。已有桶里的页面保持原桶，新页面放进有空位的第一个桶，桶满再开新桶：
+# 页面换桶会让 Firecrawl 失去这个页面的基线。
 from __future__ import annotations
 
 from pathlib import Path

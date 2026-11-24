@@ -1,4 +1,3 @@
-"""Infer and normalize promo_offer_master.service_category."""
 from __future__ import annotations
 
 import re
@@ -115,8 +114,6 @@ FIRECRAWL_CATEGORY_MAP: Dict[str, str] = {
 # ponytail: Injectables removed from taxonomy; split into Neurotoxins vs Fillers only.
 _INJECTABLES_FOLD = "injectables"
 _INJECTABLE_SPLIT_TARGETS = frozenset({"Neurotoxins", "Fillers & Other Injectables"})
-
-MASTER_CATEGORY_PROMPT = ", ".join(CANONICAL_SERVICE_CATEGORIES)
 
 # align_service_names aligned_service_category -> master column values
 _ALIGNED_TO_MASTER: Dict[str, str] = {

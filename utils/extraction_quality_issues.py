@@ -1,4 +1,3 @@
-"""抽取质量审计（utils/extraction_quality_audit.py）的问题记录与报告结构。"""
 from __future__ import annotations
 
 from collections import Counter

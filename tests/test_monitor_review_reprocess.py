@@ -73,7 +73,7 @@ def test_review_event_is_reprocessed_when_its_source_is_captured_on_schedule(tmp
     monkeypatch.setattr(runner, "build_plan", lambda *a: {"status": "ready", "operations": [], "review": []})
     report = runner.process_events(tmp_path, SNAPSHOT)
     row, = report["sources"]
-    assert row["status"] == "review" and row["review"] == [{"reason": "source_redirect_requires_review"}]
+    assert row["status"] == "review" and row["review"] == [{"reason": "source_redirect_requires_review", "step": "render"}]
     assert row["plan_path"] == str(tmp_path / "sync/1/plan.json")
     evidence(tmp_path, "fresh", "Botox $10")
     final["url"] = URL

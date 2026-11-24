@@ -1,10 +1,10 @@
-"""Membership plan extraction and persistence helpers."""
 from __future__ import annotations
 
 import json
 import re
 from typing import Any, Dict, List, Optional
 
+from utils.offer_price_normalize import parse_fee
 from utils.promo_offer_items_db import build_item_from_offer_fields
 from utils.schema_contract import TABLE_CLINIC_MEMBERSHIPS
 
@@ -13,20 +13,6 @@ _PER_UNIT_OFFER_SIGNAL = re.compile(
     r"(?:/|per)\s*(?:u(?:nit)?s?)\b|\ba\s+unit\b",
     re.IGNORECASE,
 )
-
-
-def _parse_fee(value: Any) -> Optional[float]:
-    if value in (None, ""):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    match = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
-    if not match:
-        return None
-    try:
-        return float(match.group(0))
-    except ValueError:
-        return None
 
 
 def normalize_membership_plan(record: Dict[str, Any]) -> Dict[str, Any]:
@@ -50,8 +36,8 @@ def normalize_membership_plan(record: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "tier_name": tier_name,
         "plan_name": plan_name,
-        "monthly_fee": _parse_fee(record.get("monthly_fee")),
-        "annual_fee": _parse_fee(record.get("annual_fee")),
+        "monthly_fee": parse_fee(record.get("monthly_fee")),
+        "annual_fee": parse_fee(record.get("annual_fee")),
         "billing_period": billing_period,
         "benefits": benefits,
         "source_claims": [value.strip() for value in source_claims if value.strip()],
@@ -72,10 +58,10 @@ def normalize_membership_payload(payload: Any) -> List[Dict[str, Any]]:
 def _membership_price(plan: Dict[str, Any]) -> Optional[float]:
     billing = str(plan.get("billing_period") or "monthly").lower()
     if billing == "annual" and plan.get("annual_fee") is not None:
-        return _parse_fee(plan["annual_fee"])
+        return parse_fee(plan["annual_fee"])
     if plan.get("monthly_fee") is not None:
-        return _parse_fee(plan["monthly_fee"])
-    return _parse_fee(plan.get("annual_fee"))
+        return parse_fee(plan["monthly_fee"])
+    return parse_fee(plan.get("annual_fee"))
 
 
 def _benefits_list(benefits: Any) -> Optional[list]:
@@ -128,8 +114,8 @@ def build_priced_offer_insert_row(
         priced_offer.get("service_name"),
         priced_offer.get("offer_raw_text"),
     )
-    price = _parse_fee(priced_offer.get("price") or priced_offer.get("discount_price"))
-    regular_price = _parse_fee(priced_offer.get("regular_price") or priced_offer.get("original_price"))
+    price = parse_fee(priced_offer.get("price") or priced_offer.get("discount_price"))
+    regular_price = parse_fee(priced_offer.get("regular_price") or priced_offer.get("original_price"))
     unit_type = str(priced_offer.get("unit_type") or "").strip()
     offer_raw_text = str(priced_offer.get("offer_raw_text") or "").strip()
     if not offer_raw_text:
@@ -176,7 +162,7 @@ def membership_offer_fingerprint(
     unit_type: str,
     discount_price: Any,
 ) -> str:
-    price = _parse_fee(discount_price)
+    price = parse_fee(discount_price)
     return "|".join(
         [
             str(membership_plan_id),
@@ -249,7 +235,7 @@ def infer_plan_fees_from_offer(
     ):
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
-            monthly = _parse_fee(match.group(1))
+            monthly = parse_fee(match.group(1))
             break
 
     for pattern in (
@@ -259,13 +245,13 @@ def infer_plan_fees_from_offer(
     ):
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
-            annual = _parse_fee(match.group(1))
+            annual = parse_fee(match.group(1))
             break
 
     if monthly is None and annual is None:
-        fee = _parse_fee(offer.get("discount_price"))
+        fee = parse_fee(offer.get("discount_price"))
         if fee is None:
-            fee = _parse_fee(offer.get("membership_price"))
+            fee = parse_fee(offer.get("membership_price"))
         if fee is not None:
             if billing == "annual":
                 annual = fee

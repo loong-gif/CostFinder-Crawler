@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from utils.monitor_price_writer_plan import normalize_source_url, WriterError
+from utils.pipeline_db import EVIDENCE_MAX_AGE
 
 # Thresholds ("minimum 40 units", "50+ units", "up to 4 treatments") and dosing ranges ("15-30 units")
 # are not delivered pack sizes.
@@ -41,7 +42,7 @@ def current_capture(evidence: dict | None, url: str, at: datetime) -> bool:
         return False
     try:
         stamp = datetime.fromisoformat(evidence["captured_at"].replace("Z", "+00:00"))
-        return timedelta(0) <= at - stamp <= timedelta(hours=24) and evidence.get("verified") is True
+        return timedelta(0) <= at - stamp <= EVIDENCE_MAX_AGE and evidence.get("verified") is True
     except (KeyError, ValueError, TypeError):
         return False
 
@@ -51,7 +52,7 @@ def gone_capture(evidence: dict | None, url: str, at: datetime) -> bool:
     if not evidence or evidence.get("gone") is not True or source_key(evidence.get("url")) != source_key(url):
         return False
     stamp = datetime.fromisoformat(evidence["captured_at"].replace("Z", "+00:00"))
-    return timedelta(0) <= at - stamp <= timedelta(hours=24)
+    return timedelta(0) <= at - stamp <= EVIDENCE_MAX_AGE
 
 
 def complete_capture(evidence: dict | None, url: str, at: datetime) -> bool:

@@ -1,4 +1,3 @@
-"""渲染 pending SQL 时共用的 plpgsql 片段：字面量、行核对、版本核对、条件 raise。"""
 from __future__ import annotations
 
 from datetime import date, datetime, timezone

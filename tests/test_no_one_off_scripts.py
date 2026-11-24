@@ -10,23 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # 标准流程建立前已存在、未接入流程入口的脚本（冻结名单，只减不增）。
 # 它们经 REST、connect_writer 或 monitor 写入时被流程入口守卫拒绝；apply_sql_migration 是迁移工具，直接连接数据库。
 LEGACY_SCRIPTS = frozenset({
-    "apply_extraction_repairs", "apply_pipeline_bundle", "apply_sql_migration",
-    "audit_extraction_quality", "audit_missing_business_promotions_firecrawl", "audit_p0_p1_acceptance",
-    "audit_promo_offer_prices", "audit_promotion_consistency",
-    "backfill_clinic_promotions_firecrawl_gemini", "backfill_clinic_services_from_offers",
-    "backfill_missing_scrape_links", "backfill_promo_offer_conditions",
-    "backfill_promotion_screenshot_ocr", "build_promo_mcp_batch",
-    "build_service_mapping_repair_dryrun", "crawl_report",
-    "deploy_monitor_price_sync", "discover_clinic_promotions_firecrawl",
-    "export_monitor_price_sync", "extract_clinic_promotions_from_scrape_raw",
-    "fill_promotion_screenshots", "firecrawl_self_hosted_monitor",
-    "render_clinic_services_restore_mcp_sql",
-    "repair_clinic_memberships_full_table",
-    "rescrape_firecrawl_raw_only_main",
-    "run_clinic_services_firecrawl", "run_domain_architecture_pipeline",
-    "run_monitor_image_evaluation", "sag_multi_retrieval_eval", "sag_persistent_pilot",
-    "scrape_utils", "seed_clinic_services_botox",
-    "sync_replica_catalog", "sync_storage_to_replica", "verify_clinic_service_prices",
+    "apply_extraction_repairs", "apply_sql_migration",
+    "audit_extraction_quality", "crawl_report",
+    "deploy_monitor_price_sync", "extract_clinic_promotions_from_scrape_raw",
+    "firecrawl_self_hosted_monitor",
 })
 
 

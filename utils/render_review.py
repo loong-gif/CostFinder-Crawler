@@ -1,8 +1,4 @@
-"""Browser-render review of pages whose visibility could not be judged from crawler HTML.
-
-``needs_review`` pages are queued, rendered in ego-lite, and each evidence line is checked against the
-rendered text. A page is confirmed only when its price or discount tokens appear in text a visitor can see.
-"""
+# 页面只有在其价格或折扣 token 出现在访客可见的渲染文本里时才算确认。
 from __future__ import annotations
 
 import hashlib

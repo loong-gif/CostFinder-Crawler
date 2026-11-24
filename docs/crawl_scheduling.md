@@ -146,26 +146,28 @@ python scripts/promo_pipeline.py discover-pages --city "Newport Beach" --limit 1
 
 已知限制：JS 渲染或屏蔽爬虫的站点 map 只返回首页，靠首页链接兜底，仍可能漏。
 
+## 主题搜索、发现与抽取规则
+
+- Google Maps scraper 的响应头不带 charset，结果按 UTF-8 解码（按 ISO-8859-1 解码会把 Aère 变成乱码，`utils/gmaps_scraper_client.py`）。
+- 按网站链接已有商家时，城市也必须一致；同一网站、不同城市的是连锁品牌的另一家分店。
+- 路径含 `terms` 的条款页（例如 `offer-terms`）不作为促销来源（`utils/promo_page_discovery.py`）。
+- 抓取结果里没有可用标题时，由 ego-lite 渲染页面取 `<title>` → og:title → 第一个 `<h1>`（`utils/page_title.py`、`utils.ego_browser.fetch_page_title`）。
+- 可见性核验（`scripts/render_review_deep.js`）只按 PC 屏幕宽度 1440 渲染，与监控相同。
+- 会员方案的来源清单写明只在某个地点提供（「Offered in Denver only」），且该地点不是本商家所在城市时，不写给本商家
+  （理由 `membership_offered_only_elsewhere`，`utils/page_extraction_memberships.py`）。
+- 单价 offer 在服务关联确定之前以未激活状态写入（触发器 `prevent_incomplete_offer_activation` 不允许激活），
+  `link-services` 关联服务后由 `extract-offers` 重新激活。
+- batch-gate 检查 C 把类别内折扣（「all IV services」「all laser services」）关联到名称含该类别词的服务视为正确（`utils/batch_gate_checks.py`）。
+
 ## 促销 / 会员抽取代码的结构（重构后）
 
-统一入口 `python scripts/promo_pipeline.py <command> [...]`，只做分发，参数和 `--apply` 门槛与各脚本一致：
+统一入口 `python scripts/promo_pipeline.py <command> [...]`，只做分发；命令清单、各命令的用途与写库方式以
+`scripts/promo_pipeline.py` 中的 `COMMANDS` 为准，参数和 `--apply` 门槛与各脚本一致。
 
-| 命令 | 调用 | 写库 |
-|---|---|---|
-| `discover` | `discover_new_promo_pages`（Map + 价格证据校验） | 否 |
-| `map-discover` | `discover_clinic_promotions_firecrawl`（旧版 special/promo） | `--apply` |
-| `extract` | `extract_clinic_promotions_from_scrape_raw` | `--apply` |
-| `backfill` | `backfill_clinic_promotions_firecrawl_gemini` | `--apply` |
-| `audit` | `audit_missing_business_promotions_firecrawl` | 仅 `--write-raw`（本地 raw 缓存） |
-| `domain` | `run_domain_architecture_pipeline` | `--apply` |
-| `quality` | `run_data_quality_audit` | `--apply`（需已审核计划） |
+共享代码在 `utils/`，脚本之间不互相 import：
 
-共享代码已下沉到 `utils/`，脚本之间不再互相 import 这条链：
-
-- `utils/promo_extraction.py`：LLM 抽取、payload 与证据校验、条目合并（原在抽取脚本内，行为不变）。
+- `utils/promo_extraction.py`：LLM 抽取、payload 与证据校验、条目合并。
 - `utils/promo_paths.py`：`normalized_host`、`sanitized_output_path`。
 - `utils/decision_model.py`：StartLux 客户端与回答缓存；URL 和页面类型问题由 `utils/page_decisions.py` 定义，其余语义问题见 `docs/decision_model.md` 列出的模块。
-- `utils/gemini_client.py`：`build_gemini_client`（此前在两个脚本里各有一份）。
 
-旧名字仍可从原脚本导入（测试与其他脚本不受影响）。新增的 `utils/promo_page_discovery.py`
-是更宽的候选页启发式，通过后仍需价格证据校验和上面的抽取。
+`utils/promo_page_discovery.py` 是候选页启发式，通过后仍需价格证据校验和上面的抽取。

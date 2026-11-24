@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Unified read-only audit for clinic extraction tables + raw lineage."""
 from __future__ import annotations
 
 import argparse

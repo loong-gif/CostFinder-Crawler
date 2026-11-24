@@ -1,4 +1,3 @@
-"""Denoise and truncate Firecrawl scrape markdown before storage / LLM."""
 from __future__ import annotations
 
 import os

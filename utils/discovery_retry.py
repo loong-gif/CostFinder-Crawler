@@ -1,5 +1,4 @@
-"""discover-pages 结束前重试抓取失败的页面：低并发、退避重试自托管 Firecrawl，仍失败时退回有边界的公开 HTTP 抓取，
-重新评估后替换原来的 scrape_failed 记录。不使用云端额度。"""
+# 低并发、退避重试自托管 Firecrawl，仍失败时退回有边界的公开 HTTP 抓取；不使用云端额度
 from __future__ import annotations
 
 import time

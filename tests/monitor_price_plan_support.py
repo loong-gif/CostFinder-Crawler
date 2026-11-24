@@ -15,7 +15,7 @@ def _offer(**changes):
 def _evidence(offers=None, **changes):
     offers = [_offer()] if offers is None else offers
     dates = [v for k, v in changes.items() if k in {"campaign_start_date", "campaign_end_date", "promotion_start_date", "promotion_end_date"} and v]
-    return {"url": SOURCE["url"], "accessible": True, "complete": True,
+    return {"url": SOURCE["url"], "page_title": "Specials", "accessible": True, "complete": True,
             "markdown": "\n".join([*(o.get("offer_raw_text", "") for o in offers), *dates]), "offers": offers, **changes}
 
 

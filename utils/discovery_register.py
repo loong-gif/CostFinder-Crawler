@@ -1,4 +1,4 @@
-"""发现结果登记：读取现有商家，分类地点，渲染 apply.sql，更新候选与城市的发现时间（register-businesses 与 discover-businesses --due 共用）。"""
+# register-businesses 与 discover-businesses --due 共用
 from __future__ import annotations
 
 import json

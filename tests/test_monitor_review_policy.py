@@ -115,7 +115,7 @@ def test_redirect_to_the_business_own_website_is_followed_and_third_party_is_rev
     assert runner.prepare_event(path, snapshot, {}, tmp_path)["status"] == "ready"
     path = event(tmp_path, "2")
     monkeypatch.setattr(runner, "render_page", lambda *a, **k: {"accessible": True, "final_url": "https://booking.test/x"})
-    assert runner.prepare_event(path, snapshot, {}, tmp_path)["review"] == [{"reason": "source_redirect_requires_review"}]
+    assert runner.prepare_event(path, snapshot, {}, tmp_path)["review"] == [{"reason": "source_redirect_requires_review", "step": "render"}]
     assert read_json(path)["status"] == "review"
 
 
@@ -125,13 +125,8 @@ def test_businesses_with_their_own_rows_on_a_shared_page_each_get_a_plan():
     assert bind_source(URL, snapshot) == [{"business_id": 1, "url": URL}, {"business_id": 2, "url": URL}]
 
 
-def test_paused_processing_is_recaptured_only_after_a_page_change_or_a_week(tmp_path, monkeypatch):
-    from firecrawl_monitor_api_support import MonitorApi
-    from utils import firecrawl_monitor
+def test_daily_capture_skips_paused_processing_but_recaptures_paused_scrape(tmp_path):
     from utils.monitor_capture import capture_urls
-    from utils.monitor_changes import collect, load, sync
-    api = MonitorApi()
-    monkeypatch.setattr(firecrawl_monitor, "FIRECRAWL_URL", api.url)
     scrape_failed = "https://b.test/specials"
     limits = RetryLimits(tmp_path)
     for _ in range(3):
@@ -142,14 +137,47 @@ def test_paused_processing_is_recaptured_only_after_a_page_change_or_a_week(tmp_
 
     def captured(at):
         return capture_urls(tmp_path, config, set(), {}, retry_only=False, capture_all=False, started=at)
-    # 页面没变：处理失败的来源第二天不重抓（同一页面得到同一结果）；抓取失败的来源每天抓（站点失败按天计数）
+    # 处理阶段暂停的来源由小时重试每 24 小时重抓，每日任务不选；抓取阶段暂停的来源每天抓（站点失败按天计数）
     assert captured(failed_at + timedelta(days=1)) == {scrape_failed}
-    assert captured(failed_at + timedelta(days=7)) == {URL, scrape_failed}
-    # Firecrawl 判定失败之后页面有意义的变化：第二天就重抓
-    sync(tmp_path, {"daily_01": ("promotion", [URL, scrape_failed])}, prefixes=("daily",))
-    api.add_check(load(tmp_path)["buckets"]["daily_01"]["monitor_id"],
-                  (failed_at + timedelta(hours=12)).isoformat(sep=" "),
-                  [{"url": URL, "status": "changed", "judgment": {"meaningful": True, "reason": "price changed"}}])
-    collect(tmp_path)
-    assert captured(failed_at + timedelta(days=1)) == {URL, scrape_failed}
-    api.server.shutdown()
+    assert captured(failed_at + timedelta(days=7)) == {scrape_failed}
+
+
+def rejection_plan(digest, *reasons):
+    return {"status": "review", "content_digest": digest, "review": [{"reason": reason, "blocking": False} for reason in reasons]}
+
+
+def test_same_content_and_same_content_rejection_is_final():
+    from utils.monitor_review_policy import rejection_repeated
+    cached = rejection_plan("d1", "no_validated_offers", "unsupported_price_evidence")
+    plan = rejection_plan("d1", "unsupported_price_evidence", "no_validated_offers")
+    assert rejection_repeated(plan, cached)
+    assert event_status({**plan, "rejection_repeated": True}) == ("excluded", False)
+
+
+def test_changed_content_is_not_final():
+    from utils.monitor_review_policy import rejection_repeated
+    assert not rejection_repeated(rejection_plan("d2", "no_validated_offers"), rejection_plan("d1", "no_validated_offers"))
+
+
+def test_non_content_reasons_are_not_final():
+    from utils.monitor_review_policy import rejection_repeated
+    assert not rejection_repeated(rejection_plan("d1", "no_validated_offers", "breakpoint_coverage_incomplete"),
+                                  rejection_plan("d1", "no_validated_offers", "breakpoint_coverage_incomplete"))
+    assert not rejection_repeated(rejection_plan("d1", "no_validated_offers"),
+                                  rejection_plan("d1", "no_validated_offers", "unsupported_price_evidence"))
+
+
+def test_failure_item_records_step_and_service_without_credentials():
+    from utils.monitor_review_policy import failure_item
+    request = requests.Request("POST", "https://user:secret@api.test:8443/v1/models/x:generate?key=abc#frag").prepare()
+    item = failure_item(requests.ConnectionError("boom", request=request), "extract")
+    assert item == {"reason": "ConnectionError", "transient": True, "step": "extract",
+                    "service": "https://api.test:8443/v1/models/x:generate"}
+    try:
+        try:
+            raise requests.ConnectionError("inner", request=request)
+        except requests.ConnectionError as inner:
+            raise RuntimeError("outer") from inner
+    except RuntimeError as outer:
+        assert failure_item(outer)["service"] == "https://api.test:8443/v1/models/x:generate"
+    assert failure_item(KeyError("x")) == {"reason": "KeyError"}

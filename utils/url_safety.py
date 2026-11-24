@@ -1,4 +1,4 @@
-"""SSRF URL trust boundary for outbound crawl entry URLs."""
+# SSRF 防护：出站抓取入口 URL 的信任边界
 from __future__ import annotations
 
 import ipaddress

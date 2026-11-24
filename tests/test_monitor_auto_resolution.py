@@ -24,7 +24,7 @@ def test_inactive_promotion_on_the_same_source_is_reactivated_not_duplicated():
     graph = _graph()
     graph["promotions"][0].update(promotion_title="September specials", campaign_end_date="2026-09-30", is_active=False)
     graph["offers"][0]["is_active"] = False
-    evidence = _evidence(promotion_title="October specials", promotion_end_date="2026-10-31")
+    evidence = _evidence(page_title="October specials", promotion_end_date="2026-10-31")
     plan = build_plan(SOURCE, graph, evidence, {})
     assert plan["status"] == "ready" and plan["review"] == [], plan
     assert not any(op["action"] == "insert" for op in plan["operations"])
@@ -116,7 +116,7 @@ def test_unreadable_or_reversed_campaign_dates_are_stored_as_null(start, end):
 
 
 def test_month_and_day_without_a_year_mean_the_observed_year():
-    evidence = _evidence(promotion_title="Specials", campaign_end_date="December 31", observed_date="2026-11-09")
+    evidence = _evidence(page_title="Specials", campaign_end_date="December 31", observed_date="2026-11-09")
     evidence["date_text"] = "Offers valid through December 31."
     plan = build_plan(SOURCE, _graph(), evidence, {})
     assert plan["status"] == "ready", plan
@@ -125,7 +125,7 @@ def test_month_and_day_without_a_year_mean_the_observed_year():
 
 def test_yearless_campaign_already_over_retires_the_live_promotion():
     # 十一月看到的 "July special" 已经过期：页面上没有当前促销，现有记录下架
-    evidence = _evidence(promotion_title="Specials", campaign_end_date="July 31", observed_date="2026-11-09", **COMPLETE)
+    evidence = _evidence(page_title="Specials", campaign_end_date="July 31", observed_date="2026-11-09", **COMPLETE)
     evidence["date_text"] = "July special: valid through July 31."
     plan = build_plan(SOURCE, _graph(), evidence, {})
     assert plan["status"] == "ready" and plan["review"] == [], plan
@@ -137,7 +137,7 @@ def test_expired_campaign_matching_several_promotions_retires_all_of_them():
     graph = _graph()
     graph["promotions"][0]["campaign_end_date"] = "2026-09-30"
     graph["promotions"].append({**graph["promotions"][0], "promotion_id": 9, "promotion_title": "Specials"})
-    evidence = _evidence(promotion_title="Specials", promotion_end_date="2026-09-30", observed_date="2026-10-09", **COMPLETE)
+    evidence = _evidence(page_title="Specials", promotion_end_date="2026-09-30", observed_date="2026-10-09", **COMPLETE)
     plan = build_plan(SOURCE, graph, evidence, {})
     assert "expired_campaign_identity_requires_review" not in _reasons(plan)
     retired = {op["id"] for op in plan["operations"] if op["table"] == "clinic_promotions"

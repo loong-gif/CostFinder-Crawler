@@ -1,11 +1,8 @@
-"""列出待执行的 SQL 文件及其头部摘要；--apply 经 Supabase MCP 执行；--mark-applied 登记已执行的文件。
-
-监控主机上的无人值守任务只生成 SQL 文件，不写库。列出前经 ssh 自动把监控主机 state/pending_sql/ 里待执行的文件
-拉回第一个目录（自托管 Firecrawl 故障期间生成的文件不列出，见 utils.pending_sql.FIRECRAWL_OUTAGES）。
---apply 用钥匙串中的可写令牌经托管 Supabase MCP 的 execute_sql 按文件名顺序执行拉回的文件，文件自身报错的移入
-rejected/ 并继续，只读令牌或非 SQL 报错时停止（见 utils.pending_sql_apply）；--install-schedule 安装每 5 分钟运行 --apply 的 launchd 定时任务。
---mark-applied 把文件移入 applied/，拉回的文件同时在监控主机上移入 applied/，下一次 monitor 运行时事件即完成。
-"""
+# 监控主机上的无人值守任务只生成 SQL 文件，不写库。列出前经 ssh 自动把监控主机 state/pending_sql/ 里待执行的文件
+# 拉回第一个目录（自托管 Firecrawl 故障期间生成的文件不列出，见 utils.pending_sql.FIRECRAWL_OUTAGES）。
+# --apply 用钥匙串中的可写令牌经托管 Supabase MCP 的 execute_sql 按文件名顺序执行，文件自身报错的移入
+# rejected/ 并继续，只读令牌或非 SQL 报错时停止（见 utils.pending_sql_apply）。
+# --mark-applied 把文件移入 applied/，拉回的文件同时在监控主机上移入 applied/，下一次 monitor 运行时事件即完成。
 from __future__ import annotations
 
 import argparse
@@ -40,7 +37,7 @@ def _apply(pulled_dir: Path, base: str, host: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="列出待执行的 SQL 文件；--apply 经 Supabase MCP 执行；--mark-applied 登记已执行的文件；--install-schedule 安装每 5 分钟运行 --apply 的 launchd 定时任务")
     parser.add_argument("--dir", type=Path, action="append",
                         help="pending_sql directory (repeatable); the first one receives the files pulled from the "
                              "monitor host; default: the local monitor and data-quality state directories")

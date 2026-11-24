@@ -1,4 +1,4 @@
-"""Client for the gosom/google-maps-scraper web API (``/api/v1/jobs``) and CSV-to-place mapping."""
+# 对应 gosom/google-maps-scraper 的 web API（/api/v1/jobs）
 from __future__ import annotations
 
 import csv

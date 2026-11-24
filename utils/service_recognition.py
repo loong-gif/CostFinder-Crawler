@@ -1,4 +1,3 @@
-"""offer item 的服务识别：别名扫描与确定性规则，规则无法判定时由 LLM 在数据库枚举值内选择。"""
 from __future__ import annotations
 
 import json

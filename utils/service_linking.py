@@ -1,7 +1,5 @@
-"""从 offer 识别 service，回填 clinic_services 与 promo_offer_items.service_id（标准流程第 6 段）。
-
-由快照生成冻结计划；渲染为单个 DO 块执行，结束前运行 AGENTS.md 的 blanket 检查。
-"""
+# 从 offer 识别 service，回填 clinic_services 与 promo_offer_items.service_id（标准流程第 6 段）。
+# 由快照生成冻结计划；渲染为单个 DO 块执行，结束前运行 AGENTS.md 的 blanket 检查。
 from __future__ import annotations
 
 import json
@@ -13,7 +11,7 @@ from typing import Any, Mapping
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES, _normalized_name, live_clinic_service_payload
 from utils.offer_purchase_semantics import service_supported_by_source
 from utils.pipeline_db import SERVICE_NAME_ENUM_SNAPSHOT, do_block, literal, plan_digest, raise_exception
-from utils.promo_offer_items_db import is_blanket_offer_text
+from utils.promo_offer_items_db import BLANKET_CHECK_SQL, is_blanket_offer_text
 from utils.service_mapping_confirmations import confirmed_mappings
 from utils.service_price_guard import normalize_source_url
 from utils.service_recognition import (
@@ -45,16 +43,6 @@ def snapshot_tables(business_ids: list[int] | None = None) -> dict[str, tuple[st
 
 
 SNAPSHOT_TABLES = snapshot_tables()
-
-# AGENTS.md 规定的批次检查原文；apply 时追加条件，只检查本批关联的 item（存量的有意保留行由 batch-gate 登记）
-BLANKET_CHECK_SQL = """
-select m.id, m.offer_raw_text, i.item_name
-from promo_offer_master m
-join promo_offer_items i on i.offer_id = m.id
-where m.is_active
-  and i.service_id is not null
-  and m.offer_raw_text ~* '(all services|any service|all products|all treatments|gift card|skin ?care products)'
-"""
 
 
 def match_service_row(rows: list[dict[str, Any]], unit_type: str | None, text: Any) -> tuple[str, dict[str, Any] | None]:

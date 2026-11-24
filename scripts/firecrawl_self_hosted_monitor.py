@@ -1,13 +1,8 @@
-"""Capture monitor pages through the self-hosted Firecrawl and save their evidence.
-
-Which pages changed is decided by Firecrawl's own /v2/monitor (utils/monitor_changes.py). This module only captures:
-it scrapes each selected page (Firecrawl fastMode, ego-lite when that yields no content), collects visibility evidence,
-saves the capture record and queues a processing event for the pages it is given as changed.
-"""
+# 哪些页面有变化只由 Firecrawl 自己的 /v2/monitor 判定（utils/monitor_changes.py），本模块只负责抓取：
+# 抓取顺序为 Firecrawl fastMode，无内容时改用 ego-lite。
 from __future__ import annotations
 
 import json
-import re
 import sys
 import time
 from collections import Counter
@@ -215,7 +210,3 @@ def run_monitor(config: dict[str, Any], name: str, *, api_url: str, api_key: str
         "successful_urls": [page.url for page in pages if page.status != "error"],
         "visibility": [visibility_row(url, row) for url, row in (browser_results or {}).items()],
     }
-
-
-def safe_name(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("._") or "monitor"

@@ -11,7 +11,7 @@ from utils.monitor_price_writer import render_apply
 from monitor_price_plan_support import SOURCE, _graph, _offer, _evidence
 from utils.monitor_price_plan import build_plan
 from monitor_image_support import SERVICE_NAMES, image_offer, proof_plan
-from test_monitor_price_writer import plan_for as rest_plan, state as writer_state
+from monitor_price_writer_support import plan_for as rest_plan, state as writer_state
 
 
 def test_shadow_keeps_parent_fields_and_image_siblings_while_text_price_updates():

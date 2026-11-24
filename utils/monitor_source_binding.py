@@ -1,10 +1,10 @@
-"""监控来源页面与商家的绑定，以及按商家拆分的来源图、404 停用计划与连锁分店合并计划。"""
 from __future__ import annotations
 
 import re
 from urllib.parse import urlsplit
 
 from utils.monitor_price_writer_plan import _protect, normalize_source_url
+from utils.promo_paths import normalized_host
 
 
 def check_promotion_source(url: str, snapshot: dict) -> None:
@@ -24,11 +24,6 @@ def check_promotion_source(url: str, snapshot: dict) -> None:
 
 def address_key(address) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(address or "").casefold()))
-
-
-def _host(url) -> str:
-    text = str(url or "")
-    return (urlsplit(text if "://" in text else "https://" + text).hostname or "").lower().removeprefix("www.")
 
 
 def bind_source(url: str, snapshot: dict) -> list[dict]:
@@ -51,7 +46,7 @@ def bind_source(url: str, snapshot: dict) -> list[dict]:
                     pass
     by_rows = bool(matches)
     if not matches:
-        matches = {row["business_id"] for row in snapshot["businesses"] if _host(row.get("website")) == _host(url)}
+        matches = {row["business_id"] for row in snapshot["businesses"] if normalized_host(row.get("website")) == normalized_host(url)}
     if not matches:
         raise RuntimeError("source_business_missing")
     if len(matches) > 1 and not by_rows:
@@ -65,10 +60,10 @@ def bind_source(url: str, snapshot: dict) -> list[dict]:
 
 def redirect_stays_with_business(final_url: str, url: str, sources: list[dict], snapshot: dict) -> bool:
     """同域跳转，或跳到每个绑定商家自己登记的网站（网站迁移）；跳到第三方网站返回 False。"""
-    if _host(final_url) == _host(url):
+    if normalized_host(final_url) == normalized_host(url):
         return True
-    websites = {row["business_id"]: _host(row.get("website")) for row in snapshot["businesses"]}
-    return all(websites.get(source["business_id"]) == _host(final_url) for source in sources)
+    websites = {row["business_id"]: normalized_host(row.get("website")) for row in snapshot["businesses"]}
+    return all(websites.get(source["business_id"]) == normalized_host(final_url) for source in sources)
 
 
 def not_found_plan(source: dict, graph: dict, protections: dict) -> dict:

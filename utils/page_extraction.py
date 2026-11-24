@@ -1,4 +1,3 @@
-"""原始爬取结果到 clinic_promotions / clinic_memberships：由快照生成冻结计划，渲染为单个 DO 块按身份键 upsert。"""
 from __future__ import annotations
 
 import hashlib

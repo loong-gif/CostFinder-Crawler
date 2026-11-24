@@ -1,8 +1,4 @@
-"""监控主机出网分流的 mihomo（utils/egress_proxy.py）。
-
-  config --state-dir DIR    由 .env 的 APIFY_PROXY_PASSWORD 写出 <DIR>/egress/config.yaml（服务启动脚本在启动 mihomo 前运行）
-  blocked --state-dir DIR   列出改经住宅代理出网的域名
-"""
+# 服务启动脚本在启动 mihomo 前运行 config，由 .env 的 APIFY_PROXY_PASSWORD 写出 <DIR>/egress/config.yaml
 from __future__ import annotations
 
 import argparse
@@ -20,7 +16,7 @@ from utils.egress_proxy import blocked_domains, write_config  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="监控主机出网分流的 mihomo：config 写出配置，blocked 列出改经住宅代理出网的域名")
     parser.add_argument("action", choices=["config", "blocked"])
     parser.add_argument("--state-dir", type=Path, required=True)
     args = parser.parse_args()

@@ -1,5 +1,5 @@
-"""待执行 SQL 文件：监控主机上的无人值守任务只写 <state_dir>/pending_sql/*.sql；pending-sql 命令自动拉回，
-会话经 Supabase MCP 执行，--mark-applied 同时登记本地与监控主机。"""
+# 监控主机上的无人值守任务只写 <state_dir>/pending_sql/*.sql；pending-sql 命令自动拉回，
+# 会话经 Supabase MCP 执行，--mark-applied 同时登记本地与监控主机。
 from __future__ import annotations
 
 import json

@@ -1,7 +1,4 @@
-"""监控主机上 Windows 定时任务调用的 shell 启动脚本，由 deploy_monitor_price_sync.py 部署。
-
-每个任务经 run-task 运行：运行记录与输出写入 state/costfinder.db（runs、run_output），不再写 logs/*.log。
-"""
+# 由 deploy_monitor_price_sync.py 部署。每个任务经 run-task 运行，运行记录与输出写入 state/costfinder.db（runs、run_output），不写 logs/*.log
 from __future__ import annotations
 
 from utils.egress_proxy import CONTROLLER, NO_PROXY, PROXY_URL

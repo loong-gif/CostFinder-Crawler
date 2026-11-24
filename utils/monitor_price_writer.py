@@ -1,7 +1,5 @@
-"""把已就绪的 monitor 计划渲染为单个 DO 块（pending SQL）；Python 不连库、不写库。
-
-DO 块先在 SQL 中核对业务图快照、保护项与字段白名单，再写入，写后核对不变量，任一不符 raise 并整体回滚。
-"""
+# 把已就绪的 monitor 计划渲染为单个 DO 块（pending SQL）；Python 不连库、不写库。
+# DO 块先在 SQL 中核对业务图快照、保护项与字段白名单，再写入，写后核对不变量，任一不符 raise 并整体回滚。
 from __future__ import annotations
 
 from utils.monitor_price_writer_checks import (
@@ -9,10 +7,11 @@ from utils.monitor_price_writer_checks import (
     row_state_statements, stale_statements, terms_statements, unaffected_statements,
 )
 from utils.monitor_price_writer_plan import (
-    BASE_TABLES, BLANKET_CHECK_SQL, TABLES, TERMS, VARIABLE_PREFIX, WriterError, _graph, _protect,
+    BASE_TABLES, TABLES, TERMS, VARIABLE_PREFIX, WriterError, _graph, _protect,
     normalize_source_url, protected_refs, url_key, validate_plan,
 )
 from utils.pipeline_db import do_block, literal, plan_digest
+from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 from utils.sql_checks import Raw, raise_if as _raise, sql_value as _sql, write_value as _write_value
 
 

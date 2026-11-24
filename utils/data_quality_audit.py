@@ -1,4 +1,3 @@
-"""The issue-log rules applied to both historical rows and fresh captures."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -13,6 +12,7 @@ from utils.offer_purchase_semantics import (canonical_offer_semantics, usable_un
                                            service_supported_by_source, is_generic_offer_scope)
 from utils.offer_evidence_validator import _quantity_supported
 from utils.offer_field_normalize import normalize_service_area
+from utils.offer_shells import OFFER_SHELL_MIN_AGE
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.service_mapping_confirmations import confirmation_key, load_confirmations
 from utils.data_quality_queue import REEXTRACT_RULES
@@ -166,7 +166,7 @@ def audit_snapshot(snapshot: dict, captures: dict | None = None, *, protections:
             continue
         created = offer.get("created_at")
         try:
-            stale = bool(created and (at - datetime.fromisoformat(str(created).replace("Z", "+00:00"))) > timedelta(hours=24))
+            stale = bool(created and (at - datetime.fromisoformat(str(created).replace("Z", "+00:00"))) > OFFER_SHELL_MIN_AGE)
         except (TypeError, ValueError):
             stale = False
         if stale:

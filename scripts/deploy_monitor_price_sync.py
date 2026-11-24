@@ -1,11 +1,5 @@
-#!/usr/bin/env python3
-"""Deploy the existing monitor task.
-
-File payloads (including explicitly selected credentials) travel over SSH stdin,
-never command arguments or output. This tool performs no database operations; the
-deployed jobs never write the database, they only produce SQL files under
-``$BASE/state/pending_sql/`` that ``pending-sql --apply`` on this Mac runs through the Supabase MCP.
-"""
+# 文件内容（包括显式选择的凭据）只经 SSH stdin 传输，不进命令参数或输出。
+# 本工具不操作数据库；部署的任务只在 $BASE/state/pending_sql/ 生成 SQL 文件，由本机 pending-sql --apply 经 Supabase MCP 执行。
 from __future__ import annotations
 
 import argparse
@@ -161,10 +155,6 @@ MIRRORED_DIRS = ("utils", "scripts", "config", "schema")
 MANIFEST = "DEPLOYED_FILES.json"
 
 
-def code_payload_names() -> set[str]:
-    return {str(path.relative_to(ROOT)) for path in code_files()}
-
-
 def deploy(host: str, include_credentials: bool, commit: str):
     payload = {str(path.relative_to(ROOT)):path.read_bytes() for path in code_files()}
     payload[MANIFEST] = json.dumps(sorted(payload)).encode()
@@ -230,7 +220,7 @@ print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(ba
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=argparse.ArgumentParser(description="Deploy the existing monitor task to the monitor host")
     parser.add_argument("--host",default="firecrawl")
     parser.add_argument("--include-credentials",action="store_true")
     parser.add_argument("--sync-cpa-key",action="store_true")

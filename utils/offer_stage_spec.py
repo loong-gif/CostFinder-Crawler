@@ -23,16 +23,6 @@ OFFER_COLUMNS = ("id, business_id, promotion_id, membership_plan_id, is_active, 
                  "regular_price, discount_price, discount_percent, discount_amount, is_package")
 ITEM_COLUMNS = "offer_item_id, offer_id, item_name, service_id, delivered_units, unit_price"
 
-# AGENTS.md 的 blanket 检查原文；apply 时追加条件，只检查本批写入的 offer（存量的有意保留行由 batch-gate 登记）
-BLANKET_CHECK_SQL = r"""
-select m.id, m.offer_raw_text, i.item_name
-from promo_offer_master m
-join promo_offer_items i on i.offer_id = m.id
-where m.is_active
-  and i.service_id is not null
-  and m.offer_raw_text ~* '(all services|any service|all products|all treatments|gift card|skin ?care products)'
-"""
-
 MASTER_COLUMNS = ("business_id", "promotion_id", "membership_plan_id", "is_new_customer_required",
                   "is_membership_required", "conditions", "offer_raw_text", "price_model", "regular_price",
                   "discount_price", "discount_percent", "discount_amount", "is_package")

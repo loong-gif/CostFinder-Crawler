@@ -1,9 +1,6 @@
-"""监控主机上的 Google Maps scraper 进程：读取它的日志、重启它的 Windows 任务。
-
-scraper 抓完一个任务（日志记下 "scrapemate exited"）后偶尔卡在关闭浏览器这一步：任务状态停在 working，结果 CSV 已完整但一直被占用，
-后面的任务全部排队不动。卡住的进程只有重启任务才能结束。代码运行在监控主机（WSL）上时经 Windows 互操作直接调用 PowerShell，
-在本机运行时经 ssh 调用。
-"""
+# scraper 抓完一个任务（日志记下 "scrapemate exited"）后偶尔卡在关闭浏览器这一步：任务状态停在 working，
+# 结果 CSV 已完整但一直被占用，后面的任务全部排队不动。卡住的进程只有重启 Windows 任务才能结束。
+# 代码运行在监控主机（WSL）上时经 Windows 互操作直接调用 PowerShell，在本机运行时经 ssh 调用。
 from __future__ import annotations
 
 import json

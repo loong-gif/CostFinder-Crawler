@@ -39,21 +39,24 @@ def test_summary_reports_the_day_of_automatic_remediation():
                    "site_failures": [{"url": "https://b.test/specials", "days": 9, "reason": "ego_scrape_failed"},
                                      {"url": "https://c.test/specials", "days": 2, "reason": "page_not_accessible"}]}
     paused = [{"url": "https://i1.test", "retry_stage": "processing", "last_reason": "image_capture_incomplete",
-               "first_failed_at": "2026-11-02T08:00:00+00:00"},
+               "first_failed_at": "2026-11-02T08:00:00+00:00", "last_failed_at": "2026-11-05T08:00:00+00:00"},
               {"url": "https://i2.test", "retry_stage": "processing", "last_reason": "image_capture_incomplete",
-               "first_failed_at": "2026-11-06T08:00:00+00:00"},
+               "first_failed_at": "2026-11-06T08:00:00+00:00", "last_failed_at": "2026-11-07T07:30:00+00:00"},
               {"url": "https://n.test", "retry_stage": "scrape", "last_reason": "ConnectionError",
-               "first_failed_at": "2026-11-07T08:00:00+00:00"},
+               "first_failed_at": "2026-11-07T08:00:00+00:00", "last_failed_at": "2026-11-07T08:00:00+00:00"},
               {"url": "https://s.test", "retry_stage": "scrape", "last_reason": "ego_scrape_failed",
-               "first_failed_at": "2026-11-01T08:00:00+00:00"}]
-    text = report_message({**REPORT, "remediation": remediation, "paused_retries": paused},
+               "first_failed_at": "2026-11-01T08:00:00+00:00", "last_failed_at": "2026-11-06T08:00:00+00:00"}]
+    final = [{"url": "https://f1.test", "reasons": ["no_validated_offers"]},
+             {"url": "https://f2.test", "reasons": ["no_validated_offers", "unsupported_price_evidence"]}]
+    text = report_message({**REPORT, "remediation": remediation, "paused_retries": paused, "final_rejections": final},
                           started_at=STARTED, exit_code=0)
     assert "自动处理：移出监控 1，恢复监控 0，复查未恢复 1，等待人工决定 3，已解决 1" in text
     assert "等待人工决定（列出 2/3）：" in text
     assert "  · https://h1.test/specials — ambiguous_offer_match" in text and "https://h2.test" not in text
     assert "基础设施故障（不计入来源天数）：ocr 健康检查失败 HTTP 503；page_not_accessible 40/120 页" in text
     assert "站点无法访问：2 个来源在计数，最长 9/14 天" in text
-    assert "流水线问题（每日自动重试，不移出监控）：image_capture_incomplete 2 个（最长 5 天），ConnectionError 1 个（最长 0 天）" in text
+    assert "流水线问题（每日自动重试，不移出监控）：image_capture_incomplete 2 个（最长 5 天，最近失败 11-06），ConnectionError 1 个（最长 0 天，最近失败 11-07）" in text
+    assert "页面信息不足、已终结 2 个：no_validated_offers 2，unsupported_price_evidence 1" in text
     assert "暂停小时重试" not in text
 
 

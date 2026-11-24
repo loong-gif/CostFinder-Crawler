@@ -1,10 +1,4 @@
-"""Deploy the patched self-hosted Firecrawl with /v2/monitor to the monitor host (infra/firecrawl/).
-
-Ships infra/firecrawl over SSH and runs its deploy.sh as root in WSL: builds costfinder/firecrawl-monitor:current from the
-pinned official image plus patches, starts the monitor Postgres and the GCS emulator, creates the monitor tables, switches
-the Firecrawl api to the patched image and waits until GET /v2/monitor answers 200. Firecrawl is unavailable for about a
-minute while the api restarts.
-"""
+# 部署期间 Firecrawl api 重启，约一分钟不可用。
 from __future__ import annotations
 
 import argparse
@@ -32,7 +26,7 @@ def archive() -> bytes:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Deploy the patched self-hosted Firecrawl with /v2/monitor to the monitor host (infra/firecrawl/)")
     parser.add_argument("--host", default=HOST)
     args = parser.parse_args()
     command = (f'wsl -u root -e sh -c "rm -rf {REMOTE_DIR} && mkdir -p {REMOTE_DIR} && '

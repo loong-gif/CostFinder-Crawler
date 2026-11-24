@@ -1,4 +1,3 @@
-"""discover-pages 的站内搜索后端：自托管 /v1/search 的健康状态与 Firecrawl 云端 /v2/search 的额度控制。"""
 from __future__ import annotations
 
 import threading

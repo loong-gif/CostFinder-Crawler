@@ -1,8 +1,6 @@
-"""监控服务器（公网 72.52.161.65）上 HTTP 服务的地址，只在这里定义。
-
-本机经 Tailscale 调用服务器的 Tailscale 地址（服务器的 Tailscale-In 规则放行 tailnet 内的全部端口，与本机公网 IP 无关）；
-代码运行在监控主机的部署目录时调用 127.0.0.1。
-"""
+# 监控服务器（公网 72.52.161.65）上 HTTP 服务的地址只在这里定义。
+# 本机经 Tailscale 调用服务器的 Tailscale 地址（服务器的 Tailscale-In 规则放行 tailnet 内的全部端口，与本机公网 IP 无关）；
+# 代码运行在监控主机的部署目录时调用 127.0.0.1。
 from __future__ import annotations
 
 from pathlib import Path

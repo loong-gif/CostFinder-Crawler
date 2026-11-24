@@ -1,4 +1,3 @@
-"""discover-pages 的单商家发现：站点地图与站内搜索得到候选页，抓取并按价格证据评估，促销中心页跟一跳。"""
 from __future__ import annotations
 
 import argparse

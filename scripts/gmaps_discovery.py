@@ -1,16 +1,7 @@
-#!/usr/bin/env python3
-"""Discover businesses through the google-maps-scraper web API.
-
-``--city C --state S --out FILE`` writes a JSON list of places for one city (``register-businesses`` input).
-``--due`` re-discovers every active city whose ``next_discovery_at`` has passed (``state/crawl_schedule/cities.json``,
-never-discovered cities first, at most ``--max-cities``): each city's places go to
-``output/pipeline/discover_businesses/<UTC timestamp>/<city>_<state>.json`` and are registered right away
-(apply.sql per city, run through the Supabase MCP), which also moves the city's next discovery date.
-
-The scraper runs on the monitor server (port 8081, task ``CostFinderGmapsScraper``) and is called directly at the
-address in ``utils.service_endpoints``. ``GMAPS_SCRAPER_PROXIES`` (comma-separated proxy URLs) is optional; the server
-reaches Google directly, so none is needed.
-"""
+# --due 逐城市重新发现：地点写入 output/pipeline/discover_businesses/<UTC timestamp>/<city>_<state>.json，
+# 并立即登记（每个城市一个 apply.sql，经 Supabase MCP 执行），登记同时推后该城市的下次发现日期。
+# scraper 运行在监控服务器（端口 8081，任务 CostFinderGmapsScraper），按 utils.service_endpoints 的地址直接调用；
+# 服务器直连 Google，GMAPS_SCRAPER_PROXIES 可不设。
 from __future__ import annotations
 
 import argparse
@@ -65,7 +56,7 @@ def discover_due(client: GmapsClient, args: argparse.Namespace) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Discover businesses through the google-maps-scraper web API (--city/--state/--out for one city, --due for every due city)")
     parser.add_argument("--city")
     parser.add_argument("--state", help="two-letter state code")
     parser.add_argument("--out", type=Path)

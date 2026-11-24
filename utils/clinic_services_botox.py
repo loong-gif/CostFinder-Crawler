@@ -1,4 +1,3 @@
-"""Extract Botox unit pricing from Firecrawl crawl markdown pages."""
 from __future__ import annotations
 
 import re

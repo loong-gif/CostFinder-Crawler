@@ -1,4 +1,3 @@
-"""Write-time gate for promotion evidence verified in a rendered browser page."""
 from __future__ import annotations
 
 from dataclasses import dataclass

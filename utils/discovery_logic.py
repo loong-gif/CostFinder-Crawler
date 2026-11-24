@@ -1,4 +1,3 @@
-"""Re-discovery rules: classify discovered places into inserts, line crossings and refreshes."""
 from __future__ import annotations
 
 import re

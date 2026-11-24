@@ -1,4 +1,3 @@
-"""Persist Firecrawl Search API responses."""
 from __future__ import annotations
 
 import hashlib

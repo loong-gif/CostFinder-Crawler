@@ -1,4 +1,3 @@
-"""Shared Supabase access helpers for the current CostFinder schema."""
 from __future__ import annotations
 
 import os

@@ -81,7 +81,7 @@ def test_partial_breakpoint_even_empty_extraction_cannot_retire(tmp_path):
 
 def test_expired_campaign_is_retired_only_when_current_identity_and_coverage_match():
     graph=_graph();graph['promotions'][0].update(promotion_title='September specials',campaign_end_date='2026-09-30')
-    evidence=_evidence(promotion_title='September specials',campaign_end_date='2026-09-30',observed_date='2026-10-14',all_offers_extracted=True,
+    evidence=_evidence(page_title='September specials',campaign_end_date='2026-09-30',observed_date='2026-10-14',all_offers_extracted=True,
                        breakpoint_coverage=coverage())
     plan=build_plan(SOURCE,graph,evidence,{})
     assert plan['status']=='ready',plan

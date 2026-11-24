@@ -1,9 +1,4 @@
-#!/usr/bin/env python3
-"""Extract page-level clinic promotions from a dated scrape-raw batch.
-
-The command is intentionally dry-run by default.  ``--apply`` is required before
-the script will insert or update ``clinic_promotions`` rows.
-"""
+# 默认只预演（dry-run）；必须带 --apply 才会插入或更新 clinic_promotions 行。
 from __future__ import annotations
 
 import argparse
@@ -18,6 +13,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils.promo_paths import sanitized_output_path as _output_path
+from utils.page_title import choose_title
 from utils.promo_extraction import llm_extract_promotions, merge_promotion_items
 from utils.recent_raw_extraction import (
     promotion_evidence_markdown,
@@ -121,12 +117,9 @@ def run(
                     }
                 )
                 continue
-            merged = merge_promotion_items(
-                items,
-                evidence,
-                webpage_title=_metadata_text(row, "title"),
-                source_url=source_url,
-            )
+            # promotion_title 只取页面 <title>；没有可用标题时 choose_title 抛出 TitleUnavailable，该页不写入
+            merged = {**merge_promotion_items(items, evidence, source_url=source_url),
+                      "promotion_title": choose_title([_metadata_text(row, "title")])}
             persistence = persist_page_promotion(
                 client,
                 business_id=gate.business_id,
@@ -208,7 +201,7 @@ def run(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Extract page-level clinic promotions from a dated scrape-raw batch (dry-run unless --apply)")
     parser.add_argument("--apply", action="store_true", help="write accepted rows")
     parser.add_argument("--batch_date", default=DEFAULT_BATCH_DATE)
     parser.add_argument("--timezone", default=DEFAULT_TIMEZONE)

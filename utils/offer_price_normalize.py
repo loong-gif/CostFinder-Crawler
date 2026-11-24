@@ -1,4 +1,3 @@
-"""Normalize promo offer price fields for write and backfill."""
 from __future__ import annotations
 
 import re
@@ -23,14 +22,30 @@ def discount_only_price_model(offer: Mapping[str, Any]) -> str:
     return offer["price_model"]
 
 
+def parse_price_strict(value: Any) -> Optional[float]:
+    # 空值返回 None，无法解析的文字抛出 ValueError
+    if value is None or str(value).strip() == "":
+        return None
+    return float(re.sub(r"[,$]", "", str(value)).strip())
+
+
 def parse_price(value: Any) -> Optional[float]:
-    if value is None or value == "":
-        return None
-    cleaned = re.sub(r"[,$]", "", str(value)).strip()
     try:
-        return float(cleaned)
-    except (ValueError, TypeError):
+        return parse_price_strict(value)
+    except ValueError:
         return None
+
+
+def parse_fee(value: Any) -> Optional[float]:
+    # 与 parse_price 不同：字符串里夹带文字时取第一个数字
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    match = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
+    if not match:
+        return None
+    return float(match.group(0))
 
 
 def _extract_prices_from_text(text: str) -> tuple[Optional[float], Optional[float]]:

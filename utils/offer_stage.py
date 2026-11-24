@@ -1,10 +1,6 @@
-"""第 5 段：clinic_promotions.promotion_content / clinic_memberships.benefits 抽取为 promo_offer_master + promo_offer_items。
-
-读取：snapshot_tables 生成只读快照查询；计划基于快照生成并冻结为 JSON；
-应用：render_apply 渲染单个 DO 块，逐源核对源行与已有 offer 的 updated_at 及 item id 集合未变化后写入，
-写后核对 is_active 与预期一致，块末执行 AGENTS.md 的 blanket 检查，任一不符即 raise exception 整体回滚。
-服务映射（service_id）由第 6 段负责。
-"""
+# 第 5 段：promotion_content / benefits 抽取为 offer + item。服务映射（service_id）由第 6 段负责。
+# 应用：逐源核对源行与已有 offer 的 updated_at 及 item id 集合未变化后写入，写后核对 is_active 与预期一致，
+# 块末执行 AGENTS.md 的 blanket 检查，任一不符即 raise exception 整体回滚。
 from __future__ import annotations
 
 import json

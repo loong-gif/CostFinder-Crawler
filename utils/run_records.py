@@ -1,4 +1,3 @@
-"""定时任务的运行记录：每次运行一行 runs，输出逐行写入 run_output（替代 logs/*.log）。"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

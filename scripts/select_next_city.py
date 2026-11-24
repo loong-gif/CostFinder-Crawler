@@ -1,13 +1,4 @@
-#!/usr/bin/env python3
-"""Manage the new-city queue in ``state/crawl_schedule/cities.json``.
-
-  add CITY STATE [--supply N]   add a candidate city
-  pick                          choose the next city (weekly slot) and mark it onboarding
-  pilot CITY STATE              record the pilot result; the qualifying count (places that passed the filter and
-                                have a website) comes from candidates.json written by register-businesses
-
-Demand (signups per city) is read with read-sql + read-snapshot, or from ``--snapshot``.
-"""
+# pilot 的合格数（通过筛选且有网站的地点）来自 register-businesses 写出的 candidates.json。
 from __future__ import annotations
 
 import argparse
@@ -36,7 +27,7 @@ def load_demand(snapshot: Path | None, now: datetime) -> dict[str, int]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Manage the new-city queue in state/crawl_schedule/cities.json (add / pick / pilot)")
     sub = parser.add_subparsers(dest="command", required=True)
     add = sub.add_parser("add")
     add.add_argument("city")

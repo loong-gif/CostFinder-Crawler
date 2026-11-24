@@ -1,4 +1,4 @@
-"""Reuse persisted human browser verification for its original capture only."""
+# 已保存的人工浏览器核验只复用于它对应的原始 capture
 from __future__ import annotations
 
 from pathlib import Path

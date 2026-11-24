@@ -1,4 +1,3 @@
-"""Map promo_offer_master Botox rows into clinic_services catalog fields."""
 from __future__ import annotations
 
 import re

@@ -1,4 +1,4 @@
-"""监控运行各阶段、每个事件各步骤的耗时：输出 {"phase": "stage", ...} 行并写进运行报告，用来按实测设定各阶段的运行上限。"""
+# 耗时输出 {"phase": "stage", ...} 行并写进运行报告，用来按实测设定各阶段的运行上限
 from __future__ import annotations
 
 import json

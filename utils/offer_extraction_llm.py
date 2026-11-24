@@ -1,6 +1,3 @@
-"""
-LLM-driven offer extraction helpers.
-"""
 from __future__ import annotations
 
 import json

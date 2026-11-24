@@ -1,6 +1,3 @@
-"""
-Utilities for detecting price-related signals in social captions.
-"""
 from __future__ import annotations
 
 import re

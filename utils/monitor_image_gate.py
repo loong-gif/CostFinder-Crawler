@@ -1,8 +1,9 @@
-"""File policy checked at the pending-SQL rendering boundary (the image control file lives next to pending_sql/)."""
+# 在渲染 pending SQL 的边界检查的文件策略（图片控制文件与 pending_sql/ 同目录）。
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from utils.monitor_price_store import read_json
+from utils.pipeline_db import EVIDENCE_MAX_AGE
 from utils.monitor_rendered_browser import BREAKPOINT_NAMES
 from utils.monitor_image_evidence import compare_reads, critical_fields, source_tokens
 from utils.monitor_visibility_evidence import coverage_complete
@@ -16,7 +17,7 @@ def capture_is_current(browser):
     try:
         captured = datetime.fromisoformat(browser["captured_at"].replace("Z", "+00:00"))
         age = datetime.now(timezone.utc) - captured
-        return timedelta(0) <= age <= timedelta(hours=24)
+        return timedelta(0) <= age <= EVIDENCE_MAX_AGE
     except (KeyError, TypeError, ValueError):
         return False
 

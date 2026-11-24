@@ -1,6 +1,7 @@
-"""促销写入规则；正则与日期口径同数据库迁移 20261103043251_promotion_identity_guards.sql 保持一致。"""
+# 促销写入规则；正则与日期口径同数据库迁移 20261103043251_promotion_identity_guards.sql 保持一致。
 from __future__ import annotations
 
+import calendar
 import re
 from datetime import date, datetime
 from typing import Any, Iterable
@@ -25,6 +26,10 @@ CAMPAIGN_TIMEZONE = "America/Los_Angeles"
 
 _DISCOUNT_RE = re.compile(DISCOUNT_EVIDENCE_PATTERN, re.IGNORECASE)
 _HUB_SEGMENT_RE = re.compile(HUB_SEGMENT_PATTERN, re.IGNORECASE)
+
+# 月份全称与三字母缩写（小写）到月份数字
+MONTHS = {name.casefold(): number for number, name in enumerate(calendar.month_name) if name}
+MONTHS.update({name.casefold(): number for number, name in enumerate(calendar.month_abbr) if name})
 
 
 class PromotionRejected(ValueError):
@@ -73,3 +78,28 @@ def parse_campaign_date(value: Any, *, reference: date | None = None) -> date | 
         return None
     year_now = (reference or today()).year
     return dateutil_parser.parse(text, default=datetime(year_now, 1, 1)).date()
+
+
+def yearless_date(value: str, year: int) -> date | None:
+    """没有年份的日期（"October 31"、"10/31"、只有月份的 "July"）按观察年份解释；只有月份时取当月最后一天。"""
+    text = value.strip().rstrip(".").casefold()
+    numeric = re.fullmatch(r"(\d{1,2})/(\d{1,2})", text)
+    named = re.fullmatch(r"([a-z]+)\.?\s*(\d{1,2})?(?:st|nd|rd|th)?", text)
+    if numeric:
+        month, day = int(numeric[1]), int(numeric[2])
+    elif named and named[1] in MONTHS:
+        month = MONTHS[named[1]]
+        day = int(named[2]) if named[2] else calendar.monthrange(year, month)[1]
+    else:
+        return None
+    try:
+        return date(year, month, day)
+    except ValueError:
+        pass
+    # 该日期在观察年不存在（2 月 29 日）时，取观察年之前最近一个存在该日期的年份
+    for earlier in range(year - 1, year - 9, -1):
+        try:
+            return date(earlier, month, day)
+        except ValueError:
+            continue
+    return None

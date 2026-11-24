@@ -1,27 +1,13 @@
-"""Skincare / retail catalog persistence helpers."""
 from __future__ import annotations
 
 import re
 from functools import lru_cache
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
 
+from utils.offer_price_normalize import parse_fee
+from utils.promo_paths import normalized_host
 
 _PRICE_RE = re.compile(r"\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
-
-
-def _parse_fee(value: Any) -> Optional[float]:
-    if value in (None, ""):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    match = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
-    if not match:
-        return None
-    try:
-        return float(match.group(0))
-    except ValueError:
-        return None
 
 
 @lru_cache(maxsize=1)
@@ -67,10 +53,10 @@ def infer_product_name(offer: Dict[str, Any]) -> str:
 
 
 def infer_product_prices(offer: Dict[str, Any]) -> tuple[Optional[float], Optional[float]]:
-    sale = _parse_fee(offer.get("discount_price"))
-    regular = _parse_fee(offer.get("original_price") or offer.get("regular_price"))
+    sale = parse_fee(offer.get("discount_price"))
+    regular = parse_fee(offer.get("original_price") or offer.get("regular_price"))
     raw = str(offer.get("offer_raw_text") or "")
-    prices = [_parse_fee(match.group(1)) for match in _PRICE_RE.finditer(raw)]
+    prices = [parse_fee(match.group(1)) for match in _PRICE_RE.finditer(raw)]
     prices = [price for price in prices if price is not None]
     if sale is None and prices:
         sale = prices[-1]
@@ -93,7 +79,7 @@ def staging_context_from_offer(
         }
     domain_name = str(offer.get("source_name") or "").strip().lower()
     if not domain_name and source_url:
-        domain_name = urlparse(source_url).netloc.replace("www.", "").lower()
+        domain_name = normalized_host(source_url)
     return {
         "domain_name": domain_name,
         "subpage_url": source_url,

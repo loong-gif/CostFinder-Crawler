@@ -1,4 +1,3 @@
-"""Read helpers: resolve membership plan fields via FK join."""
 from __future__ import annotations
 
 import json

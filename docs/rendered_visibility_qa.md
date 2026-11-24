@@ -108,7 +108,7 @@ When a claim is not in the visible text, the command proceeds automatically:
 2. An image visitors cannot load (HTTP error status) or that is not a raster image gives no text. A failing OCR service is retried; when it keeps failing the command stops, so an OCR failure never becomes `not_visible`.
 3. A claim matched in the OCR text becomes `image_only`; otherwise it is `not_visible` and is excluded from the write by `utils.rendered_visibility_gate.filter_visible_source_content`. When the page content changes, the next monitor run verifies it again.
 
-The final gate is evaluated against the current database, not the original scrape report. The 2026-09-18 run produced `outputs/final_visibility_gate_audit_20260918.json`: 160 active Promotions, 1,444 active claims, 160 verified records, 0 unmatched claims, and 0 active Offers attached to inactive Promotions. Active Offers attached to empty active Promotions are also rejected; the final run deactivated 51 such Offers.
+The final gate is evaluated against the current database, not the original scrape report. Active Offers attached to empty active Promotions are rejected.
 
 ## 监控中的爬虫可见性证据
 

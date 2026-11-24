@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Promotion monitoring, file evidence/plans, and pending SQL files (no database writes)."""
 from __future__ import annotations
 
 import copy
@@ -7,7 +5,7 @@ import json
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,15 +19,19 @@ from utils.monitor_price_extract import extract_evidence, render_page
 from utils.monitor_price_plan import build_plan
 from utils.monitor_price_store import atomic_json, digest, manual_protections, now, read_json, run_lock
 from utils.monitor_price_writer_plan import normalize_source_url, source_graph
-from utils.monitor_pending_sql import plan_write_block, render_pending, settle
+from utils.monitor_pending_sql import plan_write_block, render_pending
+from utils.monitor_event_selection import select_events
 from utils.monitor_image_gate import capture_is_current, image_writes_enabled
+from utils.pipeline_db import EVIDENCE_MAX_AGE
 from utils.monitor_rendered_checks import confirmed_not_found
 from utils.monitor_queue import BUCKET_PREFIX, build_config, config_urls
 from utils.monitor_changes import collect, pending, summary, sync
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_run_args import parse_args
 from utils.run_stages import Stages, event_steps, timed
-from utils.monitor_review_policy import event_status, failure_item, gate_status, needs_review
+from utils.monitor_review_policy import (
+    content_digest, event_status, failure_item, gate_status, needs_review, rejection_repeated,
+)
 from utils.monitor_price_visual_receipts import stored_browser
 from utils.monitor_event_queue import (
     data_quality_recheck_urls, enqueue_data_quality_rechecks, enqueue_expired_campaign_checks,
@@ -53,10 +55,12 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
     directory = root / "sync" / event["event_id"]
     plan_path = directory / "plan.json"
     archived = False
+    step, cached, page_digest = "bind", None, None
     try:
         # Scope checks precede the cache: old ready plans must not bypass them.
         sources = bind_source(event["url"], snapshot)
         if event.get("retry_reason") == "fresh_scrape_required":
+            step = "fresh_evidence"
             newest = fresh_evidence(root, event["url"], event["fresh_evidence_after"])
             event["artifact_path"] = str(newest)
             event["artifact_id"] = newest.stem
@@ -65,7 +69,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
             if event.get("receipt", {}).get("resume_required"):
                 return cached
             prepared = datetime.fromisoformat(cached.get("prepared_at", "1970-01-01T00:00:00+00:00"))
-            stale = cached.get("status") == "ready" and datetime.now(timezone.utc) - prepared > timedelta(hours=24)
+            stale = cached.get("status") == "ready" and datetime.now(timezone.utc) - prepared > EVIDENCE_MAX_AGE
             cached_browser = read_json(directory / "browser.json", {})
             if cached_browser.get("final_url"):
                 check_promotion_source(cached_browser["final_url"], snapshot)
@@ -79,6 +83,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
             atomic_json(directory / f"plan_attempt_{attempt}.json", cached)
             event["attempt"] = attempt
             archived = True
+        step = "render"
         artifact = read_json(Path(event["artifact_path"]))
         graphs = [source_graph(snapshot_business_graph(snapshot, source["business_id"]), source) for source in sources]
         # business_id 只用于同一页面内规格截图的去重键，各分店共用同一次渲染
@@ -106,7 +111,10 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
             atomic_json(directory / "evidence.json",{"url":event["url"],"http_status":404,
                         "visible_not_found":browser["text"],"screenshot_path":browser.get("screenshot_path")})
         else:
+            step = "extract"
             evidence = timed("extract", extract_evidence, artifact, browser, directory, None, snapshot["service_names"])
+            page_digest = content_digest(evidence, browser)
+            step = "plan"
             branch_plans = [timed("plan", build_plan, source, graph, copy.deepcopy(evidence), protections)
                             for source, graph in zip(sources, graphs)]
         prepared_at = now()
@@ -117,9 +125,14 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
             if branch.get("image_retry_reason") and branch["status"] != "ready":
                 branch["review"].append({"reason":branch["image_retry_reason"],"blocking":False})
         plan = branch_plans[0] if len(branch_plans) == 1 else combine_branch_plans(event["url"], branch_plans)
+        if page_digest:
+            # 同一页面内容上与上一份计划相同的内容拒绝：终结，页面变化（摘要不同）时重新处理
+            plan["content_digest"] = page_digest
+            if rejection_repeated(plan, cached):
+                plan["rejection_repeated"] = True
     except Exception as exc:
         plan = {"schema_version":1,"status":"review", "source":{"url":event["url"]},
-                "operations":[],"review":[failure_item(exc)],"event_id":event["event_id"],"prepared_at":now()}
+                "operations":[],"review":[failure_item(exc, step)],"event_id":event["event_id"],"prepared_at":now()}
     if state_docs.exists(plan_path) and not archived:
         attempt = int(event.get("attempt", 0)) + 1
         atomic_json(directory / f"plan_attempt_{attempt}.json", read_json(plan_path))
@@ -135,39 +148,16 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
 
 
 def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None,
-                   retryable_only: bool = False, retry_probe_urls: set[str] | None = None) -> dict:
+                   retryable_only: bool = False, retry_probe_urls: set[str] | None = None,
+                   configured_urls: set[str] | None = None) -> dict:
     limits = RetryLimits(root)
     probes = {normalize_source_url(url) for url in (retry_probe_urls or set())}
     protection_path = root / "manual_protections.json"
     protections = manual_protections(read_json(protection_path, {}))
     atomic_json(protection_path, protections)
-    pending = []
-    for path, event in state_docs.items(root / "events"):
-        if event.get("status") == "pending_sql":
-            # SQL 文件已由会话中的 agent 执行并移入 applied/ 则事件完成；文件丢失则重新渲染
-            settled = settle(event["receipt"], root)
-            if settled != "pending_sql":
-                event["status"] = settled
-                if settled == "retryable":
-                    event.update(retry_reason="pending_sql_missing")
-                    event.pop("receipt")
-                atomic_json(path, event)
-        if event.get("status") not in {"completed", "superseded", "pending_sql", "excluded"}:
-            pending.append((event.get("created_at", ""), path, event))
-    pending.sort(key=lambda row:row[0])
-    latest = {}
-    for _, path, event in pending:
-        latest[normalize_source_url(event["url"])] = path
-    selected = []
-    for _, path, event in pending:
-        if path != latest[normalize_source_url(event["url"])]:
-            event.update(status="superseded", superseded_at=now())
-            atomic_json(path,event)
-        elif retryable_only and limits.paused("processing", event["url"]):
-            # 暂停小时重试的来源由每日主任务抓到新正文后续跑，小时重试不选入、不计入报告与退出码
-            continue
-        elif not retryable_only or event.get("status") == "retryable":
-            selected.append(path)
+    pending, selected = select_events(root, limits, retryable_only=retryable_only,
+                                      configured_urls=configured_urls, probes=probes)
+    final_rejections = []
     if event_limit:
         selected = selected[:event_limit]
     plans, event_seconds = [], []
@@ -201,6 +191,10 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
             event_seconds.append({"url":event["url"],**steps})
             if event.get("status") == "retryable":
                 limits.failed("processing", event["url"], (plan.get("review") or [{}])[-1].get("reason"))
+            elif plan.get("rejection_repeated"):
+                # 同一页面内容上同一内容拒绝：终结，离开暂停清单
+                limits.succeeded("processing", event["url"])
+                final_rejections.append({"url": event["url"], "reasons": sorted({item["reason"] for item in plan["review"]})})
             elif not plan.get("image_retry_reason"):
                 limits.succeeded("processing", event["url"])
             plans.append((path,plan))
@@ -231,12 +225,12 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
             "source_status_counts":dict(Counter(row["status"] for row in results)),
             "previously_verified":verified_batch_results(root, snapshot),
             "protection_count":len(protections["entries"]), "queued_events":len(pending),
-            "selected_events":len(plans), "event_seconds":event_seconds}
+            "selected_events":len(plans), "event_seconds":event_seconds, "final_rejections":final_rejections}
 
 
 def main() -> int:
     load_dotenv(ROOT / ".env")
-    args = parse_args(__doc__, ROOT / "output/self_hosted_monitor_state")
+    args = parse_args("Promotion monitoring, file evidence/plans, and pending SQL files (no database writes).", ROOT / "output/self_hosted_monitor_state")
     root = args.state_dir
     with run_lock(root):
         reports, firecrawl, stages = [], {}, Stages()
@@ -269,7 +263,8 @@ def main() -> int:
             paused_before = RetryLimits(root).paused_urls()
             started = datetime.now(timezone.utc)
             selected_urls = capture_urls(root, config, quality_urls, changes, retry_only=args.retry_transient_only,
-                                         capture_all=args.recheck_data_quality_only or args.all_pages, started=started)
+                                         capture_all=args.recheck_data_quality_only or args.all_pages, started=started,
+                                         paused_retry_limit=args.paused_retry_limit)
             reports = capture(root, config, args.monitor or list(config["monitors"]), selected_urls, limit=args.limit,
                               changes=changes, run_monitor=run_monitor)
             stages.mark("capture")
@@ -282,12 +277,15 @@ def main() -> int:
             expiry_checks = 0
             quality_checks = 0
         queue = load_config(args.config) if args.config else build_config(snapshot, root)
-        RetryLimits(root).refresh_scrapes(set(config_urls(queue)))
-        weekly_probe = bool(reports) and not args.retry_transient_only
-        probe_urls = {url for report in reports for url in report.get("successful_urls", [])} if weekly_probe else set()
+        monitored_urls = set(config_urls(queue))
+        RetryLimits(root).refresh_scrapes(monitored_urls)
+        RetryLimits(root).prune(monitored_urls)
+        # 本轮抓到新证据的来源（含小时重试重新抓取的暂停来源）在本轮处理
+        probe_urls = {url for report in reports for url in report.get("successful_urls", [])}
         stages.mark("enqueue")
         report = process_events(root,snapshot,event_limit=args.event_limit,
-                                retryable_only=args.retry_transient_only, retry_probe_urls=probe_urls)
+                                retryable_only=args.retry_transient_only, retry_probe_urls=probe_urls,
+                                configured_urls=monitored_urls)
         stages.mark("events")
         report["monitors"] = reports
         report["firecrawl"] = {**firecrawl, **summary(root, MONITORED)}

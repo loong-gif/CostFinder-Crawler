@@ -4,7 +4,6 @@
 | --- | --- |
 | 状态 | 试点定稿（2026-10-27 金标 38 条：一致率 / 正确率 100%） |
 | 适用范围 | 商户发现（`gmaps_discovery`）、目录入库 `master_business_info.city`、站点 `/[state]/[city]` |
-| 相关材料 | 试点报告 `us_admin_city_pilot_20261027_v2.md`；原始方案草稿 `us_admin_division_city_plan_20261027.md` |
 | 原则 | **坐标与面域定归属；多名字并存；展示名有规则；搜索用别名扩展，不把单个 city 字符串当成行政单位** |
 
 ---

@@ -1,4 +1,3 @@
-"""Download relevant promotion and membership images and assemble OCR markdown."""
 from __future__ import annotations
 
 import io

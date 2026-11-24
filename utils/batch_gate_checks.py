@@ -1,9 +1,5 @@
-"""Checks every data-update batch must pass before it counts as complete.
-
-Each query must return zero rows, except rows deliberately retained and
-documented in the batch's retained file. All queries run as one read-only
-snapshot (``read.sql`` executed by ``utils.pipeline_db.fresh_snapshot``).
-"""
+# 每个数据更新批次完成前必须通过的检查：每条查询都必须返回零行，批次 retained 文件中登记的有意保留行除外。
+# 所有查询在同一个只读快照中执行（read.sql 经 utils.pipeline_db.fresh_snapshot 执行）。
 from __future__ import annotations
 
 import json
@@ -11,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from utils import pipeline_db
+from utils.offer_shells import OFFER_SHELL_MIN_AGE_SQL
 from utils.pipeline_db import literal
 from utils.pipeline_run import PROJECT_ROOT
 from utils.promo_offer_items_db import AGENTS_BLANKET_PATTERN
@@ -150,8 +147,7 @@ select m.id, m.is_active, m.created_at
   from promo_offer_master m
   left join promo_offer_items i on i.offer_id = m.id
  where i.offer_item_id is null
-   and (m.is_active or m.created_at < now() - interval '24 hours')
-""",
+   and (m.is_active or m.created_at < now() - """ + OFFER_SHELL_MIN_AGE_SQL + ")\n",
     # J. Non-package offers that still look like unsplit OR lists or multi-item AND composition.
     "J_unsplit_or_and_composition": r"""
 select m.id, m.is_package, m.offer_raw_text, count(i.offer_item_id) as item_count

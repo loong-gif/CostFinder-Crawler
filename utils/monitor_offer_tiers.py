@@ -1,4 +1,3 @@
-"""商品规格截图中的 offer，以及新老客户、会员与非会员价格档的合并。"""
 from __future__ import annotations
 
 import re

@@ -1,10 +1,5 @@
-#!/usr/bin/env python3
-"""Review a discovery batch and decide which pages are added.
-
-Reads ``<batch-dir>/discovered.json`` and writes ``<batch-dir>/decisions.json``, the file every later stage
-reads. Approved pages join the monitor queue once ``extract-pages`` writes them into ``clinic_promotions`` /
-``clinic_memberships``. The database is read through an automatic read-only snapshot; nothing is written.
-"""
+# decisions.json 是之后每个阶段读取的文件；通过审核的页面在 extract-pages 写入 clinic_promotions / clinic_memberships 后进入监控队列。
+# 数据库经自动只读快照读取，不写库。
 from __future__ import annotations
 
 import argparse
@@ -40,7 +35,7 @@ def load_pages(path: Path) -> List[Dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Review a discovery batch (discovered.json) and write decisions.json with the pages to add")
     parser.add_argument("--batch-dir", type=Path, default=DISCOVERY_DIR)
     parser.add_argument("--today", help="override today's date (YYYY-MM-DD) for tests")
     args = parser.parse_args()

@@ -36,3 +36,12 @@ def test_all_deleted_real_items_do_not_allow_unit_offer_activation():
 ])
 def test_real_discount_only_offers_keep_the_existing_total_price_representation(master):
     assert discount_only_price_model(master) == "total"
+
+
+# 来自 skinstudiookc 促销 3502 的 offer 18773：套餐被标成单价，数据库激活守卫会把它停用
+def test_unit_priced_package_is_rejected_before_write():
+    from utils.offer_stage_extract import _finalize
+    master = {"offer_raw_text": "January Specials PRX-C Radiance & Melasma Treatment PKG X4 $999",
+              "price_model": "per_unit", "discount_price": 999.0, "discount_amount": None, "discount_percent": None}
+    items = [{"item_name": "PRX-C Radiance & Melasma Treatment", "quantity": 4, "unit_price": None}]
+    assert _finalize({"is_package": True}, master, items) == "per_unit_package"

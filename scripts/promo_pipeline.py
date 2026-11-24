@@ -1,22 +1,5 @@
-#!/usr/bin/env python3
-"""Single entry point for the standard promotion / membership pipeline.
-
-    python scripts/promo_pipeline.py <command> [command options]
-
-Stages, in order:
-  1 discover-businesses -> register-businesses   Google Maps scraper finds businesses
-  2 discover-pages -> review-pages -> render-pages promotion / membership URLs per business domain
-  3 crawl                                          self-hosted Firecrawl into the local raw store
-  4 extract-pages                                  raw -> clinic_promotions / clinic_memberships
-  5 extract-offers                                 promotion_content / benefits -> offers + items
-  6 link-services                                  offer items -> clinic_services + service_id
-Maintenance: merge-promotions, deactivate-expired, monitor, quality, batch-gate.
-
-Every command runs the script's own ``main()`` with the remaining arguments. No command writes the
-database: ``plan`` reads a read-only snapshot automatically (``read.sql`` run by the Supabase CLI, see
-``utils.pipeline_db.fresh_snapshot``), writes are rendered to a single-transaction ``apply.sql`` that is executed
-through the Supabase MCP (``apply-sql``).
-"""
+# 命令不直接写库：plan 自动读取只读快照（Supabase CLI 运行 read.sql，见 utils.pipeline_db.fresh_snapshot），
+# 写入渲染为单事务 apply.sql，经 Supabase MCP 执行（apply-sql）。
 from __future__ import annotations
 
 import importlib
@@ -28,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# command -> (module, one-line purpose, writes the database?)
+# command -> (module, one-line purpose, what it writes)
 COMMANDS: Dict[str, Tuple[str, str, str]] = {
     "select-city": ("scripts.select_next_city", "pick the next city to scan; pilot result from candidates", "state files"),
     "discover-businesses": ("scripts.gmaps_discovery",

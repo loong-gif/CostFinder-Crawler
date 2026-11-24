@@ -1,8 +1,4 @@
-"""商家登记：把发现结果中的 insert / promote / link / refresh 渲染为单个 DO 块（apply.sql）。
-
-动作种类由 classify_places 按过滤线判定，全部渲染；每条语句在 SQL 内按 google_place_id 判重，
-同一批地点重复渲染、重复执行都不会重复登记或挂接。
-"""
+# 每条语句在 SQL 内按 google_place_id 判重，同一批地点重复渲染、重复执行都不会重复登记或挂接。
 from __future__ import annotations
 
 from typing import Any, Iterable, Mapping

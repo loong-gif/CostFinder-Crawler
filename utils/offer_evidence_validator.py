@@ -1,10 +1,5 @@
-"""Evidence gate for AI-extracted promo offers.
-
-The validator runs immediately before persistence.  It keeps source-backed
-facts, clears unsupported optional values, and quarantines an offer when its
-quoted raw text or its promotional fact is not supported by the scraped page.
-It does not add fields to any database payload or change the extraction schema.
-"""
+# 写入前的证据校验：保留有来源支持的事实，清除无依据的可选值；
+# 原文引用或促销事实得不到抓取页面支持时，整条 offer 隔离。不新增数据库字段，不改变抽取 schema。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,6 +11,7 @@ from utils.clinic_service_extraction import is_promo_offer
 from utils.decision_questions import requires_membership, requires_new_customer, states_promo_price
 from utils.offer_conditions import OfferEvidenceIssue, _normalize_text, sanitize_conditions
 from utils.offer_price_evidence import extract_price_evidence
+from utils.offer_price_normalize import parse_price as _number
 from utils.service_price_guard import quantity_has_bound, infer_explicit_per_unit_price
 from utils.offer_purchase_semantics import service_supported_by_source
 
@@ -57,15 +53,6 @@ class OfferEvidenceDecision:
     reason: str
     offer: dict[str, Any]
     issues: tuple[OfferEvidenceIssue, ...] = ()
-
-
-def _number(value: Any) -> float | None:
-    if value is None or isinstance(value, bool) or str(value).strip() == "":
-        return None
-    try:
-        return float(str(value).replace(",", "").replace("$", "").strip())
-    except (TypeError, ValueError):
-        return None
 
 
 def _same_number(left: Any, right: Any, *, tolerance: float = 0.011) -> bool:

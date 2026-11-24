@@ -1,8 +1,6 @@
-"""促销/会员来源 URL 的身份规则；与数据库函数 fn_source_url_key / fn_promotion_hub_path 保持一致。
-
-身份键 = 小写 host（去掉 www. 与默认端口）+ 小写 path（去掉末尾斜杠）+ 排序后的非跟踪 query 参数。
-协议、fragment 不参与身份判定。
-"""
+# 与数据库函数 fn_source_url_key / fn_promotion_hub_path 保持一致。
+# 身份键 = 小写 host（去掉 www. 与默认端口）+ 小写 path（去掉末尾斜杠）+ 排序后的非跟踪 query 参数。
+# 协议、fragment 不参与身份判定。
 from __future__ import annotations
 
 import re

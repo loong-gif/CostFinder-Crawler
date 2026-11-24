@@ -1,9 +1,4 @@
-"""Run one scheduled task and record it in <state-dir>/costfinder.db (runs, run_output) instead of a log file.
-
-The command's stdout and stderr are saved line by line and echoed. The child gets COSTFINDER_RUN_ID and
-COSTFINDER_RUN_STATE, so the records it saves (utils/state_db.add_record) belong to this run and this database.
---notify sends the Feishu run notice for --task once the command ends (see scripts/notify_monitor_run.py).
-"""
+# 子进程获得 COSTFINDER_RUN_ID 和 COSTFINDER_RUN_STATE，它保存的记录（utils/state_db.add_record）归属本次运行和本数据库。
 from __future__ import annotations
 
 import argparse
@@ -108,7 +103,7 @@ def run(state_dir: Path, task: str, command: list[str], notify: bool, timeout_mi
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Run one scheduled task and record it in <state-dir>/costfinder.db (runs, run_output); --notify sends the Feishu run notice")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--task", required=True)
     parser.add_argument("--notify", action="store_true")

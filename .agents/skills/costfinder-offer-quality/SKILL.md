@@ -7,7 +7,7 @@ description: Use when reviewing, extracting, importing, repairing, or accepting 
 
 让 active Offer 表达来源可以证明的单一商业条款，并让 master、item、service、promotion 或 membership 的状态形成闭环。
 
-涉及抓取层、提取入口或表间架构时，同时遵循 [`costfinder-architecture`](../../../.cursor/skills/costfinder-architecture/SKILL.md)。本 Skill 不授权修改线上数据；按用户当前请求决定只审查还是执行修复。
+本 Skill 不授权修改线上数据；按用户当前请求决定只审查还是执行修复。
 
 ## 事实与归因
 `promotion_content`、membership `benefits` 和其他 `source_content` 是抽取、过滤或持久化后的派生证据。
@@ -25,9 +25,6 @@ description: Use when reviewing, extracting, importing, repairing, or accepting 
 
 ## Active 状态闭环
 
-Firecrawl Monitor 同步例外见 `AGENTS.md` 与 `docs/monitor_price_sync.md`。
-该入口不以 `active_null_service_items=0` 作为价格同步门禁；其他入口的下述要求仍适用。
-
 active 数据至少满足：
 
 - active Offer 的上游 Promotion 或 Membership 仍有效；
@@ -35,8 +32,6 @@ active 数据至少满足：
 - active Item 的 `service_id` 已解析（广域 offer 除外）；
 - `per_unit` Item 有与 Offer 口径一致的 `unit_price`；
 - Item 与 Service 不跨 Business、不名称错配、不在同一 Offer 内重复映射。
-
-`is_offer_extracted` 由数据库触发器根据关联 Offer 行是否存在派生，与 Service 映射和 Item 是否完整无关；完整性通过质量检查单独判断。
 
 并发写入真实存在时，单次清理不算修复。沿实际写入顺序把已确认的不变量放到共享写入边界；例如既拦截 unresolved Item 写入，也拦截随后把 master 重新激活的路径。不要为未发生的并发或输入添加额外防御层。
 

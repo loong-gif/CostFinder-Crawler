@@ -1,4 +1,3 @@
-"""Gate Scrape targets: only URLs whose Search hit shows price evidence."""
 from __future__ import annotations
 
 from typing import Protocol

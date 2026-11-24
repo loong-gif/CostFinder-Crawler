@@ -1,4 +1,3 @@
-"""monitor 计划到 pending SQL：写入前的策略门（图片证据、证据时效），通过后渲染 DO 块并写入 pending_sql/。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone

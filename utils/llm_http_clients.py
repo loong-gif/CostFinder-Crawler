@@ -12,7 +12,7 @@ from urllib3.util.retry import Retry
 
 from utils.llm_quota_fallback import LLMQuotaExceeded
 
-# 生成请求的超时：正常的页面抽取在 6 秒内返回
+# 生成请求的超时（秒）：正常的页面抽取在 6 秒内返回，超过 90 秒按失败处理
 LLM_TIMEOUT_S = 90
 
 

@@ -6,7 +6,8 @@ from offer_stage_support import NOW, existing_item, existing_offer, llm_offer, p
 
 from utils import offer_stage
 from utils.offer_stage_reconcile import plan_source
-from utils.offer_stage_spec import BLANKET_CHECK_SQL, PROMOTIONS, source_evidence
+from utils.offer_stage_spec import PROMOTIONS, source_evidence
+from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 from utils.offer_stage_sql import render_apply
 
 

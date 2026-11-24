@@ -1,6 +1,5 @@
-"""自托管 Firecrawl 的 /v2/monitor：每个监控队列桶（daily_NN / membership_NN）对应一个 Firecrawl 监控，
-每天检查一次，按 goal 判定页面变化是否与促销或会员有关。部署见 infra/firecrawl/，接口见 docs/monitor_price_sync.md。
-"""
+# 每个监控队列桶（daily_NN / membership_NN）对应一个 Firecrawl 监控，按 goal 判定页面变化是否与促销或会员有关。
+# 部署见 infra/firecrawl/，接口见 docs/monitor_price_sync.md。
 from __future__ import annotations
 
 from typing import Any, Iterator
@@ -84,11 +83,6 @@ def sync_monitors(buckets: dict[str, tuple[str, list[str]]], prefixes: tuple[str
         if bucket not in buckets:
             _request("DELETE", f"/v2/monitor/{row['id']}")
     return ids
-
-
-def run_check(monitor_id: str) -> str:
-    """立即运行一次检查（调度之外），返回检查 ID。"""
-    return _request("POST", f"/v2/monitor/{monitor_id}/run")["data"]["id"]
 
 
 def finished_checks(monitor_id: str, after: str | None) -> list[dict[str, Any]]:

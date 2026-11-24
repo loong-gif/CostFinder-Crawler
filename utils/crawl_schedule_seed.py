@@ -1,4 +1,4 @@
-"""抓取调度补种：目录里还没有调度条目的商家和城市，按已有数据生成 schedule.json / cities.json 条目（已有条目不动）。"""
+# 只为还没有调度条目的商家和城市补种，已有条目不动
 from __future__ import annotations
 
 import re

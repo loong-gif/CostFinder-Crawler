@@ -1,9 +1,3 @@
-"""重写 active offer 中有问题的 item_name：
-
-  plan [--snapshot F]  读取只读快照（未给出时自动执行 read.sql 生成 snapshot.json），
-                       调用 LLM 按 item_name 的定义生成新名称，写 plan.json
-  apply-sql --plan F [--batch-size N]   渲染 apply_01.sql ...（每批一个 DO 块），经 MCP 执行
-"""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +16,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "rename_items"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="重写 active offer 中有问题的 item_name（plan 调用 LLM 生成计划，apply-sql 渲染 apply_NN.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     sub.add_parser("plan").add_argument("--snapshot", type=Path)
     apply_parser = sub.add_parser("apply-sql")

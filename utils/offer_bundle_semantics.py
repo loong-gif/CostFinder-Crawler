@@ -1,4 +1,3 @@
-"""组合 offer 的语义：「+」连接的组合项目拆成 item，按原文判定是否为套餐，分号分隔的两条 offer 拆开。"""
 from __future__ import annotations
 
 from copy import deepcopy

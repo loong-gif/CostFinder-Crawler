@@ -1,18 +1,11 @@
-"""Discover promotion pages by topic search in a city (self-hosted Firecrawl /v1/search).
-
-Runs every --query template for every --area, keeps hits whose site belongs to a Google Maps place in one
-of the --city values, and writes to --out-dir:
-  hits.json             every search hit (query, url, title, description)
-  lookups.json          Google Maps places found per unmatched site ("<site> <lookup city>, <state>")
-  register_places.json  matched places: the --input of register-businesses
-  seeds.json            per site: website and promotion-like hit pages, for discover-pages --seeds
-  report.json           search precision (clinic hit rate, out-of-area and unmatched sites)
-Sites without a matching place are looked up in Google Maps and matched again until no site is left
-unlooked-up. Running again with the same --out-dir reuses hits.json and lookups.json, so finished searches
-and lookups are not repeated. Read-only against the database.
-`scheduled-discovery topic` runs the same search as a scheduled batch through registration, pages, offers and
-service links.
-"""
+# --out-dir 的输出：
+#   hits.json             每条搜索命中（query, url, title, description）
+#   lookups.json          未匹配站点在 Google Maps 找到的地点（"<site> <lookup city>, <state>"）
+#   register_places.json  已匹配的地点，即 register-businesses 的 --input
+#   seeds.json            每个站点的网站与疑似促销命中页，供 discover-pages --seeds 使用
+#   report.json           搜索精度（诊所命中率、区域外与未匹配站点）
+# 没有匹配地点的站点会在 Google Maps 查询后再次匹配，直到没有未查询的站点。
+# 用同一 --out-dir 再次运行时复用 hits.json 与 lookups.json，已完成的搜索与查询不重复。对数据库只读。
 from __future__ import annotations
 
 import argparse
@@ -29,7 +22,7 @@ from utils.topic_search_run import add_topic_arguments, search_topic, topic_from
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Discover promotion pages by topic search in a city (self-hosted Firecrawl /v1/search)")
     add_topic_arguments(parser)
     parser.add_argument("--places", action="append", type=Path, required=True,
                         help="discover-businesses output, repeatable")

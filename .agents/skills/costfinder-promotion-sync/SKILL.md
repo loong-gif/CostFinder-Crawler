@@ -7,7 +7,7 @@ description: Use when auditing or synchronizing CostFinder clinic_promotions aga
 
 以当前可验证网页为 active Promotion 的主要事实来源，并把已确认内容同步到完整的下游 Offer 结构。
 
-涉及通用 Offer 价格和关系质量时遵循 [`costfinder-offer-quality`](../costfinder-offer-quality/SKILL.md)；涉及抓取或管线变更时遵循 [`costfinder-architecture`](../../../.cursor/skills/costfinder-architecture/SKILL.md)。本 Skill 不授权抓取之外的线上写入；审查任务只报告，用户要求修复时才更新数据。
+涉及通用 Offer 价格和关系质量时遵循 [`costfinder-offer-quality`](../costfinder-offer-quality/SKILL.md)。本 Skill 不授权抓取之外的线上写入；审查任务只报告，用户要求修复时才更新数据。
 
 ## 判断当前事实
 
@@ -18,14 +18,12 @@ description: Use when auditing or synchronizing CostFinder clinic_promotions aga
 
 ## 同步方式
 
-Firecrawl Monitor 同步例外见 `AGENTS.md` 与 `docs/monitor_price_sync.md`。
 完成状态应区分“价格等字段已同步”和“服务映射完整”，不以映射缺失否定已完成的同步。
 
 1. 从 live 证据构建 expected Offers，每条保留能直接支持价格、适用范围和限制条件的原文。
 2. 将 expected Offers 与当前 active Offers 做语义 diff，而不是只比较记录数量。
 3. 当前页面不再支持的 Offer 设为 inactive；支持的 Offer 更新或创建，并补齐同 Business 的 `clinic_services` 映射和原子 `promo_offer_items`。
 4. 不同服务价格、不同资格或不同优惠口径拆开；只有共同套餐总价下的组成服务放在同一 Offer。
-5. `is_offer_extracted` 由数据库触发器根据关联 Offer 行是否存在派生；服务映射和价格完整性单独检查。
 
 能够明确同步的部分可以落库；仍有泛服务范围、会员 qualifying service、图片上下文或其他无法可靠原子化的内容时，说明剩余边界。
 
@@ -42,7 +40,6 @@ Firecrawl Monitor 同步例外见 `AGENTS.md` 与 `docs/monitor_price_sync.md`�
 - expected Offer 集合与 live 页面一致；
 - unsupported 旧 Offer 已 inactive；
 - active Offer 无 unresolved Service；
-- 价格、条件和 Item scope 均由对应证据支持；
-- `is_offer_extracted` 与关联 Offer 行是否存在一致。
+- 价格、条件和 Item scope 均由对应证据支持。
 
 报告中逐个 Promotion 标注“完成、部分完成、停用或待人工时效判断”，不要把上游内容更新描述成完整下游同步。

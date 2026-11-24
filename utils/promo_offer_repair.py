@@ -1,10 +1,8 @@
-"""Repair planners for promo_offer_master QA governance."""
 from __future__ import annotations
 
 import re
 from collections import defaultdict
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import urlparse
 
 from utils.membership_plans import (
     can_migrate_offer_to_plan,
@@ -13,6 +11,7 @@ from utils.membership_plans import (
 from utils.offer_fingerprint import normalize_unit_type
 from utils.offer_scope_filter import is_consultation_offer, is_membership_plan_offer
 from utils.promo_offer_audit import is_high_confidence_skincare_product, parse_float
+from utils.promo_paths import normalized_host
 from utils.schema_contract import offer_is_active, offer_item_name, offer_source_url
 from utils.service_category_lookup import prefetch_service_categories, resolve_service_category
 
@@ -24,18 +23,6 @@ _SWAP_PAIR_RE = re.compile(
     r"\$?\s*(\d+(?:\.\d+)?)\s*(?:sale|now|member)\s*(?:price)?.*?\$?\s*(\d+(?:\.\d+)?)\s*(?:regular|was|original)",
     re.IGNORECASE | re.DOTALL,
 )
-
-
-def _domain(value: Any) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    try:
-        return urlparse(raw).netloc.lower().removeprefix("www.")
-    except Exception:
-        return ""
 
 
 def _norm_url(value: Any) -> str:
@@ -55,7 +42,7 @@ def build_business_lookup(
         if bid is None:
             continue
         url_map[_norm_url(row.get("source_url"))].add(bid)
-        dom = _domain(row.get("source_url"))
+        dom = normalized_host(row.get("source_url"))
         if dom:
             dom_map[dom].add(bid)
     for row in staging_rows:
@@ -63,14 +50,14 @@ def build_business_lookup(
         if bid is None:
             continue
         url_map[_norm_url(row.get("subpage_url"))].add(bid)
-        dom = _domain(row.get("subpage_url")) or _domain(row.get("domain_name"))
+        dom = normalized_host(row.get("subpage_url")) or normalized_host(row.get("domain_name"))
         if dom:
             dom_map[dom].add(bid)
     for row in master_rows:
         bid = row.get("business_id")
         if bid is None:
             continue
-        dom = _domain(row.get("website"))
+        dom = normalized_host(row.get("website"))
         if dom:
             dom_map[dom].add(bid)
     return url_map, dom_map
@@ -88,7 +75,7 @@ def resolve_business_id(
     ids = url_map.get(source_url) or set()
     if len(ids) == 1:
         return next(iter(ids)), "exact_source_url"
-    dom = _domain(source_url) or _domain(offer.get("source_name"))
+    dom = normalized_host(source_url) or normalized_host(offer.get("source_name"))
     ids = dom_map.get(dom) or set()
     if len(ids) == 1:
         return next(iter(ids)), "unique_domain"

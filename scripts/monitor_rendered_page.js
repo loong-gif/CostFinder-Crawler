@@ -1,5 +1,5 @@
 // Deterministic DOM visibility scanner, evaluated in each rendered frame.
-(async function() {
+(async function(options) {
   const visible = el => {
     for (let p = el; p; p = p.parentElement || p.getRootNode().host) {
       const s = getComputedStyle(p);
@@ -11,6 +11,20 @@
   const roots = [document.body];
   for(let index=0;index<roots.length;index++) {
     for(const el of roots[index].querySelectorAll('*')) if(el.shadowRoot) roots.push(el.shadowRoot);
+  }
+  // 遮罩的选择与判定只在这里定义：固定定位、面积超过视口 35%、z-index>0 的可见元素
+  const overlayElements = () => roots.flatMap(root=>[...root.querySelectorAll('*')]).filter(visible).filter(el=>{
+    const s=getComputedStyle(el),r=el.getBoundingClientRect();
+    return s.position==='fixed' && r.width*r.height>innerWidth*innerHeight*.35 && Number(s.zIndex)>0;});
+  // hideOverlays：先记录遮罩文字，再隐藏遮罩并解除弹窗对滚动的锁定，等待重排后按隐藏后的页面扫描
+  const overlays_hidden = [];
+  if (options && options.hideOverlays) {
+    for(const el of overlayElements()) {
+      overlays_hidden.push({text:(el.innerText||el.textContent||'').trim().slice(0,200)});
+      el.style.setProperty('visibility','hidden','important');
+    }
+    for(const el of [document.documentElement, document.body]) el.style.setProperty('overflow','auto','important');
+    await new Promise(r=>setTimeout(r,300));
   }
   const text = [];
   for(const root of roots) {
@@ -56,8 +70,7 @@
     && !el.textContent.trim() && !el.querySelector('img,video,canvas')).length;
   const canvases=elements.filter(el=>el.tagName==='CANVAS').filter(visible);
   regions.push(...canvases.map(el=>({kind:'canvas',...bounds(el)})));
-  const obscured=elements.filter(visible).some(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();
-    return s.position==='fixed' && r.width*r.height>innerWidth*innerHeight*.35 && Number(s.zIndex)>0;});
-  return {text:text.join('\n'), images, backgrounds, regions, obscured, generated_content,unreviewed_regions,canvas: canvases.length,
+  const obscured=overlayElements().length>0;
+  return {text:text.join('\n'), images, backgrounds, regions, obscured, overlays_hidden, generated_content,unreviewed_regions,canvas: canvases.length,
     height:document.documentElement.scrollHeight, ready:document.readyState === 'complete'};
 })

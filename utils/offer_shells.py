@@ -1,7 +1,5 @@
-"""删除空壳 offer：inactive、没有 item、创建超过 24 小时、且没有任何用户数据引用的 promo_offer_master 行（批次闸门 I）。
-
-被 claims、saved_deals、deal_reports、listing_requests、offer_confirmations 引用的空壳不删除，单列为 blocked。
-"""
+# 删除空壳 offer：inactive、没有 item、创建超过 OFFER_SHELL_MIN_AGE、且没有任何用户数据引用的 promo_offer_master 行（批次闸门 I）。
+# 被 claims、saved_deals、deal_reports、listing_requests、offer_confirmations 引用的空壳不删除，单列为 blocked。
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -9,11 +7,14 @@ from typing import Any, Mapping
 
 from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
 
+OFFER_SHELL_MIN_AGE = timedelta(hours=24)
+OFFER_SHELL_MIN_AGE_SQL = f"interval '{int(OFFER_SHELL_MIN_AGE.total_seconds() // 3600)} hours'"
+
 USER_REFERENCES = {
     "claims": "deal_id", "saved_deals": "deal_id", "deal_reports": "offer_id",
     "listing_requests": "offer_id", "offer_confirmations": "offer_id",
 }
-SHELL_WHERE = ("not is_active and created_at < now() - interval '24 hours' "
+SHELL_WHERE = (f"not is_active and created_at < now() - {OFFER_SHELL_MIN_AGE_SQL} "
                "and not exists (select 1 from public.promo_offer_items i where i.offer_id = promo_offer_master.id)")
 SNAPSHOT_TABLES = {
     "shells": ("promo_offer_master", "id, business_id, promotion_id, membership_plan_id, offer_raw_text, created_at, "
@@ -29,7 +30,7 @@ def build_plan(snapshot: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
     for table in USER_REFERENCES:
         for row in snapshot[f"ref_{table}"]:
             referenced.setdefault(row["offer_id"], []).append(table)
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    cutoff = datetime.now(timezone.utc) - OFFER_SHELL_MIN_AGE
     shells, blocked = [], []
     for row in sorted(snapshot["shells"], key=lambda r: r["id"]):
         if row["created_at"] >= cutoff:

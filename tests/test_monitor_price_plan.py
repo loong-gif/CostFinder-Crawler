@@ -17,12 +17,22 @@ def test_expired_offer_with_unsupported_price_wording_is_an_expired_campaign_not
                          all_offers_extracted=True, image_review_complete=True)
     plan = build_plan(SOURCE, _graph(), evidence, {})
     assert plan["review"] == [], plan
-    assert [n["reason"] for n in plan["notes"]] == ["expired_campaign_not_written"]
+    # 页面只剩过期活动：标题与页面 <title> 相同、没有结束日期的现有促销停用
+    assert [n["reason"] for n in plan["notes"]] == ["expired_campaign_not_written", "expired_campaign_matched_by_title"]
+
+
+def test_semantic_reviews_that_removed_every_offer_name_their_own_reason():
+    evidence = _evidence([], complete=False, markdown="Botox treatment information",
+                         semantic_reviews=[{"offer_index": 0, "offer_raw_text": RAW,
+                                            "reason": "unresolved_purchase_composition"}])
+    plan = build_plan(SOURCE, _graph(), evidence, {})
+    assert plan["status"] == "review"
+    assert plan["review"][-1]["reason"] == "all_offers_failed_purchase_semantics"
 
 
 def test_expired_campaign_matches_existing_promotion_without_end_date_by_title():
     graph = _graph()
-    offer = _offer(campaign_title="Specials", campaign_end_date="2026-09-30")
+    offer = _offer(campaign_end_date="2026-09-30")
     evidence = _evidence([offer], campaign_end_date="2026-09-30", observed_date="2026-10-11",
                          all_offers_extracted=True, image_review_complete=True)
     plan = build_plan(SOURCE, graph, evidence, {})
@@ -39,7 +49,7 @@ def test_generic_title_match_is_skipped_when_the_page_still_has_current_offers()
     graph = _graph()
     graph["promotions"][0]["promotion_title"] = "Specials"
     expired = _offer(offer_raw_text="Halloween facial $99 (regular $150)", discount_price=99, regular_price=150,
-                     campaign_title="Specials", campaign_end_date="2026-09-30")
+                     campaign_end_date="2026-09-30")
     evidence = _evidence([expired, _offer()], campaign_end_date=None, observed_date="2026-10-11",
                          markdown=RAW + "\n\nHalloween facial $99 (regular $150)",
                          all_offers_extracted=True, image_review_complete=True)

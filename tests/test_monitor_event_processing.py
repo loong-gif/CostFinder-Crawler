@@ -54,7 +54,8 @@ def test_failed_page_and_review_source_do_not_block_ready_source_write(tmp_path,
             return {"success":True,"data":{"markdown":"Botox special $12/unit"}}
     urls=["https://ready.test","https://failed.test"]
     config=tmp_path / "config.json"
-    atomic_json(config,{"schema_version":1,"monitors":{"daily_01":{"targets":[{"urls":urls}]}}})
+    # review.test 在监控配置里、本轮没有变化：它的审查事件照常处理
+    atomic_json(config,{"schema_version":1,"monitors":{"daily_01":{"targets":[{"urls":urls+["https://review.test"]}]}}})
     firecrawl_changes(tmp_path,"daily_01",urls)
     atomic_json(tmp_path / "events/review.json",{"event_id":"review","status":"review",
                 "url":"https://review.test","created_at":"2026-10-09T00:00:00+00:00"})

@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import calendar
 from datetime import date
 import re
 from typing import Any
 
 from utils.monitor_price_plan_common import _Review, _text
-
-_MONTHS = {name.casefold(): number for number, name in enumerate(calendar.month_name) if name}
-_MONTHS.update({name.casefold(): number for number, name in enumerate(calendar.month_abbr) if name})
+from utils.page_title import TitleUnavailable, choose_title
+from utils.promotion_rules import today, yearless_date
 
 
 def _date(value: Any) -> str | None:
@@ -20,31 +18,6 @@ def _date(value: Any) -> str | None:
         return date.fromisoformat(value).isoformat()
     except ValueError:
         raise _Review("invalid_campaign_date") from None
-
-
-def _yearless(value: str, year: int) -> date | None:
-    """没有年份的日期（"October 31"、"10/31"、只有月份的 "July"）按观察当年解释；只有月份时取当月最后一天。"""
-    text = value.strip().rstrip(".").casefold()
-    numeric = re.fullmatch(r"(\d{1,2})/(\d{1,2})", text)
-    named = re.fullmatch(r"([a-z]+)\.?\s*(\d{1,2})?(?:st|nd|rd|th)?", text)
-    if numeric:
-        month, day = int(numeric[1]), int(numeric[2])
-    elif named and named[1] in _MONTHS:
-        month = _MONTHS[named[1]]
-        day = int(named[2]) if named[2] else calendar.monthrange(year, month)[1]
-    else:
-        return None
-    try:
-        return date(year, month, day)
-    except ValueError:
-        pass
-    # 该日期在观察年不存在（2 月 29 日）时，取观察年之前最近一个存在该日期的年份
-    for earlier in range(year - 1, year - 9, -1):
-        try:
-            return date(earlier, month, day)
-        except ValueError:
-            continue
-    return None
 
 
 def _on_page(value: date, text: str, yearless: bool) -> bool:
@@ -64,22 +37,29 @@ def _on_page(value: date, text: str, yearless: bool) -> bool:
     return any(re.search(rf"(?<!\w){pattern}(?!\w)", text, re.I) for pattern in patterns)
 
 
+def page_title(evidence: dict) -> str | None:
+    """promotion_title 只取渲染页面的 <title>（AGENTS.md 第 3 节）；首页、错误页、拦截页一类的通用标题不能代表页面。"""
+    try:
+        return choose_title([str(evidence.get("page_title") or "")])
+    except TitleUnavailable:
+        return None
+
+
 def _campaign(offer: dict, evidence: dict) -> dict:
     fields = {
-        "promotion_title": offer.get("campaign_title", evidence.get("promotion_title")),
+        "promotion_title": page_title(evidence),
         "campaign_start_date": offer.get("campaign_start_date", evidence.get("promotion_start_date", evidence.get("campaign_start_date"))),
         "campaign_end_date": offer.get("campaign_end_date", evidence.get("promotion_end_date", evidence.get("campaign_end_date"))),
     }
-    fields["promotion_title"] = str(fields["promotion_title"] or "").strip() or None
     observed = evidence.get("observed_date")
-    year = date.fromisoformat(observed).year if isinstance(observed, str) and observed else date.today().year
+    year = date.fromisoformat(observed).year if isinstance(observed, str) and observed else today().year
     text = str(evidence.get("date_text", evidence.get("markdown")) or "")
     for key in ("campaign_start_date", "campaign_end_date"):
         raw = fields[key]
         yearless = isinstance(raw, str) and not re.search(r"\d{4}", raw)
         if yearless:
             short = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{2})", raw.strip())
-            parsed = date(2000 + int(short[3]), int(short[1]), int(short[2])) if short else _yearless(raw, year)
+            parsed = date(2000 + int(short[3]), int(short[1]), int(short[2])) if short else yearless_date(raw, year)
             yearless = not short
         else:
             try:

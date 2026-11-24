@@ -1,4 +1,3 @@
-"""共享价格的购买选项列表解析：把 "A or B $99" 这类原文拆成各个选项。"""
 from __future__ import annotations
 
 import re

@@ -1,4 +1,3 @@
-"""本机无人值守执行待执行 SQL：拉回监控主机的文件，按文件名顺序经托管 Supabase MCP 的 execute_sql 逐个执行并登记已执行。"""
 from __future__ import annotations
 
 import hashlib

@@ -1,13 +1,6 @@
-"""从 offer 识别 service，回填 clinic_services 与 promo_offer_items.service_id：
-
-  plan [--business-id N ...] [--snapshot F] [--state-dir D]
-                            读取只读快照（未给出时自动执行 read.sql 生成 snapshot.json），
-                            生成 plan.json（需要时调用 LLM）；D/costfinder.db 最新的 quality 报告记录中
-                            去向为 relink 的已关联 item 一并重新判定：一致保留（keep），判出另一服务改关联，
-                            判不出置 NULL（unlink）；LLM 确认保留的映射按"offer 原文 + item 名称"
-                            写入 service_mapping_confirmations.json，quality 不再报出
-  apply-sql --plan F        把计划渲染为 apply.sql（单个 DO 块），经 MCP 执行
-"""
+# plan 还会重新判定 D/costfinder.db 最新 quality 报告记录中去向为 relink 的已关联 item：
+# 一致保留（keep），判出另一服务改关联，判不出置 NULL（unlink）；
+# LLM 确认保留的映射按"offer 原文 + item 名称"写入 service_mapping_confirmations.json，quality 不再报出。
 from __future__ import annotations
 
 import argparse
@@ -29,7 +22,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "link_services"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="从 offer 识别 service，回填 clinic_services 与 promo_offer_items.service_id（plan 生成计划，apply-sql 渲染 apply.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     plan_parser = sub.add_parser("plan")
     plan_parser.add_argument("--business-id", type=int, action="append", help="只处理这些商家（可重复）")

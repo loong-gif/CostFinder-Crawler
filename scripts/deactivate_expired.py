@@ -1,8 +1,5 @@
-"""停用 campaign_end_date 已过的促销（下游 offer 由数据库触发器一并停用）。
-
-生成 apply.sql（固定语句，判定在数据库函数内），经 Supabase MCP 执行；监控主机上的每日任务只生成该文件，
-由 pending-sql 拉回后执行。
-"""
+# 只生成 apply.sql（固定语句，判定在数据库函数内），经 Supabase MCP 执行；
+# 监控主机上的每日任务只生成该文件，由 pending-sql 拉回后执行。下游 offer 由数据库触发器一并停用。
 from __future__ import annotations
 
 import argparse
@@ -20,7 +17,7 @@ APPLY_SQL = (
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="停用 campaign_end_date 已过的促销，生成 apply.sql")
     parser.add_argument("--out-dir", type=Path, default=OUTPUT_DIR)
     args = parser.parse_args()
     run_dir = args.out_dir / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

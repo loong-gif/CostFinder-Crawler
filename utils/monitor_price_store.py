@@ -1,4 +1,4 @@
-"""Durable server state for the price monitor: record paths live in costfinder.db, the rest are files."""
+# 记录路径存在 costfinder.db，其余状态是文件
 from __future__ import annotations
 
 import fcntl

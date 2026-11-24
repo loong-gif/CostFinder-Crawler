@@ -1,4 +1,4 @@
-"""监控主机（ssh 别名 firecrawl，Windows 上的 WSL）：经 ssh 在 WSL 里执行 Python，拉回待执行 SQL，把已执行的文件移入 applied/。"""
+# 监控主机是 Windows 上的 WSL，ssh 别名 firecrawl
 from __future__ import annotations
 
 import base64

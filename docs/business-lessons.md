@@ -45,7 +45,7 @@ CostFinder 的 Supabase 项目标识为 `kdlpkjzcnbkjcvwsvlwn`。恢复数据库
 
 `is_offer_extracted` 由数据库触发器 `trg_sync_is_offer_extracted` 派生，规则见 `AGENTS.md`。会员来源权益不完整时进入待复核，未知权益不使用空数组宣称完整。
 
-Promotion 与 Membership 可能描述相同优惠。`membership_duplicate_check.py` 按同商家、名称、价格与实质条件检查重复；服务 ID 本身不能代表优惠身份。新客与有条件老客优惠不能因名称和金额相同而合并。
+Promotion 与 Membership 可能描述相同优惠。重复检查按同商家、名称、价格与实质条件检查重复；服务 ID 本身不能代表优惠身份。新客与有条件老客优惠不能因名称和金额相同而合并。
 
 ### 安全写入与验收
 
@@ -71,7 +71,7 @@ Monitor 抓取运行、检测差异、发送通知和自动更新 Offer 是独�
 
 ## 2026-10-13 以来的问题与解决方法
 
-规则细节见 `docs/decisions-standard-extraction-pipeline.md`、`docs/decisions-extraction-stability.md`、`docs/decisions-la-topic-search.md`、`docs/decisions-monitor-auto-remediation.md`。
+规则细节见 `docs/decisions-standard-extraction-pipeline.md`、`docs/decisions-extraction-stability.md`、`docs/monitor_auto_remediation.md`。
 
 ### 写入安全与流程
 
@@ -87,7 +87,7 @@ Monitor 抓取运行、检测差异、发送通知和自动更新 Offer 是独�
 - 11-07：该主机运行 WSL1，Firecrawl 内的 Chromium 卡住并返回其他页面的内容，换容器、改参数都无法恢复。只使用 fastMode、`/v2/map`、`/v1/search`，需要浏览器的页面交给 ego-lite。
 - 11-07：机房出口 IP 被 Cloudflare 拦截（LaserAway），fastMode 返回 200 的拦截页，原代码当作正常内容保存；Apify 住宅代理同样被拦。拦截页按标题识别后交给 ego-lite。
 - 11-08：Google Maps scraper 任务抓完后不写 CSV，卡在 working 并堵住队列。处理方法：重启 scraper 后删除任务。scraper 响应没有 charset，按 ISO-8859-1 解码把 Aère 变成乱码，改为 UTF-8。
-- 11-09：SSH 隧道频繁断开。Firecrawl、scraper、OCR 改为直接访问 `72.52.161.65:<端口>`（`utils/service_endpoints.py`），防火墙只放行本机 IP，IP 变化时运行 `service-access`；请求必须绕过本机代理 127.0.0.1:7890。
+- 11-09：SSH 隧道频繁断开。Firecrawl、scraper、OCR 改为经 Tailscale 地址直接访问（`utils/service_endpoints.py`）；请求必须绕过本机代理 127.0.0.1:7890。
 - 11-16：主机 ssh 与 WSL 多次无响应。系统日志有 Tcpip 4231/4266（动态端口耗尽，11-10 起几乎每天一次），平时用量只有几百个端口。计划任务 CostFinderPortWatch（`utils/monitor_host_tasks.py`）每分钟检查，TCP 或 UDP 动态端口超过 8000 时把占用最多的进程写入应用程序日志（来源 CostFinderPortWatch），据此找到泄漏的进程。
 - 11-16：OCR 服务两次连同 run-task 进程被外部结束、没有退出记录。CostFinderOcrService 改为每 5 分钟检查一次，进程不在就重新启动，不设运行时长上限。
 
@@ -96,7 +96,7 @@ Monitor 抓取运行、检测差异、发送通知和自动更新 Offer 是独�
 - 11-07：经 ssh 调用 ego-lite 是管理员权限，被拒绝。改由普通权限、交互式计划任务调用 Windows 端 `ego-browser.exe`。
 - 11-08：远程桌面断开后桌面停止绘制，每页只能截一次图。计划任务 CostFinderKeepConsoleSession 在断开时用 `tscon` 把会话切回控制台。
 - 11-08：`splitlines()` 把 U+2028 当换行，截断 ego 输出的 JSON；Lightpanda 主机下线后标题抓取报错。输出只按 `\n` 分行，标题改由 ego-lite 取得。
-- 11-10：整页 HTML 经 console 输出被截断（`Unterminated string`），改为分段编号传回。网站的定位权限提示把任务空间交给用户，一轮运行 107 个页面失败 103 个。脚本打开网站前拒绝浏览器权限，监控自动收回自己的任务空间。
+- 11-10：整页 HTML 经 console 输出被截断（`Unterminated string`），改为分段编号传回。网站的定位权限提示把任务空间交给用户，一轮运行 107 个页面失败 103 个。脚本打开网站前拒绝浏览器权限。
 - 11-11：只看行内样式会把外部样式表隐藏的旧促销当成可见。爬虫过滤按 1440 宽度解析页面 CSS，能完全判定时用爬虫内容作证据，判定不了才渲染；每次渲染只截一次整页图，OCR 图块从中裁切。
 
 ### 发现、注册与连锁分店
@@ -126,8 +126,8 @@ Monitor 抓取运行、检测差异、发送通知和自动更新 Offer 是独�
 | 2026-11-07 | 监控主机重启或 loong 账号注销后，需要重新登录一次桌面，ego-lite 才能由计划任务调用。 |
 | 2026-10-23 | Offer 8381 单价写入后仍回读为 $770，需查触发器及价格来源。11100、11102 数量与价格，8087 阶梯价格，10751 混搭，fingerprint 与 Service 映射候选仍需逐项证据。 |
 | 2026-10-23 | 图片真值核验进度 572/681，剩 109；未冻结真值，未完成盲读评测与发布验收。进度路径 `output/monitor_price_sync/remaining_sync_20261020/`。 |
-| 2026-10-23 | 760 家候选商家已遍历；dry-run 记录为 641 页已验证，仍有待抽取与缺证据记录，业务写入 0。先读取 `one-off/outputs/candidates_20261020/handoff_20261023.md`、`dry_run_summary.md` 与覆盖 JSON，核对断点和数据库回读时间。 |
+| 2026-10-23 | 760 家候选商家已遍历；dry-run 记录为 641 页已验证，仍有待抽取与缺证据记录，业务写入 0。恢复前核对断点和数据库回读时间。 |
 | 2026-10-27 | 已有 7 条 Luxe Room 价格字段和 4 条 Item 关联更新记录；其余未映射、重复、日期和消费者展示未完成全量核验。 |
 | 2026-10-13 | `fn_offer_items_signature` 的实际定义未取得，赠品、单位及空值是否参与身份仍未核实。历史中存在多次不同 fingerprint 设计，当前规则以实时函数、调用方和最新需求共同确定。 |
-| 2026-10-01 | 原价同步迁移 `20261001022038_sync_offer_regular_price_from_service_inputs.sql` 仅生成，未应用；Offer 原价是否仅接受本条原文、是否停止从 Service 派生，尚待确认。 |
+| 2026-10-01 | 原价同步迁移尚未应用；Offer 原价是否仅接受本条原文、是否停止从 Service 派生，尚待确认。 |
 | 2026-08-01 及更早 | Realtime 部署、城市 profile 迁移、凭据轮换与登录账号验收有未完成记录。恢复前检查现有部署、迁移及权限。 |

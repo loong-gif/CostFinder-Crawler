@@ -1,4 +1,3 @@
-"""监控抓取结果的落盘：每次抓取的证据记录，以及 Firecrawl 判定有变化的页面的待处理事件。"""
 from __future__ import annotations
 
 from pathlib import Path

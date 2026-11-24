@@ -169,6 +169,29 @@ def test_trailing_percent_off_brand_list_splits():
     assert not reviews and len(offers) == 4
 
 
+def test_any_combination_splits_per_eligible_treatment_with_stack_condition():
+    raw = ("20% off when you stack TWO treatments Eligible treatments include: "
+           "Radio Frequency Microneedling, Microneedling, Laser, Chemical Peels")
+    names = ("Radio Frequency Microneedling", "Microneedling", "Laser", "Chemical Peels")
+    offer = _offer(raw, discount_price=None, discount_percent=20, purchase_type="any_combination", min_items=2,
+                   items=[{"item_name": n, "service_name": n, "quantity": None} for n in names])
+    offers, reviews = normalize_purchase_offers([offer], raw)
+    assert not reviews and len(offers) == 4
+    assert [o["items"][0]["item_name"] for o in offers] == list(names)
+    for split in offers:
+        assert split["purchase_type"] == "single" and split["is_package"] is False and split["min_items"] == 2
+        assert split["conditions"] == [{"requirement": raw, "evidence": raw}]
+        assert validate_offer_evidence(split, raw).accepted
+
+
+def test_any_combination_without_min_items_goes_to_review():
+    raw = "20% off when you stack TWO treatments Eligible treatments include: Laser, Chemical Peels"
+    offer = _offer(raw, discount_price=None, discount_percent=20, purchase_type="any_combination", min_items=None,
+                   items=[{"item_name": n, "service_name": n} for n in ("Laser", "Chemical Peels")])
+    offers, reviews = normalize_purchase_offers([offer], raw)
+    assert offers == [] and reviews[0]["reason"] == "unresolved_purchase_choices"
+
+
 def test_pretty_girl_glow_up_bundle():
     raw = ("Pretty Girl Glow-Up: 60 Units Botox, 2 Versa Fillers, RF Microneedling + PDRN "
            "— $1,500 (Reg. $2,500)")

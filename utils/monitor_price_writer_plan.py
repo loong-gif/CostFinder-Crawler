@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from utils.pipeline_db import literal
 from utils.promo_offer_items_db import AGENTS_BLANKET_PATTERN, _BLANKET_OFFER_RE
+from utils.promo_paths import normalized_host
 from utils.schema_contract import (
     CLINIC_PROMOTION_COLUMNS, OFFER_ITEM_COLUMNS, OFFER_MASTER_COLUMNS,
 )
@@ -27,14 +28,6 @@ BEFORE_GROUPS = {"promotions", "offers", "items", "services"}
 # 主表（promo_offer_master）的 qualification 触发器同步到 Terms 的列
 LEGACY_TERMS_COLUMNS = {"raw_terms", "membership_plan_id", "is_new_customer_required",
                         "is_returning_customer_required", "is_membership_required"}
-BLANKET_CHECK_SQL = f"""
-select m.id, m.offer_raw_text, i.item_name
-from public.promo_offer_master m
-join public.promo_offer_items i on i.offer_id = m.id
-where m.is_active
-  and i.service_id is not null
-  and m.offer_raw_text ~* '({AGENTS_BLANKET_PATTERN})'
-"""
 # 与 is_blanket_offer_text 同一组词；Python 的 \b 在 PostgreSQL 正则中写作 \y。
 BLANKET_REGEX_SQL = _BLANKET_OFFER_RE.pattern.replace(r"\b", r"\y") + "|" + AGENTS_BLANKET_PATTERN
 # normalize_source_url 在 SQL 中的等价正则：协议、主机、端口、路径、查询
@@ -53,7 +46,7 @@ def normalize_source_url(value):
             raise ValueError
         if parsed.username or parsed.password:
             raise ValueError
-        host = parsed.hostname.lower().removeprefix("www.")
+        host = normalized_host(value)
         port = parsed.port
         suffix = f":{port}" if port and port not in {80, 443} else ""
         return host + suffix + parsed.path.rstrip("/") + ("?" + parsed.query if parsed.query else "")

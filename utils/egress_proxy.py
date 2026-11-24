@@ -1,11 +1,9 @@
-"""监控主机的出网分流：被网站在网络层屏蔽的域名经 Apify 住宅代理出网，其余直连。
-
-一些诊所网站丢弃监控主机 IP 的连接（443 端口 TCP 握手超时），Firecrawl 与本机请求都抓不到。
-本机运行 mihomo（infra/egress_proxy/，只监听 127.0.0.1:7891），规则：名单内的域名走 Apify 住宅代理，其余 DIRECT。
-Firecrawl 容器（PROXY_SERVER）与监控任务的 HTTP 请求（HTTP(S)_PROXY）都经它出网。
-名单 <state>/egress/blocked_domains.txt 由抓取失败时的检测自动维护：直连 443 端口连不上的域名加入名单，
-mihomo 立即重新加载规则。代理密码是 .env 的 APIFY_PROXY_PASSWORD。
-"""
+# 被网站在网络层屏蔽的域名经 Apify 住宅代理出网，其余直连。
+# 一些诊所网站丢弃监控主机 IP 的连接（443 端口 TCP 握手超时），Firecrawl 与本机请求都抓不到。
+# 本机运行 mihomo（infra/egress_proxy/，只监听 127.0.0.1:7891），规则：名单内的域名走 Apify 住宅代理，其余 DIRECT。
+# Firecrawl 容器（PROXY_SERVER）与监控任务的 HTTP 请求（HTTP(S)_PROXY）都经它出网。
+# 名单 <state>/egress/blocked_domains.txt 由抓取失败时的检测自动维护：直连 443 端口连不上的域名加入名单，
+# mihomo 立即重新加载规则。代理密码是 .env 的 APIFY_PROXY_PASSWORD。
 from __future__ import annotations
 
 import fcntl
@@ -21,8 +19,10 @@ from utils.promo_page_discovery import registrable_root
 
 PROXY_URL = "http://127.0.0.1:7891"
 CONTROLLER = "http://127.0.0.1:9091"
-# 不经代理：本机服务（Firecrawl、OCR、CPA、mihomo 控制接口）与 tailnet 地址
-NO_PROXY = "127.0.0.1,localhost,100.64.0.0/10"
+# 不经代理：本机服务（Firecrawl、OCR、CPA、mihomo 控制接口）、tailnet 地址与模型接口（Gemini、StartLux）
+# GATE-REASON: 模型接口直连。mihomo 在监控主机上转发约 250KB 以上的请求体会挂起直到超时（图片双读上传截图报 ConnectionError），
+# 同样的请求直连 2 秒内返回；模型接口不是被屏蔽的诊所网站，不需要住宅代理。
+NO_PROXY = "127.0.0.1,localhost,100.64.0.0/10,generativelanguage.googleapis.com,api.bamboonode.dev"
 PROVIDER = "blocked"
 UPSTREAM = "apify-residential"
 APIFY_PROXY = {"server": "proxy.apify.com", "port": 8000, "username": "groups-RESIDENTIAL,country-US"}

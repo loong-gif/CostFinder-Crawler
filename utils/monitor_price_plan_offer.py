@@ -7,7 +7,9 @@ import re
 from utils.monitor_price_plan_common import (
     _PRICE_FIELDS, _Review, _id, _number, _rounded, _service_name_key, _text,
 )
+from utils.db_write_rules import offer_text_problem, stored_item_name_problem
 from utils.offer_conditions import _normalize_text
+from utils.offer_scope_filter import short_item_label
 from utils.offer_evidence_validator import (
     stated_paid_and_delivered, validate_offer_evidence,
 )
@@ -37,6 +39,9 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
         area = _text(item.get("service_area"))
         if blanket:
             service_id, stored_name = None, str(item.get("item_name") or name).strip()
+            if stored_item_name_problem(stored_name, offer.get("offer_raw_text")):
+                # blanket offer 的名称不合格时取原文短标签（与 offers 阶段相同）
+                stored_name = short_item_label(offer.get("offer_raw_text"))
         else:
             service_id = item.get("service_id")
             candidates = [s for s in services if s.get("business_id") == business_id]
@@ -247,11 +252,36 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
               "price_model": model, "is_package": package, "is_active": True,
               "is_membership_required": bool(offer.get("is_membership_required")),
               "is_new_customer_required": bool(offer.get("is_new_customer_required")),
-              "conditions": offer["conditions"]}
+              "conditions": offer["conditions"], "min_items": raw.get("min_items")}
+    # 与数据库触发器同口径的结构检查：在这里拒绝单条 offer，不让整个待执行 SQL 文件被数据库回滚
+    problems = [offer_text_problem(master["offer_raw_text"], model)]
+    problems += [stored_item_name_problem(item["item_name"], master["offer_raw_text"]) for item in items]
+    problem = next((p for p in problems if p), None)
+    if problem:
+        return None, problem
     return master, None
 
 
+def offer_rejection(raw: dict, markdown: str) -> str | None:
+    """文本抽取的 offer 在计划中会被拒绝的原因；能通过校验时返回 None。
+    与计划相同：先做购买语义拆分，再对每个拆出的 offer 解析 item（不对应服务目录）并校验。"""
+    from utils.offer_purchase_semantics import normalize_purchase_offers
+    pieces, reviews = normalize_purchase_offers([raw], markdown)
+    if reviews:
+        return reviews[0]["reason"]
+    for piece in pieces:
+        try:
+            _, reason = _validated_offer(piece, markdown, _resolve_items(piece, [], None))
+        except _Review as exc:
+            return str(exc)
+        if reason:
+            return reason
+    return None
+
+
 def _term_values(master: dict) -> dict:
+    # min_items 只用于条款的 min_quantity，不属于 promo_offer_master 的列
+    min_items = master.pop("min_items", None)
     conditions = master.get("conditions") or []
     if not isinstance(conditions, list) or any(not isinstance(c, str) for c in conditions):
         raise _Review("invalid_offer_conditions")
@@ -271,6 +301,8 @@ def _term_values(master: dict) -> dict:
                     "session":"session", "treatment":"treatment", "area":"area", "item":"item"}.get(unit)
         if min_unit is None:
             raise _Review("unsupported_minimum_purchase_unit")
+    if min_items is not None:
+        min_quantity, min_unit = float(min_items), "item"
     one_per = bool(re.search(r"\b(?:one|1)\s+per\s+(?:patient|person|client)\b|"
                              r"\b(?:once|one time|1 time)\s+per\s+(?:patient|person|client)\b", text, re.I))
     return {"raw_terms":conditions, "min_quantity":min_quantity, "min_unit":min_unit,

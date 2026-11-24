@@ -23,7 +23,7 @@ from utils.firecrawl_search_raw_db import (
     save_search_queries,
     search_web_row,
 )
-from utils.scrape_markdown import prepare_scrape_markdown
+from utils.scrape_markdown import DEFAULT_SCRAPE_MARKDOWN_MAX_CHARS, prepare_scrape_markdown
 from utils.page_decisions import MEMBERSHIP, PROMOTION, url_kinds
 from utils.search_scrape_gate import search_page_has_price
 from utils.offer_schema import base_offer_schema, with_service_enum
@@ -65,7 +65,7 @@ def llm_extract(
         },
         {
             "role": "user",
-            "content": f"{task}\nSource URL: {source_url}\n\nWEBPAGE:\n{markdown[:120000]}",
+            "content": f"{task}\nSource URL: {source_url}\n\nWEBPAGE:\n{markdown[:DEFAULT_SCRAPE_MARKDOWN_MAX_CHARS]}",
         },
     ]
     for attempt in range(3):

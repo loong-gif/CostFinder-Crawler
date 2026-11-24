@@ -1,4 +1,3 @@
-"""爬虫层：用自托管 Firecrawl 抓取已决定加入的页面，原始结果写入本地 raw 文件存储。"""
 import argparse
 import json
 import os
@@ -25,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="用自托管 Firecrawl 抓取已决定加入的页面，原始结果写入本地 raw 文件存储")
     parser.add_argument("--decisions", type=Path, default=DECISIONS)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--limit", type=int)

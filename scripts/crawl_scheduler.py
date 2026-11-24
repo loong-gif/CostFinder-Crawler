@@ -1,12 +1,3 @@
-#!/usr/bin/env python3
-"""Plan and record scheduled re-crawls from ``state/crawl_schedule`` (no database writes).
-
-``plan``   reads the catalogue with read-sql + read-snapshot (``--management-api`` on the monitor host, or ``--snapshot``), adds schedule and city entries
-           for businesses registered since the last run, lists businesses due now (bounded by ``--cap``) and cities
-           due for re-discovery; with ``--apply`` writes the state files and ``due.json``, and keeps the Firecrawl crawl
-           monitors (``crawl_NN``) covering every scheduled business page outside the monitor queue.
-``record`` applies crawl results (JSON list of ``{business_id, ok, changed}``) to the schedule.
-"""
 from __future__ import annotations
 
 import argparse
@@ -113,7 +104,7 @@ def cmd_record(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Plan and record scheduled re-crawls from state/crawl_schedule (no database writes)")
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan")
     plan.add_argument("--cap", type=int, default=DEFAULT_CAP)

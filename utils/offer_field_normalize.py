@@ -1,4 +1,3 @@
-"""Normalize promo_offer_master text/bool fields."""
 from __future__ import annotations
 
 import json
@@ -11,12 +10,6 @@ _TRUTHY = {"true", "t", "yes", "y", "1"}
 _FALSY = {"false", "f", "no", "n", "0"}
 _UNSPECIFIED_AREAS = {"", "n/a", "na", "none", "not specified", "unknown", "unspecified", "general"}
 _LOCATION_AREA_PATTERN = re.compile(r"\b(?:az|colorado|denver|boulder|fort collins|rino|tucson|oro valley|green valley|vail|marana|benson|casa grande|picture rocks|starr pass|catalina)\b", re.IGNORECASE)
-SERVICE_AREAS = frozenset({
-    "face", "neck", "chin", "lips", "forehead", "brow", "glabella", "crow's feet", "bunny lines", "gummy smile",
-    "jawline", "nose", "under eyes", "underarms", "trapezius", "scalp", "hands", "body", "full brazilian", "full legs",
-    "lower legs", "upper legs", "lower arms", "chest", "abdomen",
-    "sideburns", "beard", "cheeks", "earlobes", "nipple", "submental",
-})
 
 _AREA_PATTERNS = (
     ("face", re.compile(r"\b(?:full )?face\b", re.IGNORECASE)),

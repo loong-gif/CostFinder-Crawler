@@ -1,4 +1,3 @@
-"""OCR 检测框按行合并：同一行的服务名与价格保持在同一行，图片里逐字出现的声明能作为连续原文匹配。"""
 from __future__ import annotations
 
 from typing import Any, Iterable, Sequence

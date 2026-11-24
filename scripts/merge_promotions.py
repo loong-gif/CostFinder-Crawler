@@ -1,10 +1,3 @@
-"""合并重复促销与 hub 子页面：
-
-  plan [--snapshot F]  读取只读快照（未给出时自动执行 read.sql 生成 snapshot.json），
-                       生成 plan.json（抓取 hub 页面标题）
-  apply-sql --plan F   把计划渲染为 apply.sql（单个 DO 块），经 MCP 执行
-  verify --plan F      执行后自动重新读取快照（计划目录下 after/），核对库中结果与计划逐项一致
-"""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +14,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "merge_promotions"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="合并重复促销与 hub 子页面（plan 生成计划，apply-sql 渲染 apply.sql，verify 核对执行结果）")
     sub = parser.add_subparsers(dest="step", required=True)
     sub.add_parser("plan").add_argument("--snapshot", type=Path)
     sub.add_parser("apply-sql").add_argument("--plan", type=Path, required=True)

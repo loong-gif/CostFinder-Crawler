@@ -1,9 +1,6 @@
-"""link-services 重新判定后确认保留的服务映射，按"offer 原文 + item 名称"记录在 service_mapping_confirmations.json。
-
-quality 的 service_scope_evidence 规则读取同一文件：原文与 item 名称都未变化的已确认映射不再交给 link-services。
-确认只对记录时的文字成立，不进入全局别名词典（"face"、"chin" 之类的措辞在别的 offer 里指向别的服务）。
-文件随仓库部署到监控主机。
-"""
+# 确认映射按"offer 原文 + item 名称"记录在 service_mapping_confirmations.json，随仓库部署到监控主机。
+# quality 的 service_scope_evidence 规则读取同一文件：原文与 item 名称都未变化的已确认映射不再交给 link-services。
+# 确认只对记录时的文字成立，不进入全局别名词典（"face"、"chin" 之类的措辞在别的 offer 里指向别的服务）。
 from __future__ import annotations
 
 import json

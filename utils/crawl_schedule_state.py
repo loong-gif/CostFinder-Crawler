@@ -1,8 +1,5 @@
-"""File-backed crawl scheduling state (no database schema is involved).
-
-Files live under ``state/crawl_schedule/`` (override with ``COSTFINDER_CRAWL_STATE_DIR``):
-``cities.json`` keyed by ``"<city>|<state>"`` and ``schedule.json`` keyed by ``business_id``.
-"""
+# 状态存在 state/crawl_schedule/（可用 COSTFINDER_CRAWL_STATE_DIR 覆盖）：
+# cities.json 以 "<city>|<state>" 为键，schedule.json 以 business_id 为键
 from __future__ import annotations
 
 import json

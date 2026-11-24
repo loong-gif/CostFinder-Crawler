@@ -1,8 +1,4 @@
-"""Minimal Supabase REST client for CostFinder promos.
-
-Shared single implementation — all active code paths import from here.
-Archived scripts keep their own copies.
-"""
+# 所有在用代码路径共用这一份实现；归档脚本保留各自的副本。
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional

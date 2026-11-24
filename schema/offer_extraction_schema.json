@@ -11,8 +11,13 @@
         "properties": {
           "purchase_type": {
             "type": "string",
-            "enum": ["single", "independent_options", "bundle"],
-            "description": "OR（互斥多选一、多品牌共享同一折扣，连接词可为 or/and/,/／/或）：输出 independent_options 或由归一化层拆成多条 single；每条仅 1 个 item、is_package=false。AND（多项目打包单一总价共同交付）：输出 bundle、is_package=true、price_model=total，每个组成部分单独一条 items（含 quantity，单项 unit_price=null）。赠品仅写在 conditions/原文，不作为付费 item。不要按连接词字符 alone 决定，看是否可独立购买 vs 必须打包。"
+            "enum": ["single", "independent_options", "bundle", "any_combination"],
+            "description": "OR（互斥多选一、多品牌共享同一折扣，连接词可为 or/and/,/／/或）：输出 independent_options 或由归一化层拆成多条 single；每条仅 1 个 item、is_package=false。AND（多项目打包单一总价共同交付）：输出 bundle、is_package=true、price_model=total，每个组成部分单独一条 items（含 quantity，单项 unit_price=null）。赠品仅写在 conditions/原文，不作为付费 item。不要按连接词字符 alone 决定，看是否可独立购买 vs 必须打包。any_combination：页面写明购买任意几项适用治疗叠加（如 stack TWO treatments）即享同一折扣，并列出适用治疗清单；items 填清单中每个适用治疗，min_items 填需要同时购买的项目数。"
+          },
+          "min_items": {
+            "type": ["integer", "null"],
+            "minimum": 2,
+            "description": "purchase_type=any_combination 时需要同时购买的适用项目数（页面写 TWO treatments 即 2）；其余情形为 null。"
           },
           "is_package": {
             "type": "boolean",
@@ -140,6 +145,7 @@
         },
         "required": [
           "purchase_type",
+          "min_items",
           "is_package",
           "price_model",
           "regular_price",

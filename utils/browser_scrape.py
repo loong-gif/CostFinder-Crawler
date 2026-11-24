@@ -1,7 +1,5 @@
-"""经浏览器渲染页面并转为 markdown，返回与 Firecrawl scrape 相同结构的结果，供 crawl 写入 raw 存储。
-
-scrapling：HTTP 抓取与隐身浏览器；ego-lite 渲染见 utils.ego_browser。
-"""
+# 返回与 Firecrawl scrape 相同结构的结果，供 crawl 写入 raw 存储。
+# scrapling 负责 HTTP 抓取与隐身浏览器；ego-lite 渲染见 utils.ego_browser。
 from __future__ import annotations
 
 from typing import Any

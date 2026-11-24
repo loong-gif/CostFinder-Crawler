@@ -1,4 +1,3 @@
-"""Deterministic repair planner + controlled executor for extraction quality."""
 from __future__ import annotations
 
 import re

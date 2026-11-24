@@ -1,10 +1,7 @@
-"""Pure, source-scoped planning for promotion price synchronization.
-
-No writes or clocks: callers supply the source graph and current page evidence.
-Negative IDs are references local to each table, resolved by the locked writer.
-``review`` plans never contain operations. Ready plans can contain warnings;
-warnings inhibit removal. The database trigger derives ``is_offer_extracted`` from related offers.
-"""
+# 无写入、不读时钟：调用方提供 source graph 与当前页面证据。
+# 负数 ID 是各表内的局部引用，由加锁的 writer 解析。
+# review 计划不含任何操作；ready 计划可带 warnings，warnings 会阻止移除。
+# is_offer_extracted 由数据库 trigger 根据关联 offer 推导。
 from __future__ import annotations
 
 from copy import deepcopy
@@ -135,6 +132,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
             plan["notes"].append({"reason": "no_offers_and_no_live_rows", "blocking": False})
             return plan
         if not plan["evidence_summary"]["accessible"] or (not markdown.strip() and not page_empty_verified) or (not raw_offers and not explicitly_empty and not page_empty_verified):
+            if (not raw_offers and not page_empty_verified and plan["evidence_summary"]["accessible"]
+                    and evidence.get("semantic_reviews")):
+                # 购买语义复核滤掉了全部 offer：单独命名，不与空页面混淆
+                raise _Review("all_offers_failed_purchase_semantics")
             raise _Review("inaccessible_empty_or_unresolved_evidence")
         if evidence.get("image_policy", {}).get("hold_parent_fields"):
             warning("image_candidates_shadow_or_unresolved")
@@ -185,7 +186,8 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
                 if evidence.get("image_policy", {}).get("hold_parent_fields") and existing_promotion is not None:
                     promo_values = {"is_active": True}
                 if existing_promotion is None:
-                    promo_values.setdefault("promotion_title", url)
+                    if not promo_values.get("promotion_title"):
+                        raise _Review("page_title_unavailable")
                     promo_values.setdefault("campaign_start_date", None)
                     promo_values.setdefault("campaign_end_date", None)
                 selected_promotions[campaign_key] = emit(PROMOTIONS, promo_values, existing_promotion)

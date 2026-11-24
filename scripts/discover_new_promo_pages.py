@@ -1,16 +1,8 @@
-#!/usr/bin/env python3
-"""Discover new promotion / membership pages with the self-hosted Firecrawl Map endpoint.
-
-For each business website: map the site, keep same-site URLs whose path suggests a promotion,
-membership or price page and that are not already stored, scrape them, and keep only pages that state a
-real discount or price visible on the page. Results go to ``<batch-dir>/discovered.json``:
-
-  - businesses that failed or met a down search engine are rerun in the same run until stable;
-  - pages whose scrape failed are retried (backoff, then a bounded public HTTP fetch) before writing;
-  - running the command again on the same batch skips businesses already finished there.
-
-The database is read through an automatic read-only snapshot (read.sql + Supabase CLI); nothing is written.
-"""
+# 结果写入 <batch-dir>/discovered.json：
+#   - 失败或遇到搜索引擎故障的商家在同一次运行内重跑，直到稳定；
+#   - 抓取失败的页面先退避重试，再做有限次公开 HTTP 抓取，之后才写入；
+#   - 同一批次再次运行时跳过已完成的商家。
+# 数据库经自动只读快照读取，不写库。
 from __future__ import annotations
 
 import argparse
@@ -73,7 +65,7 @@ def summarize(results: List[Dict[str, Any]], args: argparse.Namespace, retried: 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Discover new promotion / membership pages with the self-hosted Firecrawl Map endpoint")
     parser.add_argument("--batch-dir", type=Path, default=DISCOVERY_DIR)
     parser.add_argument("--business-id", type=int, action="append")
     parser.add_argument("--city")

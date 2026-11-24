@@ -1,11 +1,5 @@
-"""原始爬取结果抽取为 clinic_promotions / clinic_memberships：
-
-  plan [--decisions F --business-id N --limit N --raw-dir D --snapshot F]
-                      读取决策文件涉及商家的只读快照（未给出时自动执行 read.sql 生成 snapshot.json），
-                      生成计划后自动完成可见性核验（分片、ego-lite 渲染、可见性清单），再按清单生成最终 plan.json；
-                      中间文件与 visibility_manifest.json 写在同一运行目录
-  apply-sql --plan F  核对同目录 visibility_manifest.json 的哈希后把计划渲染为 apply.sql（单个 DO 块），经 MCP 执行
-"""
+# plan 生成计划后自动完成可见性核验（分片、ego-lite 渲染、可见性清单），再按清单生成最终 plan.json；
+# 中间文件与 visibility_manifest.json 写在同一运行目录。apply-sql 先核对该清单的哈希。
 from __future__ import annotations
 
 import argparse
@@ -36,7 +30,7 @@ SCHEMA_DIR = PROJECT_ROOT / "schema"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="原始爬取结果抽取为 clinic_promotions / clinic_memberships（plan 生成计划，apply-sql 渲染 apply.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     plan_parser = sub.add_parser("plan")
     plan_parser.add_argument("--decisions", type=Path, default=DECISIONS)

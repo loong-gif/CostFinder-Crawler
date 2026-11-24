@@ -1,9 +1,5 @@
-"""Application-side helpers for the clinic-service taxonomy.
-
-The database owns normalization and category assignment. These helpers only
-recognize the repository's supported display names so callers can query and
-deduplicate by canonical ``service_name`` without writing generated columns.
-"""
+# 归一化与分类由数据库负责；本模块只识别仓库支持的显示名称，
+# 让调用方按规范化的 service_name 查询和去重，不写入生成列。
 from __future__ import annotations
 
 import re

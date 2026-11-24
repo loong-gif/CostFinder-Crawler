@@ -1,12 +1,11 @@
-"""Firecrawl Search orchestration for clinic_services price discovery."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, List, Sequence
-from urllib.parse import urlparse
 
 from utils.clinic_services_botox import website_to_crawl_url
 from utils.page_decisions import ARTICLE, MEMBERSHIP, PRICING, PROMOTION, SERVICE, url_kinds
+from utils.promo_paths import normalized_host
 
 # 常规价目的来源页按网址页面种类打分：促销与会员页的价格不是常规价，文章引用的是市场价格
 PAGE_KIND_SCORES = {PROMOTION: -100, MEMBERSHIP: -100, ARTICLE: -40, SERVICE: 30, PRICING: 30}
@@ -21,24 +20,11 @@ class SearchPage:
 
 def business_base_domain(website: Any) -> str:
     """Return host for include_domains (full host, not registrable root)."""
-    crawl_url = website_to_crawl_url(website)
-    if not crawl_url:
-        return ""
-    host = (urlparse(crawl_url).netloc or "").lower().strip()
-    if host.startswith("www."):
-        host = host[4:]
-    return host
-
-
-def _normalize_host(url: str) -> str:
-    host = (urlparse(url).netloc or "").lower().strip()
-    if host.startswith("www."):
-        host = host[4:]
-    return host
+    return normalized_host(website_to_crawl_url(website))
 
 
 def host_matches_domain(url: str, domain: str) -> bool:
-    host = _normalize_host(url)
+    host = normalized_host(url)
     domain = domain.lower().strip()
     if not host or not domain:
         return False

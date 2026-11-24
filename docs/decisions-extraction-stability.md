@@ -73,7 +73,7 @@
 24. 卡片按标题在页面上首次出现的位置排序（促销中心页保留的已有卡片一并排序）；行末的「Subject to (offer) terms」引导语与单独一行的「Offer Terms」删除。
 25. offer 原文跨越卡片中连续几行时，只保留到最后一行带金额或百分比的行；名称、数量、单价完全相同的 item 合并为一项；「package of N」属于条件措辞。
 26. 连锁分店内容相同的促销 update、只有新建（其余不变）的 offer 写入同样合并为循环，循环内逐家核对计划时的状态。
-27. 默认模型改为 gemini-2.5-flash-lite（`.env` 的 `LLM_MODEL`、`utils/gemini_client.GEMINI_MODEL`）。
+27. 默认模型改为 gemini-2.5-flash-lite（`.env` 的 `LLM_MODEL`）。
     理由：同一页面上 2.5-flash-lite 与 3.5-flash-lite 各三次全新调用，规范化后抽取促销的结果六次完全一致；抽取 offer 各自三次一致，两模型之间只有 Black Friday 的 item 名称不同（「Laser Hair Removal Treatments (Small Area)」与「Laser Hair Removal」），都关联到 Laser Hair Removal 服务，效果没有变差。
 28. monitor 中的连锁分店：多家商家共用同一来源页面、且地址各不相同时，是同一品牌的不同分店，每家各生成一份计划，页面只渲染、抽取一次；各家的 DO 块写进同一个 pending SQL 文件，任一分店被写入策略拦下时整页都不写入。地址相同或缺失时无法区分分店与重复登记，仍交人工审查（`source_business_ambiguous`）。
 29. 发现阶段的站点链接来自 Firecrawl `/v2/map`（只读站点地图与页面链接，不经过浏览器引擎）；map 只拿到 3 条以内链接时，抓取首页取其中的链接（规则 13 的 fastMode 加 ego-lite）。不再使用 `/v1/crawl`。
@@ -91,10 +91,6 @@
 - 34 条促销更新为 10 张卡片（新增「The Black Friday Sale / 75% OFF LASER HAIR REMOVAL / Select packages.」及条款原文），渲染核验 10/10 可见。
 - 每家分店新增 1 条 offer：75% off，`is_new_customer_required=false`（活动不限新客），条件取自条款（2026-11-03 至 2026-12-07、小部位 8 或 10 次套餐、小部位清单、不可叠加、每人限一次等），item 关联新建的 Laser Hair Removal 服务。
 - 生产库 LaserAway 共 34 条促销、306 条 offer，全部激活，item 全部关联本店 service；AGENTS.md blanket 检查 0 行；batch-gate 中没有 LaserAway 的失败行；写入后重新读取快照生成计划，促销与 offer 全部 unchanged；pytest 1265 passed。
-
-## 洛杉矶 botox 主题搜索测试（2026-11-08）
-
-规则与结果见 `docs/decisions-la-topic-search.md`。
 
 ## 整店商品目录页（2026-11-09）
 

@@ -259,3 +259,16 @@ def test_plan_service_price_repairs_includes_confirmed_rows() -> None:
     assert ("clinic_services", 34, (("regular_price", 9), ("source_url", None), ("unit_type", "unit"))) in tables
     assert ("promo_offer_master", 35, (("discount_price", 350), ("regular_price", 450))) in tables
     assert ("promo_offer_items", 31, (("quantity", 50), ("unit_price", 7))) in tables
+
+
+def test_savings_amount_is_not_a_per_unit_price() -> None:
+    text = "Total 25 units for $199.80 / $7.99 per unit (SAVE $2 per unit from regular per unit pricing)"
+    assert infer_explicit_per_unit_price(text) == 7.99
+    assert infer_explicit_per_unit_price("Botox $2 off per unit") is None
+    assert infer_explicit_per_unit_price("Botox $9 per unit, $2 per unit off") == 9
+
+
+def test_each_price_is_a_per_unit_price() -> None:
+    assert infer_explicit_per_unit_price("Buy 40 units of Jeuveau at $11 each") == 11
+    assert infer_explicit_per_unit_price("Each shot is only $100") == 100
+    assert infer_explicit_per_unit_price("each shot is $100") == 100

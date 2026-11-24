@@ -1,27 +1,22 @@
-"""促销卡片链接到的条款段落：卡片旁的「offer terms」类链接指向同站条款页的锚点，锚点所在段落是该卡片的条件与日期。
-
-crawl 阶段抓取条款页，按锚点取出段落，并记下链接所在卡片的标题（链接之前最近的标题），存入 raw（linked_terms）；
-extract-pages 在卡片通过校验后由代码把对应段落追加到卡片末尾（不经 LLM，结果确定）；
-可见性清单同时渲染条款页核验这些段落中的内容。
-"""
+# 促销卡片链接到的条款段落：卡片旁的「offer terms」类链接指向同站条款页的锚点，锚点所在段落是该卡片的条件与日期。
+# crawl 阶段抓取条款页，按锚点取出段落，并记下链接所在卡片的标题（链接之前最近的标题），存入 raw（linked_terms）；
+# extract-pages 在卡片通过校验后由代码把对应段落追加到卡片末尾（不经 LLM，结果确定）；
+# 可见性清单同时渲染条款页核验这些段落中的内容。
 from __future__ import annotations
 
 import re
 from typing import Any, Callable, Iterable, Mapping
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 from markdown_it import MarkdownIt
 
 from utils.price_decisions import link_texts_to_terms
+from utils.promo_paths import normalized_host
 
 HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 NON_TEXT_TAGS = {"script", "style", "noscript", "template", "svg"}
 MAX_SECTION_CHARS = 3000
-
-
-def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower().removeprefix("www.")
 
 
 def terms_links(markdown: str, page_url: str) -> list[tuple[str, str, str]]:
@@ -46,7 +41,7 @@ def terms_links(markdown: str, page_url: str) -> list[tuple[str, str, str]]:
                 absolute = urljoin(page_url, href)
                 target, fragment = urldefrag(absolute)
                 link_text = " ".join(" ".join(text).split())
-                if fragment and link_text and _host(target) == _host(page_url):
+                if fragment and link_text and normalized_host(target) == normalized_host(page_url):
                     candidates.append(((target, fragment, heading), link_text))
                 href = None
     found: list[tuple[str, str, str]] = []

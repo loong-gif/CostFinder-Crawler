@@ -1,8 +1,4 @@
-"""PaddleOCR 服务，运行在监控服务器的 OCR 专用环境里，监听所有网卡的 8082 端口（服务器防火墙只放行项目 IP）。
-
-POST /ocr 收一张图片的原始字节，返回 {"lines": [...]}（行合并见 utils/ocr_rows.py）；GET /health 返回 {"ok": true}。
-本机流水线直接调用，入口见 utils/paddle_ocr_markdown.py 的 ocr_lines，地址见 utils/service_endpoints.py。
-"""
+# 运行在监控服务器的 OCR 专用环境里，监听所有网卡的 8082 端口（服务器防火墙只放行项目 IP）
 from __future__ import annotations
 
 import json

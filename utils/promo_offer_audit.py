@@ -1,4 +1,3 @@
-"""Schema-aware QA rules for promo_offer_master (live Supabase)."""
 from __future__ import annotations
 
 import re
@@ -9,18 +8,12 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, 
 from urllib.parse import urlparse
 
 from utils.align_service_names import infer_alignment, prefetch_alignments
+from utils.offer_price_normalize import parse_price
 from utils.offer_scope_filter import exclude_reason, should_exclude_from_offer_master
 from utils.schema_contract import (
-    OFFER_MASTER_COLUMNS,
     offer_is_active,
     offer_item_name,
     offer_source_url,
-)
-
-# Live columns (aligned to current Supabase DDL)
-LIVE_OFFER_COLUMNS: Tuple[str, ...] = OFFER_MASTER_COLUMNS + (
-    "promo_offer_items(offer_item_id,item_name,service_id,quantity:delivered_units,unit_price)",
-    "clinic_promotions(source_url,promotion_title,campaign_start_date,campaign_end_date)",
 )
 
 EXACT_DUPLICATE_FIELDS: Tuple[str, ...] = (
@@ -34,8 +27,6 @@ EXACT_DUPLICATE_FIELDS: Tuple[str, ...] = (
     "offer_raw_text",
     "offer_fingerprint",
 )
-
-VALID_STATUSES = frozenset({"active", "ended"})  # legacy audit display only
 
 
 def _row_status_label(row: Mapping[str, Any]) -> str:
@@ -103,13 +94,8 @@ def normalize_value(value: Any) -> str:
 
 
 def parse_float(value: Any) -> Optional[float]:
-    raw = str(value or "").strip().replace(",", "")
-    if not raw:
-        return None
-    try:
-        return float(raw)
-    except ValueError:
-        return None
+    # 值为 0 或空时视为缺失
+    return parse_price(value or None)
 
 
 def is_valid_url(value: Any) -> bool:

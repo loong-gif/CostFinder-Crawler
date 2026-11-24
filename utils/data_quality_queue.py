@@ -1,4 +1,3 @@
-"""数据质量审核结果的下游读取：复查队列中要重新抽取的来源，审核报告中要重新关联服务的 offer item。"""
 from __future__ import annotations
 
 # offer 组成问题：按当前来源内容重新抽取即修正，来源 id 由 extract-offers 自动选入（reextract_sources）

@@ -2,13 +2,19 @@
 
 每日主任务和小时重试任务在处理完事件后由 `utils/monitor_remediation.py` 处理本轮结果，判定规则是
 `utils/monitor_remediation_policy.py` 中的纯函数。监控运行是这些文件的唯一写入方，数据库行不因此改动。
-决策记录见 [`decisions-monitor-auto-remediation.md`](decisions-monitor-auto-remediation.md)。
 
 - 失败分类：抓取阶段的 `ego_scrape_failed`、`firecrawl_http_error`、`firecrawl_empty_markdown`、
   `ego_output_incomplete` 与处理阶段的 `page_not_accessible` 是站点一侧的失败；其余原因（图片截取不完整、
-  需要新抓取、网络异常、限流等）是流水线自身的问题，从不移出监控。处理阶段失败暂停的来源在 Firecrawl 判定页面
-  有意义的变化后、或距上次失败满 7 天时重新抓取并处理（`utils/monitor_changes.due_again`）；页面没变时每天重试
-  得到同一个结果。抓取阶段暂停的来源每天抓取（站点失败按天计数）。
+  需要新抓取、网络异常、限流等）是流水线自身的问题，从不移出监控。处理阶段失败暂停的来源由小时重试每 24 小时重新抓取一次（含渲染，
+  `utils/monitor_event_queue.retry_failed_scrape_urls`：最后一次处理失败与最近一次抓取尝试都早于 24 小时的来源，
+  最近一次尝试最久的优先，每轮最多 `PAUSED_RETRY_LIMIT`＝12 个，命令行参数 `--paused-retry-limit`），抓到新证据后
+  按新证据在本轮重新处理；Firecrawl 判定页面有意义的变化时也由每日任务抓取。抓取阶段暂停的来源每天抓取（站点失败按天计数）。
+- 终结状态：同一页面内容（正文 markdown 与视觉摘要相同）上，两次处理得到相同的、全部属于
+  `utils/monitor_review_policy.CONTENT_REJECTIONS` 的拒绝原因时，事件记为 `excluded`，移出流水线问题清单、
+  停止每日重试，页面变化时重新处理；通知单列「页面信息不足、已终结」。
+- 不在监控配置里的来源：重试记录里它们的处理与抓取条目被清除，未完成事件记为 `superseded`
+  （`superseded_reason=source_not_monitored`）。
+- 处理异常记录出错的步骤（`step`）与服务地址（`service`，只有协议、主机与路径）。
 - 基础设施故障：抓取前检查 ego-lite（能打开任务空间）、OCR 服务（`/health`）与 Firecrawl
   （`/v0/health/liveness`，`utils/monitor_health.py`），任一失败则本轮全部失败记为基础设施故障。
   本轮抓取的页面中、上一次抓取成功的那部分有 30% 以上因同一原因失败时，该原因的失败记为基础设施故障。
@@ -27,4 +33,10 @@
   `reason`、`classification`（site / infra / human_review）、`action`（removed / restored / recheck_failed /
   awaiting_human / resolved / infra_fault）与 `evidence`（失败日期、复查时间、计划文件或故障计数）。
 - 运行报告的 `remediation` 汇总本轮动作。飞书通知列出移出、恢复、复查未恢复、等待人工决定（最多列 2 个地址）、
-  已解决的数量，基础设施故障单独一行，以及正在计数的站点失败来源和按原因分组的流水线问题（数量与最早一个持续的天数）。
+  已解决的数量，基础设施故障单独一行，以及正在计数的站点失败来源和按原因分组的流水线问题（数量、最早一个持续的天数与最近一次失败的日期，太平洋时间），
+  以及本轮终结的来源按原因的计数。
+- ego-lite 脚本（抓取、标题、监控渲染桥接）在打开网站之前经 `utils/ego_browser.DENY_PERMISSIONS_JS` 拒绝定位、通知、
+  摄像头等浏览器权限：网站的权限提示会把 ego-lite 任务空间交给用户，该空间之后的渲染全部失败。
+- 每次渲染只截一次整页图：OCR 的 a、b 两轮图块都从这张截图裁切（`utils/monitor_screenshot_tiles.screenshot_tiles`），
+  商品选项每个选项只截一次，a、b 两轮读取同一张图。
+- `retry_limits.json` 只保存 `scrape` 与 `processing` 阶段；读取时丢弃没有代码写入的 `recovery` 阶段（`utils/monitor_price_retry.py`）。

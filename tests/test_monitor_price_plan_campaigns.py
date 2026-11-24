@@ -4,7 +4,7 @@ import pytest
 
 from monitor_price_plan_support import RAW, SOURCE, _evidence, _graph, _offer, _operation, _with_extra_offer
 from utils.monitor_price_plan import build_plan
-from utils.monitor_price_plan_campaign import _yearless
+from utils.promotion_rules import yearless_date as _yearless
 
 
 def test_uncertain_price_skips_offer_without_clearing_original_or_borrowing_catalogue_price():
@@ -38,7 +38,7 @@ def test_inactive_promotion_of_the_source_is_reactivated_with_its_visible_offer(
 
 
 def test_new_campaign_on_the_same_source_updates_its_single_promotion_row():
-    evidence = _evidence(promotion_title="October specials", promotion_end_date="2026-10-31")
+    evidence = _evidence(page_title="October specials", promotion_end_date="2026-10-31")
     plan = build_plan(SOURCE, _graph(), evidence, {})
     assert plan["status"] == "ready", plan
     assert not any(op["action"] == "insert" for op in plan["operations"])
@@ -112,7 +112,7 @@ def test_expired_campaign_evidence_cannot_create_or_reactivate_offers():
     graph = _graph()
     graph["promotions"][0]["is_active"] = False
     graph["offers"][0]["is_active"] = False
-    evidence = _evidence(promotion_title="September specials", promotion_end_date="2026-09-30",
+    evidence = _evidence(page_title="September specials", promotion_end_date="2026-09-30",
                          observed_date="2026-10-09")
     plan = build_plan(SOURCE, graph, evidence, {})
     assert plan["status"] == "ready" and not plan["operations"] and plan["review"] == []
@@ -122,7 +122,7 @@ def test_expired_campaign_evidence_cannot_create_or_reactivate_offers():
 def test_unknown_current_dates_clear_old_dates_without_blocking():
     graph = _graph()
     graph["promotions"][0]["campaign_end_date"] = "2026-10-31"
-    plan = build_plan(SOURCE, graph, _evidence(promotion_title="Specials", observed_date="2026-10-09"), {})
+    plan = build_plan(SOURCE, graph, _evidence(page_title="Specials", observed_date="2026-10-09"), {})
     assert plan["status"] == "ready", plan
     assert _operation(plan, "clinic_promotions", 3)["values"]["campaign_end_date"] is None
 
@@ -173,7 +173,7 @@ def test_percent_only_discount_is_not_a_starting_price():
 def test_unknown_year_does_not_inherit_expired_parent_date():
     graph = _graph()
     graph["promotions"][0]["campaign_end_date"] = "2026-09-30"
-    plan = build_plan(SOURCE, graph, _evidence(promotion_title="Specials", observed_date="2026-10-11"), {})
+    plan = build_plan(SOURCE, graph, _evidence(page_title="Specials", observed_date="2026-10-11"), {})
     assert plan["status"] == "ready", plan
     assert _operation(plan, "clinic_promotions", 3)["values"]["campaign_end_date"] is None
 
@@ -181,7 +181,7 @@ def test_unknown_year_does_not_inherit_expired_parent_date():
 def test_yearless_page_date_matches_the_model_date_only_in_the_observed_year():
     graph = _graph()
     graph["promotions"][0]["campaign_end_date"] = "2026-09-30"
-    evidence = _evidence(promotion_title="Specials", campaign_end_date="2027-10-31", observed_date="2026-10-09")
+    evidence = _evidence(page_title="Specials", campaign_end_date="2027-10-31", observed_date="2026-10-09")
     evidence["date_text"] = "Offers valid through 10/31. Copyright 2026."
     plan = build_plan(SOURCE, graph, evidence, {})
     assert plan["status"] == "ready", plan

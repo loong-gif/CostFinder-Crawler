@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from utils.monitor_price_plan_offer import offer_rejection
+from utils.monitor_price_store import atomic_json
+
+# 拒绝原因的英文说明：告诉模型重新抽取时该怎么改
+REASON_EXPLANATIONS = {
+    "offer_raw_text_not_supported": (
+        "offer_raw_text is not one continuous passage of the page. Quote exactly one contiguous passage "
+        "verbatim; never join separate lines or fragments."),
+    "per_unit_price_without_stated_rate": (
+        "price_model=per_unit was used but the page states no price per unit. Use per_unit only when the page "
+        "writes a per-unit rate ($X/unit, per unit, each); otherwise use total."),
+    "unsupported_price_evidence": (
+        "regular_price, discount_price, discount_amount or an item unit_price is not a number written in "
+        "offer_raw_text. Use only numbers the page states; never add prices together or derive them from a discount."),
+    "invalid_conditions_evidence": (
+        "A condition's evidence is not quoted verbatim from the page. Quote the condition evidence exactly "
+        "as written, or drop the condition."),
+    "ambiguous_unit_price_context": (
+        "The offer price sits next to a per-unit rate that belongs to another context. Quote only the passage "
+        "whose price applies to this offer, or use the total price the page states."),
+    "duplicate_offer_service": (
+        "Two items of this offer resolve to the same service. Give each distinct service its own item_name "
+        "taken from the page, and list each service once."),
+    "unsupported_scope_or_quantity": (
+        "The scope, quantity or new-customer restriction is not supported by the page. Fill quantity, "
+        "service_area and is_new_customer_required only as the page states them."),
+}
+
+
+def _explanation(reason: str) -> str:
+    return REASON_EXPLANATIONS.get(
+        reason, "The validator rejected this offer. Re-quote the page text verbatim and fill only facts the page states.")
+
+
+def second_chance(client, schema: dict, system_prompt: str, source_text: str, markdown: str,
+                  offers: list[dict], directory: Path) -> tuple[list[dict], dict]:
+    if not source_text.strip():
+        # 没有可见文本（遮罩清空等）时无从重新引用，也不把模型自己的输出回送给模型
+        return offers, {"rejected": 0, "recovered": 0}
+    reasons = {index: offer_rejection(offer, markdown) for index, offer in enumerate(offers)}
+    rejected = {index: reason for index, reason in reasons.items() if reason}
+    if not rejected:
+        return offers, {"rejected": 0, "recovered": 0}
+    request = {"content": source_text,
+               "rejected_offers": [{"offer": offers[index], "rejection_reason": reason,
+                                    "reason_explanation": _explanation(reason)}
+                                   for index, reason in rejected.items()],
+               "instruction": (
+                   "Each rejected offer failed validation. For each one, re-extract it from the page content: quote one "
+                   "contiguous passage verbatim as offer_raw_text and fill only numbers the page states. "
+                   "Omit an offer you cannot make satisfy the explanation. Return only the corrected offers; "
+                   "all_offers_extracted, no_current_offers_quote and campaign dates keep the page's own values.")}
+    response = client.create_json_response([
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": json.dumps(request, ensure_ascii=False)}], json_schema=schema)
+    accepted = [o for o in response.get("offers", []) if isinstance(o, dict) and offer_rejection(o, markdown) is None]
+    # 通过校验的返回 offer 替换与它项目名称相同的被拒 offer；没有被替换的被拒 offer 保留原样，让计划照常报出原因
+    names = lambda offer: {str(i.get("item_name") or "").strip().casefold()
+                           for i in offer.get("items", []) if isinstance(i, dict)}
+    replaced = {index for index in rejected if any(names(offers[index]) & names(o) for o in accepted)}
+    result = [o for index, o in enumerate(offers) if index not in replaced] + accepted
+    stats = {"rejected": len(rejected), "recovered": len(accepted)}
+    atomic_json(directory / "extraction_second_chance.json",
+                {"rejected": [{"index": index, "reason": reason} for index, reason in rejected.items()],
+                 "response": response, "result": result, "stats": stats})
+    return result, stats

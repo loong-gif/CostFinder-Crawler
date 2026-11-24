@@ -1,4 +1,3 @@
-"""scripts/run_monitor_price_sync.py 的命令行参数。"""
 from __future__ import annotations
 
 import argparse
@@ -19,6 +18,8 @@ def parse_args(description: str, default_state_dir: Path) -> argparse.Namespace:
                         help="Capture queued promotion sources; leave membership and service entries to their writers")
     parser.add_argument("--retry-transient-only", action="store_true",
                         help="Process retryable events only; never reopen business reviews")
+    parser.add_argument("--paused-retry-limit", type=int, default=12,
+                        help="Hourly retry: most paused-processing sources recaptured per run (oldest attempt first)")
     parser.add_argument("--all-pages", action="store_true",
                         help="Capture every configured page (evidence only; only Firecrawl-judged changes are queued)")
     return parser.parse_args()

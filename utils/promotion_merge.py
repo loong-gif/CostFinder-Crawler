@@ -1,7 +1,4 @@
-"""按促销身份规则合并 clinic_promotions：同一 (business_id, 规范化 URL) 只留一行，hub 子页面并入 hub。
-
-读取：SNAPSHOT_TABLES 生成的快照；计划冻结为 JSON；应用：render_apply 渲染的 DO 块逐组核对 updated_at 未变化后执行。
-"""
+# 同一 (business_id, 规范化 URL) 只留一行，hub 子页面并入 hub；应用时逐组核对 updated_at 未变化。
 from __future__ import annotations
 
 import json

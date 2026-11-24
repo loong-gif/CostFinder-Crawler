@@ -98,6 +98,15 @@ def render_page(url: str, directory: Path, *, force_ocr: bool = False, product_d
     return result
 
 
+def embedded_unread(embedded: list[dict], tiles: dict) -> bool:
+    """内嵌框架区域没有被截图分块完整覆盖（无分块、无面积或超出分块范围）时为真。"""
+    if not embedded:
+        return False
+    covered = max((t["clip"]["y"] + t["clip"]["height"] for t in tiles["a"]), default=0)
+    return any(region.get("width", 0) <= 0 or region.get("height", 0) <= 0
+               or region.get("y", 0) + region.get("height", 0) > covered for region in embedded)
+
+
 def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: int = 1440, mobile: bool = False, collect_variants: bool = False) -> dict:
     started = time.monotonic()
     with ego_cdp_page(started+300) as page:
@@ -137,7 +146,15 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
             failures.append("frame_context_unavailable")
         else:
             try:
-                scans.append({**page.evaluate(scan+"()",context),"url":frame["url"]})
+                main_scan = {**page.evaluate(scan+"()",context),"url":frame["url"]}
+                if main_scan.get("obscured"):
+                    # 遮罩自身的文字也在 DOM 文本里：先保留隐藏前的文本，再隐藏遮罩重新扫描
+                    covered_text = main_scan["text"]
+                    rescan = {**page.evaluate(scan+"({hideOverlays:true})",context),"url":frame["url"]}
+                    if not rescan.get("obscured"):
+                        rescan["text"] = covered_text
+                        main_scan = rescan
+                scans.append(main_scan)
             except RuntimeError:
                 failures.append("frame_scan_failed")
         embedded = frame_regions(page, frame_tree)
@@ -166,16 +183,19 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
                      and event["params"].get("type") == "Document" and event["params"].get("frameId") == frame_tree["frame"]["id"]]
         status = int(responses[-1]["status"]) if responses else 0
         blocked = re.search(r"access denied|verify you are human|checking your browser|just a moment|captcha",str(title)+text[:1000],re.I)
-        has_visual = not text_has_promotion(text) and (bool(embedded) or bool(promotion_images(scans))
-            or any(f.get("canvas") or f.get("generated_content") or f.get("obscured") for f in scans))
+        # 内嵌框架的内容不在主文档文字里：有 embedded 区域时无论主文档是否含促销都要读图
+        has_visual = bool(embedded) or (not text_has_promotion(text) and (bool(promotion_images(scans))
+            or any(f.get("canvas") or f.get("generated_content") or f.get("obscured") for f in scans)))
         accessible = 200<=status<400 and bool(text.strip() or has_visual or any(f.get("images") or f.get("backgrounds") for f in scans)) and not blocked
         if any(f.get("obscured") for f in scans): failures.append("image_obscured")
         shot = page_screenshot(base64.b64decode(capture["data"],validate=True), directory, tiles=has_visual or force_ocr)
         tiles = shot["image_tiles"]
+        if embedded_unread(embedded, tiles):
+            failures.append("embedded_region_unread")
         visual_digest=digest({"a":[t["pixel_digest"] for t in tiles["a"]],
                               "b":[t["png_digest"] for t in tiles["b"]]}) if tiles["a"] else None
         report = {"url":url,"final_url":final_url,"http_status":status,"title":title,"text":text,
-            "frames":scans,"accessible":bool(accessible),"captured_at":now(),
+            "frames":scans,"overlays_hidden":[o for f in scans for o in f.get("overlays_hidden",[])],"accessible":bool(accessible),"captured_at":now(),
             "image_capture_mode":"full_page",
             "image_tiles":tiles,"visual_digest":visual_digest,"context_digest":digest(text),
             "image_seconds_remaining":max(0,300-(time.monotonic()-started)),"scroll_complete":bool(stable),

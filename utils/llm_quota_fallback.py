@@ -1,4 +1,4 @@
-"""Gemini 额度用尽（429 重试用尽）时，抽取请求改由 CPA 上的 claude-haiku-5-5 完成。"""
+# Gemini 额度用尽（429 重试用尽）时，抽取请求改由 CPA 上的 claude-haiku-5-5 完成
 from __future__ import annotations
 
 import os

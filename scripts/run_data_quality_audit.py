@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Audit the issue log on production (read-only snapshot); --apply renders the ready repairs as pending SQL."""
 from __future__ import annotations
 
 import argparse
@@ -180,7 +178,7 @@ def recheck_catalog_and_memberships(queue, snapshot, root, deadline=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Audit the issue log on production (read-only snapshot); --apply renders the ready repairs as pending SQL")
     parser.add_argument("--state-dir", type=Path, default=ROOT / "output/data_quality_state")
     parser.add_argument("--snapshot", type=Path, help="Saved snapshot.json (read_snapshot format) instead of reading now")
     parser.add_argument("--snapshot-record", type=int,

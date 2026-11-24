@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from test_monitor_price_writer import plan_for
+from monitor_price_writer_support import plan_for
 from utils.monitor_pending_sql import render_pending, settle
 from utils.monitor_price_store import atomic_json
 from utils.pending_sql import list_pending, mark_applied, pending_dir, read_header, write_pending
