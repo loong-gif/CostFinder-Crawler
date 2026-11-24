@@ -10,6 +10,7 @@ import requests
 from tinycss2.bytes import decode_stylesheet_bytes
 
 from utils.crawler_visibility_sheets import document_sheets, parse_document, parse_sheet, sheet_imports
+from utils.egress_proxy import clinic_proxies
 from utils.url_safety import crawl_entry_url_error
 
 HEADERS = {
@@ -27,7 +28,7 @@ MAX_REDIRECTS = 5
 
 def _get(url: str, timeout: float) -> Optional[requests.Response]:
     try:
-        return requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=False)
+        return requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=False, proxies=clinic_proxies(url))
     except requests.RequestException:
         return None  # 连接失败或超时：重试，仍失败时页面判定为不确定
 

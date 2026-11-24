@@ -15,9 +15,10 @@ skinmaison、clarebellaokc、h-md、smileyaesthetics、exelusmedspa 都是这样
   再启动 Firecrawl 等容器。
 - Firecrawl api 的 `PROXY_SERVER` 指向 mihomo（`infra/firecrawl/docker-compose.override.yaml`），所以抓取与 Firecrawl
   监控的检查都经它出网。
-- 监控、数据质量、发现与到期抓取任务的启动脚本设置 `HTTP(S)_PROXY`，本机服务与 tailnet 地址不经代理（`NO_PROXY`）。
-- 模型接口（generativelanguage.googleapis.com、api.bamboonode.dev）在 `NO_PROXY` 里，直连不经 mihomo：mihomo 在监控主机上
-  转发约 250KB 以上的请求体会挂起直到超时（图片双读上传的截图每轮中位数约 2.5MB），同样的请求直连 2 秒内返回。
+- 所有任务默认直连：启动脚本不设 `HTTP(S)_PROXY`。mihomo 在监控主机上转发约 250KB 以上的请求体会挂起直到超时
+  （图片双读上传的截图每轮中位数约 2.5MB），同样的请求直连 2 秒内返回。
+- Python 直接抓诊所页面的请求（1440px 爬虫 HTML 可见性证据 `crawler_visibility_fetch`、`direct_public_scrape`、
+  `render_review` 的图片下载、`discovery_retry`）用 `utils/egress_proxy.clinic_proxies`：名单里的域名经 mihomo，其余直连。
 - 抓取前的健康检查包括 mihomo 的控制接口（`utils/monitor_health.py`）：mihomo 停了时本轮失败记为基础设施故障。
 
 ## 名单如何维护

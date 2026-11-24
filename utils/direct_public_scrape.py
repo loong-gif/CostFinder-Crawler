@@ -5,6 +5,7 @@ from typing import Any
 import requests
 from bs4 import BeautifulSoup
 
+from utils.egress_proxy import clinic_proxies
 from utils.url_safety import assert_safe_crawl_entry_url
 
 DEFAULT_HEADERS = {
@@ -23,7 +24,7 @@ def html_to_text(html: str) -> str:
 def scrape_public_page_text(url: str, *, timeout_seconds: float = 12) -> tuple[str, dict[str, Any]]:
     """Fetch a publicly accessible HTML document without bypassing access controls."""
     safe_url = assert_safe_crawl_entry_url(url)
-    response = requests.get(safe_url, headers=DEFAULT_HEADERS, timeout=timeout_seconds)
+    response = requests.get(safe_url, headers=DEFAULT_HEADERS, timeout=timeout_seconds, proxies=clinic_proxies(safe_url))
     response.raise_for_status()
     content_type = response.headers.get("Content-Type", "").casefold()
     if "html" not in content_type:

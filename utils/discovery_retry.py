@@ -9,6 +9,7 @@ import requests
 
 from utils.crawler_visibility_fetch import fetch_stylesheets
 from utils.direct_public_scrape import DEFAULT_HEADERS, html_to_text
+from utils.egress_proxy import clinic_proxies
 from utils.promo_page_discovery import assess_offer_page, extract_end_dates
 from utils.url_safety import assert_safe_crawl_entry_url
 
@@ -39,7 +40,7 @@ def collect_failed(results: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any
 def direct_fetch(url: str, timeout: float = 20) -> Dict[str, str]:
     """Bounded public fetch: no access controls bypassed, SSRF-guarded, HTML documents only."""
     safe = assert_safe_crawl_entry_url(url)
-    response = requests.get(safe, headers=DEFAULT_HEADERS, timeout=timeout)
+    response = requests.get(safe, headers=DEFAULT_HEADERS, timeout=timeout, proxies=clinic_proxies(safe))
     response.raise_for_status()
     if "html" not in response.headers.get("Content-Type", "").casefold():
         raise ValueError("unsupported_content_type")

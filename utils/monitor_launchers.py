@@ -1,17 +1,14 @@
 # 由 deploy_monitor_price_sync.py 部署。每个任务经 run-task 运行，运行记录与输出写入 state/costfinder.db（runs、run_output），不写 logs/*.log
 from __future__ import annotations
 
-from utils.egress_proxy import CONTROLLER, NO_PROXY, PROXY_URL
+from utils.egress_proxy import CONTROLLER
 from utils.monitor_host import BASE
 
 _SHELL = '#!/bin/sh\nset -eu\n'
-_ENV = 'BASE="'+BASE+'"\nPY="$BASE/.venv/bin/python"\nexport BASE PY PYTHONUNBUFFERED=1\n'
+# 任务默认直连，不设 HTTP(S)_PROXY；被屏蔽的诊所域名由 Firecrawl、ego-lite 与 egress_proxy.clinic_proxies 经 mihomo
+_ENV = ('BASE="'+BASE+'"\nPY="$BASE/.venv/bin/python"\nexport BASE PY PYTHONUNBUFFERED=1\n'
+        'unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy\n')
 _HEADER = _SHELL + _ENV
-# 访问网页的任务经本机 mihomo 出网（utils/egress_proxy.py）：被网站屏蔽的域名走住宅代理，其余直连；
-# 本机服务（Firecrawl、OCR、CPA）与 tailnet 地址不经代理
-_PROXY_ENV = (f'export HTTP_PROXY={PROXY_URL} HTTPS_PROXY={PROXY_URL} http_proxy={PROXY_URL} '
-              f'https_proxy={PROXY_URL} NO_PROXY={NO_PROXY} no_proxy={NO_PROXY}\n')
-_WEB_HEADER = _HEADER + _PROXY_ENV
 
 
 def run_task(task: str, command: str, *, notify: bool = False) -> str:
@@ -26,7 +23,7 @@ def monitor_launcher(run_type: str, extra_args: str, *, yield_to_running: bool =
     yield_to_running: 完整 monitor 持有锁时本次直接结束，不留运行记录（重试任务的工作由正在运行的完整 monitor 覆盖）。
     """
     yield_check = ('flock -n "$BASE/state/.monitor.lock" true || exit 0\n' if yield_to_running else '')
-    return (_WEB_HEADER + 'mkdir -p "$BASE/state"\n' + yield_check + run_task(
+    return (_HEADER + 'mkdir -p "$BASE/state"\n' + yield_check + run_task(
         run_type, '"$PY" "$BASE/scripts/promo_pipeline.py" monitor --state-dir "$BASE/state"'+extra_args,
         notify=True)).encode()
 
@@ -38,7 +35,7 @@ def data_quality_launcher() -> bytes:
     Triggered hourly in server (Pacific) time; only the 09:00 Shanghai hour runs, so DST cannot shift it.
     The other hours exit 0 and overwrite the task's last result, so a failed run is reported to Feishu.
     """
-    return (_SHELL + '[ "$(TZ=Asia/Shanghai date +%H)" = "09" ] || exit 0\n' + _ENV + _PROXY_ENV
+    return (_SHELL + '[ "$(TZ=Asia/Shanghai date +%H)" = "09" ] || exit 0\n' + _ENV
             + 'mkdir -p "$BASE/state"\n' + run_task(
                 "data_quality",
                 "sh -c '\"$PY\" \"$BASE/scripts/promo_pipeline.py\" deactivate-expired "
@@ -48,12 +45,12 @@ def data_quality_launcher() -> bytes:
 
 
 def discovery_launcher() -> bytes:
-    return (_WEB_HEADER + 'mkdir -p "$BASE/state/tmp"\nexport TMPDIR="$BASE/state/tmp"\ncd "$BASE"\n'
+    return (_HEADER + 'mkdir -p "$BASE/state/tmp"\nexport TMPDIR="$BASE/state/tmp"\ncd "$BASE"\n'
             + run_task("scheduled_discovery", '"$PY" scripts/promo_pipeline.py scheduled-discovery')).encode()
 
 
 def crawl_due_launcher() -> bytes:
-    return (_WEB_HEADER + 'cd "$BASE"\n'
+    return (_HEADER + 'cd "$BASE"\n'
             + run_task("crawl_due", 'sh "$BASE/scripts/run_crawl_due.sh"')).encode()
 
 

@@ -69,10 +69,19 @@ def test_a_site_that_drops_the_connection_is_routed_once_and_a_reachable_one_is_
     listener.close()
 
 
-def test_model_apis_bypass_mihomo_and_clinic_sites_do_not():
-    # mihomo 在监控主机上转发约 250KB 以上的请求体会挂起：模型接口按 NO_PROXY 直连
-    from requests.utils import should_bypass_proxies
-    model_urls = ["https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
-                  "https://api.bamboonode.dev/v1/decisions"]
-    assert all(should_bypass_proxies(url, no_proxy=egress_proxy.NO_PROXY) for url in model_urls)
-    assert not should_bypass_proxies("https://clinic.example/specials", no_proxy=egress_proxy.NO_PROXY)
+def test_task_launchers_connect_directly_by_default():
+    # mihomo 在监控主机上转发约 250KB 以上的请求体会挂起：任务不设 HTTP(S)_PROXY，默认直连
+    from utils import monitor_launchers
+    launchers = [monitor_launchers.monitor_launcher("full_monitor", ""), monitor_launchers.data_quality_launcher(),
+                 monitor_launchers.discovery_launcher(), monitor_launchers.crawl_due_launcher()]
+    unset = b"unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy\n"
+    assert all(unset in script and b"export HTTP" not in script and b"export http" not in script for script in launchers)
+
+
+def test_only_blocked_clinic_domains_use_mihomo(tmp_path):
+    egress_proxy.blocked_file(tmp_path).parent.mkdir(parents=True)
+    egress_proxy.blocked_file(tmp_path).write_text("+.dropped.example\n")
+    assert egress_proxy.clinic_proxies("https://www.dropped.example/specials", tmp_path) == {
+        "http": egress_proxy.PROXY_URL, "https": egress_proxy.PROXY_URL}
+    assert egress_proxy.clinic_proxies("https://reachable.example/specials", tmp_path) is None
+    assert egress_proxy.clinic_proxies("https://generativelanguage.googleapis.com/v1beta/models", tmp_path) is None

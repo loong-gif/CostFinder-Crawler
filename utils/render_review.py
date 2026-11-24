@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterable, List, Mapping
 import requests
 import snowballstemmer
 
+from utils.egress_proxy import clinic_proxies
 from utils.paddle_ocr_markdown import ocr_lines, raster_png
 
 AMOUNT_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d{1,2})?")
@@ -216,13 +217,13 @@ def _get_image(url: str) -> requests.Response:
     """下载图片；连接故障与 5xx 按递增间隔重试，重试用尽时连接故障终止命令，HTTP 错误状态交给调用方判定。"""
     for attempt in range(1, MAX_ATTEMPTS):
         try:
-            response = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+            response = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"}, proxies=clinic_proxies(url))
             if response.status_code < 500:
                 return response
         except (requests.ConnectionError, requests.Timeout):
             pass
         time.sleep(5 * attempt)
-    return requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+    return requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"}, proxies=clinic_proxies(url))
 
 
 def ocr_image(url: str, image_dir: Path) -> Dict[str, str]:
