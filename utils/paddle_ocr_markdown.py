@@ -13,6 +13,9 @@ from utils.price_decisions import OFFER_IMAGE_KINDS, OTHER_IMAGE, image_kinds
 from utils.service_endpoints import OCR_URL
 
 _LAST_DOWNLOAD_SPEED = 0.0
+# PaddleOCR 文字检测本身把图片缩到最长边 4000 像素（paddlex text_detection 的 max_side_limit）：
+# 送去识别前按同一上限缩小，7952×5304 的照片转成 PNG 后 51.5MB，超过 OCR 服务 30MB 的上限被拒（413）
+OCR_MAX_SIDE = 4000
 
 
 def _image_name(url: str) -> str:
@@ -104,9 +107,12 @@ def ocr_lines(image_bytes: bytes, *, attempts: int = OCR_ATTEMPTS, backoff: floa
 
 
 def raster_png(data: bytes) -> bytes:
-    """OCR 服务只解码常见位图格式：图片（GIF、AVIF 等）统一转成 PNG 再识别；不是位图时抛出 UnidentifiedImageError。"""
+    """OCR 服务只解码常见位图格式：图片（GIF、AVIF 等）统一转成 PNG 再识别，最长边超过 OCR_MAX_SIDE 时等比缩小；
+    不是位图时抛出 UnidentifiedImageError。"""
+    image = Image.open(io.BytesIO(data)).convert("RGB")
+    image.thumbnail((OCR_MAX_SIDE, OCR_MAX_SIDE), Image.Resampling.LANCZOS)
     png = io.BytesIO()
-    Image.open(io.BytesIO(data)).convert("RGB").save(png, "PNG")
+    image.save(png, "PNG")
     return png.getvalue()
 
 

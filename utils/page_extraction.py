@@ -9,6 +9,7 @@ from typing import Any, Callable, Mapping
 
 from psycopg.types.json import Jsonb
 
+from utils.llm_http_clients import LLMAnswerIncomplete
 from utils.page_extraction_common import _campaign_date, _iso, _rejection, index_manifest
 from utils.page_extraction_memberships import _plan_memberships
 from utils.page_extraction_promotions import _plan_promotions
@@ -71,11 +72,16 @@ def build_plan(pages: list[dict[str, Any]], *, scrapes: Mapping[str, Mapping[str
             continue
         captured.append(row["updated_at"])
         evidence_key = comparison_key(_page_evidence(row))
-        source_review = _source_review(page, row, llm=llm, cache_dir=cache_dir)
+        kind = "membership" if page["kind"] == "membership" else "promotion"
+        try:
+            source_review = _source_review(page, row, llm=llm, cache_dir=cache_dir)
+        except LLMAnswerIncomplete:
+            # 模型对这一页重复输出到上限：只拒这一页，批次其余页面照常处理
+            invalid_source_reviews.append(_rejection(kind, page["business_id"], page["url"], "source_review_incomplete"))
+            continue
         try:
             review = verified_source_review(source_review, evidence_key)
         except SourceReviewValidationError:
-            kind = "membership" if page["kind"] == "membership" else "promotion"
             invalid_source_reviews.append(_rejection(kind, page["business_id"], page["url"], "source_review_invalid"))
             continue
         page = {**page, "_source_review": review, "_evidence_key": evidence_key}

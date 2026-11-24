@@ -18,7 +18,7 @@ def gemini():
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
-            self.rfile.read(int(self.headers["Content-Length"]))
+            state["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             delay, status = state["responses"][min(state["hits"], len(state["responses"]) - 1)]
             state["hits"] += 1
             time.sleep(delay)
@@ -62,6 +62,17 @@ def test_an_answer_cut_off_at_the_output_limit_is_an_error(gemini):
     state["answer"] = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"offers": ['}]}}]}
     with pytest.raises(RuntimeError, match="llm_answer_not_json"):
         client.create_json_response([{"role": "user", "content": "page"}])
+
+
+def test_every_generation_caps_its_output_so_repetition_ends_inside_the_read_timeout(gemini):
+    # flash-lite 重复输出到默认上限约 124 秒，先撞上 90 秒读取时限；上限让它以 LLMAnswerIncomplete 结束
+    from utils.llm_http_clients import MAX_OUTPUT_TOKENS
+    client, state = gemini
+    state["responses"] = [(0, 200)]
+    client.create_json_response([{"role": "user", "content": "page"}])
+    assert state["body"]["generationConfig"]["maxOutputTokens"] == MAX_OUTPUT_TOKENS == 16384
+    client.create_json_response_with_images("page", images=[(b"\x89PNG", "image/png")])
+    assert state["body"]["generationConfig"]["maxOutputTokens"] == MAX_OUTPUT_TOKENS
 
 
 def test_a_busy_service_is_still_retried(gemini):

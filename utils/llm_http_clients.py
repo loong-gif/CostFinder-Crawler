@@ -14,12 +14,20 @@ from utils.llm_quota_fallback import LLMQuotaExceeded
 
 # 生成请求的超时（秒）：正常的页面抽取在 6 秒内返回，超过 90 秒按失败处理
 LLM_TIMEOUT_S = 90
+# GATE-REASON: Gemini 输出上限。gemini-2.5-flash-lite 对部分页面会重复输出直到默认上限（约 124 秒），先撞上 90 秒读取时限，
+# 报成 ConnectionError；temperature=0 时每次重跑结果相同，定时发现整批每 15 分钟失败一次。正常回答最长约 3300 token，
+# 上限取它的 5 倍，重复输出约 30 秒内以 LLMAnswerIncomplete 结束。
+MAX_OUTPUT_TOKENS = 16384
+
+
+class LLMAnswerIncomplete(RuntimeError):
+    """模型回答没有正常结束（被输出上限截断等）。"""
 
 
 def _json_answer(text: str, finish_reason: str | None) -> dict:
     """模型回答必须完整结束且是合法 JSON：被输出上限截断或无法解析时抛出，不当作「没有 offer」。"""
     if finish_reason not in (None, "STOP"):
-        raise RuntimeError(f"llm_answer_incomplete: finish_reason={finish_reason}")
+        raise LLMAnswerIncomplete(f"llm_answer_incomplete: finish_reason={finish_reason}")
     parsed = parse_json_payload(text, None)
     if parsed is None:
         raise RuntimeError(f"llm_answer_not_json: {text[:200]!r}")
@@ -153,7 +161,7 @@ class GeminiNativeClient:
         json_schema: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         system_instruction, contents = _messages_to_gemini(messages)
-        generation_config: Dict[str, Any] = {"responseMimeType": "application/json"}
+        generation_config: Dict[str, Any] = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUTPUT_TOKENS}
         if json_schema:
             generation_config["responseJsonSchema"] = _schema_for_gemini(json_schema)
         if not _is_reasoning_model(self.model):
@@ -203,7 +211,7 @@ class GeminiNativeClient:
             raise ValueError("image_batch_limit")
         if any(not data or not str(mime).startswith("image/") for data, mime in images):
             raise ValueError("invalid_image")
-        config = {"responseMimeType": "application/json"}
+        config = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUTPUT_TOKENS}
         if json_schema:
             config["responseJsonSchema"] = _schema_for_gemini(json_schema)
         if not _is_reasoning_model(self.model):

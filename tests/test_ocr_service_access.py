@@ -86,3 +86,14 @@ def test_images_visitors_cannot_load_or_that_are_not_raster_are_not_read_and_oth
     finally:
         ocr.close()
         images.close()
+
+
+def test_photos_larger_than_the_ocr_detection_size_are_scaled_down_before_upload():
+    # 7952x5304 的照片转成 PNG 后 51.5MB，超过 OCR 服务 30MB 上限被拒（413）；检测本身也只用最长边 4000 像素
+    photo = io.BytesIO()
+    Image.new("RGB", (7952, 5304), "white").save(photo, "JPEG")
+    png = Image.open(io.BytesIO(paddle_ocr_markdown.raster_png(photo.getvalue())))
+    assert png.format == "PNG" and max(png.size) == paddle_ocr_markdown.OCR_MAX_SIDE == 4000 and png.size[1] == 2668
+    small = io.BytesIO()
+    Image.new("RGB", (1200, 800), "white").save(small, "PNG")
+    assert Image.open(io.BytesIO(paddle_ocr_markdown.raster_png(small.getvalue()))).size == (1200, 800)

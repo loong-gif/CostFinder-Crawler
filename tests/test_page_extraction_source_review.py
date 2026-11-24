@@ -51,6 +51,25 @@ def test_extracted_card_must_pair_with_exactly_one_source_card(tmp_path):
     assert row["reason"] == "promotion_source_inventory_mismatch"
 
 
+def test_incomplete_source_review_rejects_only_that_page(tmp_path):
+    # 2026-11 定时发现批次 20261122：flash-lite 对一页的来源复核重复输出到 MAX_TOKENS，整批每 15 分钟失败一次
+    from utils.llm_http_clients import LLMAnswerIncomplete
+    good, looping = "https://glow.example/specials", "https://glow.example/offers"
+
+    class LoopingLLM(type(promo_llm({good: BOTOX_PAGE}))):
+        def create_json_response(self, messages, json_schema=None, **kwargs):
+            if f"Source URL: {looping}\n" in messages[-1]["content"]:
+                raise LLMAnswerIncomplete("llm_answer_incomplete: finish_reason=MAX_TOKENS")
+            return super().create_json_response(messages, json_schema=json_schema, **kwargs)
+
+    base = promo_llm({good: BOTOX_PAGE})
+    llm = LoopingLLM(base.payloads, base.reviews)
+    scrapes = [scrape(good, BOTOX, "Specials | Glow Clinic"), scrape(looping, BOTOX, "Offers | Glow Clinic")]
+    plan = plan_for([page(good), page(looping)], scrapes, llm, tmp_path)
+    assert entry_for(plan, source_url=looping)["reason"] == "source_review_incomplete"
+    assert entry_for(plan, source_url=good)["action"] == "insert"
+
+
 def test_card_missing_from_the_source_review_is_not_written(tmp_path):
     url = "https://glow.example/specials"
     markdown = f"{BOTOX}\nReferral Bonus\nGet $50 when a friend books."
