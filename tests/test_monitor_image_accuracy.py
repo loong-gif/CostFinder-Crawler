@@ -82,9 +82,10 @@ def test_two_blind_rounds_batch_limits_and_no_candidate_truth_or_db_inputs(tmp_p
             self.calls.append((prompt,kw))
             return {'offers':[],'all_offers_extracted':True},{'model':'gemini-3.5-flash-lite','raw_response':{}}
     client=Client();result=blind_image_reads(browser,tmp_path,client,extraction_schema(SERVICE_NAMES))
-    assert [len(k['images']) for _,k in client.calls]==[8,3,8,3]
+    # 每次最多 4 张：页脚 2 张上下文加 2 张正文（flash-lite 对 8 张一批会重复输出到 MAX_TOKENS）
+    assert [len(k['images']) for _,k in client.calls]==[4,4,4,3,4,4,4,3]
     for _,call in client.calls:
-        assert len(call['images'])<=8 and sum(len(data) for data,mime in call['images'])<=10*1024*1024
+        assert len(call['images'])<=4 and sum(len(data) for data,mime in call['images'])<=10*1024*1024
     assert len({p for p,_ in client.calls})==1
     assert all('truth' not in p.lower() and 'database' not in p.lower() for p,_ in client.calls)
     assert result['complete']
@@ -135,5 +136,5 @@ def test_both_blind_batches_keep_footer_context_without_cross_round_pixels(tmp_p
             self.inputs.append([body.decode() for body,mime in kwargs['images']])
             return {'offers':[],'all_offers_extracted':True},{'model':'gemini-3.5-flash-lite','raw_response':{}}
     client=Client();blind_image_reads(browser,tmp_path,client,extraction_schema(SERVICE_NAMES))
-    assert client.inputs==[['a7','a8','a0','a1','a2','a3','a4','a5'],['a7','a8','a6'],
-                          ['b7','b8','b0','b1','b2','b3','b4','b5'],['b7','b8','b6']]
+    assert client.inputs==[['a7','a8','a0','a1'],['a7','a8','a2','a3'],['a7','a8','a4','a5'],['a7','a8','a6'],
+                          ['b7','b8','b0','b1'],['b7','b8','b2','b3'],['b7','b8','b4','b5'],['b7','b8','b6']]

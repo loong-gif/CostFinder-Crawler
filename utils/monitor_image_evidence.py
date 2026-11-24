@@ -14,6 +14,9 @@ from threading import BoundedSemaphore
 from utils.monitor_price_store import atomic_json, read_json
 
 MODEL_SLOTS = BoundedSemaphore(2)
+# GATE-REASON: 每次请求最多 4 张截图。gemini-2.5-flash-lite 对部分 8 张一批的截图会重复输出直到 MAX_TOKENS（约 124 秒），
+# 超过读取时限后报 ConnectionError；temperature=0 时同一批每次都失败，重试无效。同一批拆成 4 张两次请求各 2 秒内返回（2026-11-24 实测）。
+IMAGE_BATCH_LIMIT = 4
 
 
 def tile_ranges(height, *, shifted=False):
@@ -152,7 +155,7 @@ def blind_image_reads(browser, directory, client, schema):
         lengths = {t['path']:Path(t['path']).stat().st_size for t in tiles}
         if any(size>10*1024*1024 for size in lengths.values()):raise RuntimeError('image_tile_too_large')
         # Repeat the page footer so a size split does not discard shared qualifications.
-        context = tiles[-2:] if len(tiles)>8 or sum(lengths.values())>10*1024*1024 else []
+        context = tiles[-2:] if len(tiles)>IMAGE_BATCH_LIMIT or sum(lengths.values())>10*1024*1024 else []
         context_size = sum(lengths[t['path']] for t in context)
         payloads=[];batch=list(context);size=context_size
         def read_batch(batch):
@@ -181,7 +184,7 @@ def blind_image_reads(browser, directory, client, schema):
             if any(t['path']==tile['path'] for t in batch):continue
             length=lengths[tile['path']]
             if context and context_size+length>10*1024*1024:raise RuntimeError('image_context_too_large')
-            if batch and (len(batch)==8 or size+length>10*1024*1024):
+            if batch and (len(batch)==IMAGE_BATCH_LIMIT or size+length>10*1024*1024):
                 read_batch(batch);batch=list(context);size=context_size
             batch.append(tile);size+=length
         if batch:read_batch(batch)
