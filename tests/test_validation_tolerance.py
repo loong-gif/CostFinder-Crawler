@@ -72,6 +72,35 @@ def test_condition_quote_with_a_changed_number_or_negation_is_rejected():
     assert _sculptra("The Sculptra package is not refundable within 30 days.").reason == "invalid_conditions_evidence"
 
 
+def _price_issues(raw: str, **prices):
+    offer = _offer(offer_raw_text=raw, items=[{"item_name": "Treatment", "quantity": None}],
+                   **{"regular_price": None, "discount_price": None, "discount_amount": None,
+                      "discount_percent": None, **prices})
+    decision = validate_offer_evidence(offer, raw)
+    return {issue.field for issue in decision.issues} & {"regular_price", "discount_price", "discount_amount",
+                                                          "discount_percent"}
+
+
+def test_prices_whose_role_the_page_states_are_accepted():
+    # californiacosmetics.com、topangabeauty.com、beautiquebeautiful.com：页面写明原价标签，或写明的节省与两个金额之差一致
+    assert _price_issues("SKINVIVE Regular retail $749 Holiday Edit price $599 You save $150",
+                         regular_price=749, discount_price=599, discount_amount=150) == set()
+    assert _price_issues("XERF Body Area Skin Tightening $1,750 $2,200 Save 20%",
+                         regular_price=2200, discount_price=1750, discount_percent=20) == set()
+    assert _price_issues("EXION Series of 4 Treatments $3,000.00 Only: $2,499.00 YOU SAVE $501.00",
+                         regular_price=3000, discount_price=2499, discount_amount=501) == set()
+
+
+def test_prices_the_model_derived_are_still_rejected():
+    # med-laser-aesthetics.com 把各项价格相加成原价；halestormaesthetics.com 自己算出节省金额
+    assert "regular_price" in _price_issues(
+        "The Package is only $950, which is a savings of $725: Treatment ($75) Laser ($1,000) Peel ($600)",
+        regular_price=1675, discount_price=950, discount_amount=725)
+    assert "discount_amount" in _price_issues(
+        "SCULPTRA SPECIAL $1,600 Purchase 2 vials and receive 1 syringe FREE. $2,400 Total Value | Your Price: $1,600",
+        regular_price=2400, discount_price=1600, discount_amount=800)
+
+
 def test_amount_split_over_lines_is_visible():
     page = ["Body Contouring Arms Package", "Regular price", "$", "1,350", ".00", "Sale price", "$", "900", ".00"]
     claim = "Body Contouring Arms Package\nRegular price\n$1,350.00\nSale price\n$900.00"

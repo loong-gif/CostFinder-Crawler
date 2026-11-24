@@ -39,14 +39,19 @@ _STRUCK_PRICE = re.compile(
 )
 # 「$N Value」里的 Value 跟在金额之后，说明该金额是原价；其后的金额不是原价
 _REGULAR_PREFIX = re.compile(
-    r"\b(?:was|reg(?:ular(?:ly)?)?\.?|original|list\s+price|(?<!\d\s)(?<!\d)value|valued\s+at)"
-    r"(?:\s+price)?(?:\s+of)?\s*[:=]?\s*$",
+    r"\b(?:was|reg(?:ular(?:ly)?)?\.?(?:\s+retail)?|retail|original|list\s+price|compare\s+at"
+    r"|(?<!\d\s)(?<!\d)value|valued\s+at)(?:\s+price)?(?:\s+of)?\s*[:=]?\s*$",
     re.I,
 )
 _REGULAR_WORD_SUFFIX = re.compile(r"^\s*[,;:()\-]*\s*(?:reg(?:ular(?:ly)?)?\.?|original|list\s+price)\b", re.I)
-_VALUE_WORD_SUFFIX = re.compile(r"^\s*[,;:()\-]*\s*value\b", re.I)
-# 紧挨 save 的金额是优惠额，不是候选现价
-_SAVE_PREFIX = re.compile(r"\b(?:you\s+)?save\s*$", re.I)
+_VALUE_WORD_SUFFIX = re.compile(r"^\s*[,;:()\-]*\s*(?:total\s+)?value\b", re.I)
+# 紧挨 save、savings of 的金额是优惠额，不是候选现价
+_SAVE_PREFIX = re.compile(r"\b(?:(?:you\s+)?save|savings?(?:\s+of)?)\s*[:=]?\s*$", re.I)
+# 页面写明的节省金额与节省百分比（"You save $150"、"$150 savings"、"Save 20%"、"-60%"、"20% off"）
+_SAVING_AMOUNT = re.compile(
+    r"\b(?:(?:you\s+)?save|savings?(?:\s+of)?)\s*[:=]?\s*\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"|\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:savings?|off)\b", re.I)
+_SAVING_PERCENT = re.compile(r"(?:\bsave\s+|-\s*)(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*(?:off|savings?)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -103,9 +108,22 @@ def _currency_contexts(text: str, value: Any, *, radius: int = 45) -> list[tuple
     ]
 
 
+def _stated_saving_pairs(raw_text: str) -> set[tuple[float, float]]:
+    """原文里两个金额之差正好是原文写明的节省金额，或相差的比例与写明的节省百分比相差不到 1 个百分点
+    （页面常把 20.45% 写成 "Save 20%"）：较高的是原价，较低的是现价。两个金额都必须是原文写出的。"""
+    amounts = {value for value, _, _ in _currency_mentions(raw_text)}
+    savings = {_number(first or second) for first, second in _SAVING_AMOUNT.findall(raw_text)}
+    percents = {float(first or second) for first, second in _SAVING_PERCENT.findall(raw_text)}
+    return {(high, low) for high in amounts for low in amounts if high > low > 0
+            and (any(saving is not None and abs(high - low - saving) <= 0.011 for saving in savings)
+                 or any(abs((high - low) * 100 / high - percent) < 1 for percent in percents))}
+
+
 def _regular_price_supported(value: Any, raw_text: str) -> bool:
     badge = _badge_price_pair(raw_text)
     if badge and _same_number(badge[0], value):
+        return True
+    if any(_same_number(high, value) for high, _ in _stated_saving_pairs(raw_text)):
         return True
     # markdown 删除线标出的价格是原价
     if any(_same_number(_number(amount), value) for amount in _STRUCK_PRICE.findall(str(raw_text or ""))):
@@ -125,6 +143,8 @@ def _discount_price_supported(value: Any, raw_text: str, member_context: bool = 
     """金额必须出现在 offer 原文中；单个价格是否为促销价的措辞可以来自整张卡片（promo_context）。"""
     badge = _badge_price_pair(raw_text)
     if badge and _same_number(badge[1], value):
+        return True
+    if any(_same_number(low, value) for _, low in _stated_saving_pairs(raw_text)):
         return True
     parsed = extract_price_evidence(raw_text).get("discount_price")
     if _same_number(parsed, value):
