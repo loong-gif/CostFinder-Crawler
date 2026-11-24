@@ -44,8 +44,13 @@ def _explanation(reason: str) -> str:
         reason, "The validator rejected this offer. Re-quote the page text verbatim and fill only facts the page states.")
 
 
-def _names(offer: dict) -> set[str]:
-    return {str(i.get("item_name") or "").strip().casefold() for i in offer.get("items", []) if isinstance(i, dict)}
+def _correction_schema(schema: dict) -> dict:
+    """回答格式：每条改正带上它替换的被拒 offer 的编号；offer 结构与文本抽取相同。"""
+    offer = schema.get("properties", {}).get("offers", {}).get("items", {"type": "object"})
+    return {"type": "object", "required": ["corrections"], "additionalProperties": False,
+            "properties": {"corrections": {"type": "array", "items": {
+                "type": "object", "required": ["rejected_index", "offer"], "additionalProperties": False,
+                "properties": {"rejected_index": {"type": "integer"}, "offer": offer}}}}}
 
 
 def _same_fact(first: dict, second: dict) -> bool:
@@ -67,32 +72,33 @@ def second_chance(client, schema: dict, system_prompt: str, source_text: str, ma
     if not rejected:
         return offers, {"rejected": 0, "recovered": 0}
     request = {"content": source_text,
-               "rejected_offers": [{"offer": offers[index], "rejection_reason": reason,
+               "rejected_offers": [{"index": index, "offer": offers[index], "rejection_reason": reason,
                                     "reason_explanation": _explanation(reason)}
                                    for index, reason in rejected.items()],
                "instruction": (
                    "Each rejected offer failed validation. For each one, re-extract it from the page content: quote one "
-                   "contiguous passage verbatim as offer_raw_text and fill only numbers the page states. "
-                   "Omit an offer you cannot make satisfy the explanation. Return only the corrected offers; "
-                   "all_offers_extracted, no_current_offers_quote and campaign dates keep the page's own values.")}
+                   "contiguous passage verbatim as offer_raw_text and fill only numbers the page states. Return one "
+                   "correction per fixed offer with rejected_index set to that offer's index; omit an offer you cannot "
+                   "make satisfy the explanation. Do not return offers that were not rejected.")}
     response = client.create_json_response([
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": json.dumps(request, ensure_ascii=False)}], json_schema=schema)
-    accepted = [o for o in response.get("offers", []) if isinstance(o, dict) and offer_rejection(o, markdown) is None]
-    # 模型常把已通过的 offer 一并返回：与已保留 offer 是同一事实（与数据库 offer_fingerprint 同口径）的不再加入，
-    # 否则同一 promotion 出现两条相同指纹的 active offer，整个待执行 SQL 被唯一索引回滚。
-    # 其余返回 offer 替换同一事实或项目名称相同的被拒 offer；没有被替换的被拒 offer 保留原样，让计划照常报出原因。
-    valid = [o for index, o in enumerate(offers) if index not in rejected]
-    replaced, added = set(), []
-    for candidate in accepted:
-        if any(_same_fact(candidate, kept) for kept in valid + added):
+        {"role": "user", "content": json.dumps(request, ensure_ascii=False)}], json_schema=_correction_schema(schema))
+    # 改正按编号替换原来的被拒 offer（改了 item_name 也能对上）。改正要通过同一套校验，且不能与已保留的 offer 是
+    # 同一事实（与数据库 offer_fingerprint 同口径），否则同一 promotion 出现两条相同指纹的 active offer，整个待执行 SQL
+    # 被唯一索引回滚。没有被替换的被拒 offer 保留原样，让计划照常报出原因；编号以外的返回内容不采用。
+    result = list(offers)
+    replaced = set()
+    for correction in response.get("corrections", []):
+        index, candidate = correction.get("rejected_index"), correction.get("offer")
+        if (index not in rejected or index in replaced or not isinstance(candidate, dict)
+                or offer_rejection(candidate, markdown) is not None):
             continue
-        targets = [index for index in rejected if index not in replaced
-                   and (_same_fact(candidate, offers[index]) or _names(candidate) & _names(offers[index]))]
-        replaced.update(targets[:1])
-        added.append(candidate)
-    result = [o for index, o in enumerate(offers) if index not in replaced] + added
-    stats = {"rejected": len(rejected), "recovered": len(added)}
+        if any(_same_fact(candidate, kept) for position, kept in enumerate(result) if position != index
+               and (position not in rejected or position in replaced)):
+            continue
+        result[index] = candidate
+        replaced.add(index)
+    stats = {"rejected": len(rejected), "recovered": len(replaced)}
     atomic_json(directory / "extraction_second_chance.json",
                 {"rejected": [{"index": index, "reason": reason} for index, reason in rejected.items()],
                  "response": response, "result": result, "stats": stats})
