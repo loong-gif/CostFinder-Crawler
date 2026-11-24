@@ -97,7 +97,12 @@ def ocr_lines(image_bytes: bytes, *, attempts: int = OCR_ATTEMPTS, backoff: floa
     直接调用监控服务器上的 PaddleOCR 服务（utils/ocr_service.py，地址见 utils.service_endpoints）。
     同一行的服务名与价格由服务合并在同一行，图片中逐字出现的声明能作为连续原文匹配。
     服务暂时不可用时按递增间隔重试，重试用尽仍失败即终止命令，不把识别失败当作图片没有文字。
+    最长边超过 OCR_MAX_SIDE 的图片（含缩小规则之前缓存的原尺寸 PNG）在这里缩小后再提交。
     """
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        oversized = max(image.size) > OCR_MAX_SIDE
+    if oversized:
+        image_bytes = raster_png(image_bytes)
     for attempt in range(1, attempts):
         try:
             return _ocr_request(image_bytes)

@@ -97,3 +97,17 @@ def test_photos_larger_than_the_ocr_detection_size_are_scaled_down_before_upload
     small = io.BytesIO()
     Image.new("RGB", (1200, 800), "white").save(small, "PNG")
     assert Image.open(io.BytesIO(paddle_ocr_markdown.raster_png(small.getvalue()))).size == (1200, 800)
+
+
+def test_cached_full_size_png_is_scaled_down_at_the_ocr_entry(monkeypatch):
+    # 缩小规则之前缓存的原尺寸 PNG（render/images、visibility_ocr_images）直接交给 ocr_lines，也必须缩小后提交
+    sent = []
+    monkeypatch.setattr(paddle_ocr_markdown, "_ocr_request", lambda data: sent.append(data) or ["ok"])
+    cached = io.BytesIO()
+    Image.new("RGB", (7952, 5304), "white").save(cached, "PNG")
+    assert ocr_lines(cached.getvalue()) == ["ok"]
+    assert max(Image.open(io.BytesIO(sent[0])).size) == paddle_ocr_markdown.OCR_MAX_SIDE
+    small = io.BytesIO()
+    Image.new("RGB", (1200, 800), "white").save(small, "PNG")
+    ocr_lines(small.getvalue())
+    assert sent[1] == small.getvalue()
