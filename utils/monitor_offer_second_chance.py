@@ -43,10 +43,12 @@ def _names(offer: dict) -> set[str]:
 
 
 def _same_fact(first: dict, second: dict) -> bool:
-    """项目、新客与会员要求、条件与折扣数字都相同：数据库按这些字段算 offer_fingerprint。"""
+    """项目、新客与会员要求、条件、折扣数字与活动起止日期都相同。前几项是数据库 offer_fingerprint 的口径；
+    日期不同的是另一期活动（同页的过期活动与当前活动），不能互相顶替。"""
     return offer_identity(first) == offer_identity(second) and all(
         _norm(first.get(field)) == _norm(second.get(field))
-        for field in ("discount_price", "discount_amount", "discount_percent"))
+        for field in ("discount_price", "discount_amount", "discount_percent",
+                      "campaign_start_date", "campaign_end_date"))
 
 
 def second_chance(client, schema: dict, system_prompt: str, source_text: str, markdown: str,

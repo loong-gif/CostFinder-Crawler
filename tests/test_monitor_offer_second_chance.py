@@ -63,6 +63,13 @@ def test_valid_offer_returned_again_is_not_duplicated(tmp_path):
     assert result == [valid, fixed] and stats == {"rejected": 1, "recovered": 1}
 
 
+def test_same_offer_of_another_campaign_is_not_dropped_as_duplicate(tmp_path):
+    from utils.monitor_offer_second_chance import _same_fact
+    expired = _extracted(campaign_end_date="2026-06-30")
+    current = _extracted(campaign_end_date="2026-12-31")
+    assert not _same_fact(expired, current) and _same_fact(current, _extracted(campaign_end_date="2026-12-31"))
+
+
 def test_offer_still_rejected_after_the_second_answer_keeps_the_original(tmp_path):
     rejected = _extracted(offer_raw_text="Botox 50 units special $350 for new guests")
     still_bad = _extracted(offer_raw_text="Botox 50 units special $300")
