@@ -87,6 +87,24 @@ def test_infrastructure_faults_do_not_count_toward_any_source(tmp_path):
     assert len(faults) == 21 and faults[-1]["classification"] == "infra" and faults[-1]["url"] is None
 
 
+def test_small_hourly_run_does_not_turn_content_rejections_into_infrastructure_faults(tmp_path):
+    # 2026-11-23 22:41 PT 的小时重试只抓到 3 页，三种内容拒绝各占 1/3，被当成基础设施故障
+    pages = [f"https://page{i}.test/specials" for i in range(3)]
+    reasons = ["ambiguous_unit_price_context", "breakpoint_coverage_incomplete", "price_or_discount_words"]
+    sources = [{"url": url, "status": "retryable", "review": [{"reason": reason}]} for url, reason in zip(pages, reasons)]
+    summary = remediate(tmp_path, reports=[monitor((), pages)], sources=sources, health=[], at=START, paused=set())
+    assert summary["infra_faults"] == []
+    # 两页同一种内容拒绝也是页面内容的问题，不是基础设施故障
+    same = [{"url": url, "status": "retryable", "review": [{"reason": "price_or_discount_words"}]} for url in pages[:2]]
+    summary = remediate(tmp_path, reports=[monitor((), pages)], sources=same, health=[],
+                        at=START + timedelta(hours=1), paused=set())
+    assert summary["infra_faults"] == []
+    # 一页抓取失败也只是 1 页，不足以判定为基础设施故障
+    summary = remediate(tmp_path, reports=[monitor([(pages[0], "ego_scrape_failed")], pages[1:])], sources=[],
+                        health=[], at=START + timedelta(days=1), paused=set())
+    assert summary["infra_faults"] == []
+
+
 def test_share_of_failures_is_measured_on_sources_whose_previous_capture_succeeded(tmp_path):
     failing = [f"https://blocked{i}.test/specials" for i in range(66)]
     healthy = [f"https://healthy{i}.test/specials" for i in range(110)]

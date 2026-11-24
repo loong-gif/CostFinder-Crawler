@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from utils.monitor_price_writer_plan import normalize_source_url
+from utils.monitor_review_policy import CONTENT_REJECTIONS
 
 SITE_REASONS = frozenset({"ego_scrape_failed", "firecrawl_http_error", "firecrawl_empty_markdown",
                           "ego_output_incomplete", "page_not_accessible"})
@@ -16,6 +17,7 @@ HUMAN_REVIEW = frozenset({"ambiguous_offer_match", "ambiguous_item_match", "ambi
 # 凭据被拒是本系统的问题，无论比例都记为基础设施故障
 INFRA_REASONS = frozenset({"extraction_credentials_rejected"})
 INFRA_SHARE = 0.3
+INFRA_MIN_PAGES = 2
 REMOVAL_DAYS = 14
 RECHECK_INTERVAL = timedelta(days=30)
 
@@ -67,8 +69,11 @@ def infra_faults(outcomes: dict[str, dict], health: list[dict], previously_faili
     if health:
         return list(health)
     healthy = [outcome for key, outcome in outcomes.items() if key not in previously_failing]
-    counts = Counter(outcome["reason"] for outcome in healthy if outcome["reason"])
-    faults = {reason: count for reason, count in counts.items() if count >= INFRA_SHARE * len(healthy)}
+    # 页面内容的拒绝原因不是基础设施故障；只有 2 个以上页面共有的原因才算（小时重试常只抓 3 页，1 页即占 33%）
+    counts = Counter(outcome["reason"] for outcome in healthy
+                     if outcome["reason"] and outcome["reason"] not in CONTENT_REJECTIONS)
+    faults = {reason: count for reason, count in counts.items()
+              if count >= max(INFRA_MIN_PAGES, INFRA_SHARE * len(healthy))}
     faults.update(Counter(outcome["reason"] for outcome in outcomes.values() if outcome["reason"] in INFRA_REASONS))
     return [{"reason": reason, "count": count, "total": len(healthy)} for reason, count in sorted(faults.items())]
 

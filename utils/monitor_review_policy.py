@@ -34,7 +34,11 @@ CONTENT_REJECTIONS = {"offer_raw_text_not_supported", "invalid_conditions_eviden
                       "unsupported_scope_or_quantity", "no_validated_offers", "no_supported_promo_fact",
                       "duplicate_offer_service", "unresolved_purchase_composition", "unresolved_purchase_choices",
                       "missing_or_invalid_items", "unresolved_image_or_visibility", "expired_campaign_not_written",
-                      "all_offers_failed_purchase_semantics"}
+                      "all_offers_failed_purchase_semantics",
+                      # utils/db_write_rules 的结构检查：offer 原文与 item_name 的写法问题
+                      "blank_raw_text", "unclosed_parenthesis", "unpaired_strikethrough", "estimated_price",
+                      "from_price_not_from_model", "empty", "too_long", "multiline", "price_or_discount_words",
+                      "unbalanced_parenthesis", "fragment_start", "trailing_punctuation"}
 NETWORK_ERRORS =(requests.RequestException, ssl.SSLError, ConnectionError, TimeoutError,
                   http.client.HTTPException, urllib3.exceptions.HTTPError)
 
