@@ -96,6 +96,9 @@ def test_prices_the_model_derived_are_still_rejected():
     assert "regular_price" in _price_issues(
         "The Package is only $950, which is a savings of $725: Treatment ($75) Laser ($1,000) Peel ($600)",
         regular_price=1675, discount_price=950, discount_amount=725)
+    # 节省金额本身不能与成交价配成「原价 / 现价」
+    assert _price_issues("Botox only $100, save $50", regular_price=100, discount_price=50) >= {
+        "regular_price", "discount_price"}
     assert "discount_amount" in _price_issues(
         "SCULPTRA SPECIAL $1,600 Purchase 2 vials and receive 1 syringe FREE. $2,400 Total Value | Your Price: $1,600",
         regular_price=2400, discount_price=1600, discount_amount=800)

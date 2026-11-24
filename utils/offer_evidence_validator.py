@@ -51,6 +51,9 @@ _SAVE_PREFIX = re.compile(r"\b(?:(?:you\s+)?save|savings?(?:\s+of)?)\s*[:=]?\s*$
 _SAVING_AMOUNT = re.compile(
     r"\b(?:(?:you\s+)?save|savings?(?:\s+of)?)\s*[:=]?\s*\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
     r"|\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:savings?|off)\b", re.I)
+# 金额前写明它是现价（"Only $100"、"Your Price: $700"）
+_DEAL_PREFIX = re.compile(r"\b(?:now|sale(?:\s+price)?|special(?:\s+price)?|member(?:\s+price)?|"
+                          r"your\s+price|only|just|introductory|for)\b\s*[:=]?\s*$", re.I)
 _SAVING_PERCENT = re.compile(r"(?:\bsave\s+|-\s*)(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*(?:off|savings?)\b", re.I)
 
 
@@ -110,11 +113,16 @@ def _currency_contexts(text: str, value: Any, *, radius: int = 45) -> list[tuple
 
 def _stated_saving_pairs(raw_text: str) -> set[tuple[float, float]]:
     """原文里两个金额之差正好是原文写明的节省金额，或相差的比例与写明的节省百分比相差不到 1 个百分点
-    （页面常把 20.45% 写成 "Save 20%"）：较高的是原价，较低的是现价。两个金额都必须是原文写出的。"""
-    amounts = {value for value, _, _ in _currency_mentions(raw_text)}
+    （"Save 20%" 常是 20.45%）：较高的是原价，较低的是现价。节省金额本身不参与配对，写明是现价的金额
+    （"Only $100"）不当原价。"""
+    spans = [match.span() for match in _SAVING_AMOUNT.finditer(raw_text)]
+    mentions = [(value, start) for value, start, _ in _currency_mentions(raw_text)
+                if not any(left <= start < right for left, right in spans)]
+    amounts = {value for value, _ in mentions}
+    deal = {value for value, start in mentions if _DEAL_PREFIX.search(raw_text[max(0, start - 45):start])}
     savings = {_number(first or second) for first, second in _SAVING_AMOUNT.findall(raw_text)}
     percents = {float(first or second) for first, second in _SAVING_PERCENT.findall(raw_text)}
-    return {(high, low) for high in amounts for low in amounts if high > low > 0
+    return {(high, low) for high in amounts - deal for low in amounts if high > low > 0
             and (any(saving is not None and abs(high - low - saving) <= 0.011 for saving in savings)
                  or any(abs((high - low) * 100 / high - percent) < 1 for percent in percents))}
 
@@ -155,12 +163,7 @@ def _discount_price_supported(value: Any, raw_text: str, member_context: bool = 
     for prefix, suffix in contexts:
         if re.match(r"^\s*(?:off|discount|savings?)\b", suffix, re.I):
             continue
-        if re.search(
-            r"\b(?:now|sale(?:\s+price)?|special(?:\s+price)?|member(?:\s+price)?|"
-            r"your\s+price|only|just|introductory|for)\b\s*[:=]?\s*$",
-            prefix,
-            re.I,
-        ):
+        if _DEAL_PREFIX.search(prefix):
             return True
     mentions = _currency_mentions(raw_text)
     target = _number(value)
