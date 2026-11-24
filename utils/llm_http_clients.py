@@ -72,6 +72,37 @@ def _schema_for_gemini(schema: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in schema.items() if k not in ("$schema", "title", "description")}
 
 
+# Claude 的结构化输出不支持数值、字符串长度与复杂数组约束（CPA 返回 400 "For 'integer' type, property 'minimum' is
+# not supported"）。请求里去掉这些约束；取值范围由写入前的校验检查。
+_UNSUPPORTED_CONSTRAINTS = frozenset({"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+                                      "minLength", "maxLength", "maxItems", "uniqueItems"})
+
+
+def _schema_for_structured_output(node: Any) -> Any:
+    if isinstance(node, list):
+        return [_schema_for_structured_output(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    output: Dict[str, Any] = {}
+    for key, value in node.items():
+        if key in _UNSUPPORTED_CONSTRAINTS or (key == "minItems" and isinstance(value, int) and value > 1):
+            continue
+        if key == "properties" and isinstance(value, dict):
+            output[key] = {name: _schema_for_structured_output(schema) for name, schema in value.items()}
+        elif key in ("enum", "const", "required", "default", "examples"):
+            output[key] = value
+        else:
+            output[key] = _schema_for_structured_output(value)
+    # 可为空的枚举（type: ["string", "null"] 加 enum）写成 anyOf：Claude 要求每个枚举值都符合唯一的类型
+    types = output.get("type")
+    if isinstance(types, list) and "enum" in output:
+        values = [item for item in output.pop("enum") if item is not None]
+        output.pop("type")
+        output["anyOf"] = ([{"type": kind, "enum": values} for kind in types if kind != "null"]
+                           + ([{"type": "null"}] if "null" in types else []))
+    return output
+
+
 def _messages_to_gemini(messages: List[Dict[str, str]]) -> tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     system_parts: List[str] = []
     contents: List[Dict[str, Any]] = []
@@ -111,7 +142,7 @@ class OpenAICompatibleClient:
                 "json_schema": {
                     "name": "structured_output",
                     "strict": True,
-                    "schema": _schema_for_gemini(json_schema),
+                    "schema": _schema_for_structured_output(_schema_for_gemini(json_schema)),
                 },
             }
         else:

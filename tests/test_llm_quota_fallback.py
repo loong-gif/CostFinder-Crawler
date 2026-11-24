@@ -17,6 +17,38 @@ def _response(status, body=None):
     return response
 
 
+def _schema_nodes(node):
+    if isinstance(node, dict):
+        yield node
+        for key, value in node.items():
+            if key == "properties":
+                for schema in value.values():
+                    yield from _schema_nodes(schema)
+            elif key not in ("enum", "required", "const"):
+                yield from _schema_nodes(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _schema_nodes(item)
+
+
+@pytest.mark.parametrize("name", ["offer_stage", "monitor"])
+def test_cpa_request_schema_fits_claude_structured_output(name):
+    # CPA 把请求交给 Claude 结构化输出：数值与长度约束、可为空类型上的 enum 会被拒绝（HTTP 400）
+    from utils.monitor_price_extract import extraction_schema
+    from utils.offer_schema import base_offer_schema
+    schema = base_offer_schema() if name == "offer_stage" else extraction_schema(["Botox", "Dysport"])
+    client = OpenAICompatibleClient(api_url=f"{CPA_URL}/v1/chat/completions", api_key="k", model=FALLBACK_MODEL)
+    answer = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+    with patch.object(client.session, "post", return_value=_response(200, answer)) as post:
+        client.create_json_response(MESSAGES, json_schema=schema)
+    sent = post.call_args.kwargs["json"]["response_format"]["json_schema"]["schema"]
+    nodes = list(_schema_nodes(sent))
+    assert not [key for node in nodes for key in node if key in {
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength"}]
+    assert not [node for node in nodes if isinstance(node.get("type"), list) and "enum" in node]
+    assert "items" in sent["properties"]["offers"]["items"]["properties"]
+
+
 def test_gemini_429_raises_quota_exceeded():
     client = GeminiNativeClient(api_key="k", model="gemini-2.5-flash-lite")
     with patch.object(client.session, "post", return_value=_response(429)):
