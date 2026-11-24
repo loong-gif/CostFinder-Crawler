@@ -66,10 +66,10 @@ def test_valid_offer_returned_again_is_not_duplicated(tmp_path):
 
 
 def test_correction_that_renames_the_item_replaces_its_rejected_offer(tmp_path):
-    # 改正只改了 item_name（"Botox $350" → "Botox"）：按编号替换，不能与被拒原件并存
-    rejected = _extracted(items=[{"item_name": "Botox $350", "service_id": 12, "delivered_units": 50,
+    # 改正只改了 item_name（只有价格的 "$350" → "Botox"）：按编号替换，不能与被拒原件并存
+    rejected = _extracted(items=[{"item_name": "$350", "service_id": 12, "delivered_units": 50,
                                   "unit_price": 7, "quantity": 50}])
-    assert offer_rejection(rejected, RAW) == "price_or_discount_words"
+    assert offer_rejection(rejected, RAW) == "empty"
     fixed = _extracted()
     client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": fixed}]})
     result, stats = _run(client, [rejected], tmp_path)

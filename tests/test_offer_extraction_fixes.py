@@ -164,7 +164,7 @@ def test_item_name_defined_in_schema_has_the_length_limit():
     assert item["maxLength"] == ITEM_NAME_MAX_LENGTH
 
 
-def test_overlong_llm_item_name_rejects_the_offer_and_blanket_name_is_shortened():
+def test_overlong_llm_item_name_is_cut_at_a_word_and_blanket_name_is_shortened():
     long_name = "Laser Hair Removal for the full body including underarms legs bikini and back areas"
     raw = "Laser Hair Removal full body just $99"
     llm = offer(raw, discount_price=99, items=[{"item_name": long_name, "service_name": None, "quantity": None,
@@ -172,7 +172,8 @@ def test_overlong_llm_item_name_rejects_the_offer_and_blanket_name_is_shortened(
     row = {"promotion_id": 7, "business_id": 3, "source_url": "https://a.test/specials", "promotion_title": "t",
            "promotion_content": [raw], "is_active": True, "updated_at": None}
     candidates, rejected = candidates_from_payload({"offers": [llm]}, PROMOTIONS, row, raw)
-    assert candidates == [] and [r["reason"] for r in rejected] == ["item_name_invalid"]
+    assert rejected == [] and [item["item_name"] for item in candidates[0]["items"]] == [
+        "Laser Hair Removal for the full body including underarms"]
 
     blanket_raw = "Receive 10 percent off most products and services (excludes packages, already discounted items)"
     row["promotion_content"] = [blanket_raw]

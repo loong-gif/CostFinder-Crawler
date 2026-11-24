@@ -27,12 +27,10 @@ REASON_EXPLANATIONS = {
     "duplicate_offer_service": (
         "Two items of this offer resolve to the same service. Give each distinct service its own item_name "
         "taken from the page, and list each service once."),
-    "price_or_discount_words": (
-        "An item_name contains price or discount words. item_name is only the treatment or product name as the page "
-        "writes it; prices, percentages and discount wording stay in offer_raw_text and the price fields."),
-    "unclosed_parenthesis": (
-        "offer_raw_text opens a parenthesis it does not close. Quote the passage so every parenthesis it opens is "
-        "closed, as on the page."),
+    "empty": (
+        "An item_name holds only a price or discount (for example '$350' or '20% off'). item_name is the treatment "
+        "or product name as the page writes it; prices, percentages and discount wording stay in offer_raw_text "
+        "and the price fields."),
     "unsupported_scope_or_quantity": (
         "The scope, quantity or new-customer restriction is not supported by the page. Fill quantity, "
         "service_area and is_new_customer_required only as the page states them."),

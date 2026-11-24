@@ -47,7 +47,7 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
                                       "promotion_ids": [p["promotion_id"] for p in matches], "blocking": False})
                 continue
             resolved_items = _resolve_items(raw, services, business_id)
-            master, reason = _validated_offer(raw, markdown, resolved_items)
+            master, reason = _validated_offer(raw, markdown, resolved_items, evidence.get("page_title"))
             if master is None and reason in BENIGN_REASONS:
                 # 赠品、没有可存价格的条目不是可写的 offer：过滤，不存也不审查
                 non_promo += 1

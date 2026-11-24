@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from utils.clinic_service_extraction import is_promo_offer
-from utils.db_write_rules import offer_text_problem
+from utils.db_write_repair import repaired_item_name, repaired_offer_text
+from utils.db_write_rules import offer_text_problem, stored_item_name_problem
 from utils.decision_questions import (
     MEMBER_BENEFITS, answers, new_customer_question, offer_kind, requires_new_customer, terms_paragraphs)
 from utils.extraction_persist_pricing import build_master_from_offer, route_offer
-from utils.offer_conditions import card_condition_questions, card_conditions
+from utils.offer_conditions import card_condition_questions, card_conditions, section_context
 from utils.offer_evidence_validator import validate_offer_evidence
 from utils.offer_purchase_semantics import normalize_purchase_offers
 from utils.offer_price_normalize import discount_only_price_model
@@ -175,7 +176,10 @@ def candidates_from_payload(payload: dict[str, Any], table: str, row: dict[str, 
 
     validated_offers: list[tuple[dict[str, Any], str | None, list[str]]] = []
     for offer, card in staged:
-        decision = validate_offer_evidence(offer, evidence, member_context=table == MEMBERSHIPS, scope_text=card)
+        offer = {**offer, "offer_raw_text": repaired_offer_text(offer.get("offer_raw_text"))}
+        decision = validate_offer_evidence(offer, evidence, member_context=table == MEMBERSHIPS, scope_text=card,
+                                           section_text=section_context(offer["offer_raw_text"], evidence,
+                                                                        row.get("promotion_title")))
         if not decision.accepted:
             reject(offer.get("offer_raw_text"), decision.reason)
             continue
@@ -218,6 +222,9 @@ def candidates_from_payload(payload: dict[str, Any], table: str, row: dict[str, 
         # LLM 未给出 item 名称，或 blanket offer 的名称不合格时，名称取 offer 原文的短标签
         blanket = is_blanket_offer_text(master["offer_raw_text"])
         given = [clean_item_name(item.get("item_name")) for item in items]
+        if not blanket:
+            # 名称的结构问题（价格措辞、换行、首尾标点、括号不成对、过长）清洗后再判断
+            given = [repaired_item_name(name) if stored_item_name_problem(name, "") else name for name in given]
         given_problems = item_name_problems(given) if blanket else [""] * len(given)
         names = [name if name and not problem else short_item_label(master["offer_raw_text"])
                  for name, problem in zip(given, given_problems)]

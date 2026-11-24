@@ -126,6 +126,15 @@ def new_customer_question(text: str) -> dict[str, Any]:
                                              + _quoted("Offer and terms", text, None))}
 
 
+def section_new_customer_question(text: str, section: str) -> dict[str, Any]:
+    """offer 本身没写新客限制时，页面标题与 offer 上方的区块标题（"First Time Specials"）是否把它限定为新客。"""
+    return {"type": "noul", "instructions": (
+        "Is this offer only for new or first-time patients, clients or customers? Besides the offer, you get the page "
+        "title and the lines shown above the offer on the page; a title or section heading there applies to the "
+        "offers listed under it.\n" + _quoted("Offer and terms", text, None)
+        + f"\nPage title and lines above the offer: {json.dumps(section, ensure_ascii=False)}")}
+
+
 def membership_question(text: str) -> dict[str, Any]:
     return {"type": "noul", "instructions": ("Does this offer require being a member (a membership, VIP program, club or plan)?\n"
                                              + _quoted("Offer and terms", text, None))}
@@ -194,6 +203,10 @@ def only_customer_flag(requirement: str) -> bool:
 
 def requires_new_customer(text: str) -> bool:
     return holds([new_customer_question(text)])[0]
+
+
+def section_requires_new_customer(text: str, section: str) -> bool:
+    return holds([section_new_customer_question(text, section)])[0]
 
 
 def requires_membership(text: str) -> bool:

@@ -10,6 +10,7 @@ import pytest
 from pgserver.postgres_server import POSTGRES_BIN_PATH
 
 from utils import db_write_rules as rules
+from utils.db_write_repair import repaired_item_name, repaired_offer_text
 from utils.db_write_rules import offer_text_problem, stored_item_name_problem
 from utils.monitor_price_writer_plan import BLANKET_REGEX_SQL
 
@@ -170,6 +171,27 @@ def test_valid_offer_activates(uri):
 def test_active_offer_text_is_rejected(uri, text, reason):
     error = run(uri, offer(text) + "update public.promo_offer_master set is_active = true where id = 4;")
     assert f"offer_rejected:{reason}" in error
+
+
+@pytest.mark.parametrize("text", [
+    "40% OFF | Derma Fillers (Juvederm", "~~$12 Botox $10/unit", "Back) | ONLY $24", "Neck (Front | ONLY $24",
+    "$1 off | per unit of neuromodulators (Botox",
+])
+def test_repaired_offer_text_activates(uri, text):
+    # 触发器拒绝原文；写入器清洗后的原文能激活
+    activate = "update public.promo_offer_master set is_active = true where id = 4;"
+    assert "offer_rejected:" in run(uri, offer(text) + activate)
+    assert run(uri, offer(repaired_offer_text(text)) + activate) == ""
+
+
+@pytest.mark.parametrize("name", [
+    "Free Botox", "Botox\nForehead", "Naked Booty | Non-Surgical Brazilian Butt Lift (BBL) Radiesse 12cc / 12 Vials",
+    "Botox (Forehead", "$50 Off BOTOX or Filler", "Brilliant:\n$189 per treatment\n(Reg. $299)",
+    "TOXIN | NEW CLIENTS - 20 Units for $150", "Botox;", "Dysport)",
+])
+def test_repaired_item_name_is_accepted(uri, name):
+    assert "item_rejected:" in run(uri, offer(name=name))
+    assert run(uri, offer(name=repaired_item_name(name))) == ""
 
 
 def test_inactive_offer_text_is_not_checked(uri):

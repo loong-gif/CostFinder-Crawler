@@ -8,8 +8,10 @@ import re
 from typing import Any, Mapping
 
 from utils.clinic_service_extraction import is_promo_offer
-from utils.decision_questions import requires_membership, requires_new_customer, states_promo_price
+from utils.decision_questions import (
+    requires_membership, requires_new_customer, section_requires_new_customer, states_promo_price)
 from utils.offer_conditions import OfferEvidenceIssue, _normalize_text, sanitize_conditions
+from utils.offer_quote_support import raw_text_supported
 from utils.offer_price_evidence import extract_price_evidence
 from utils.offer_price_normalize import parse_price as _number
 from utils.service_price_guard import quantity_has_bound, infer_explicit_per_unit_price
@@ -63,21 +65,6 @@ def _same_number(left: Any, right: Any, *, tolerance: float = 0.011) -> bool:
         and right_number is not None
         and abs(left_number - right_number) <= tolerance
     )
-
-
-def _raw_text_supported(raw_text: str, evidence: str) -> bool:
-    raw = _normalize_text(raw_text)
-    page = _normalize_text(evidence)
-    if not raw or not page:
-        return False
-    if raw in page:
-        return True
-    fragments = [
-        _normalize_text(part)
-        for part in re.split(r"[\n\r|•]+", str(raw_text or ""))
-        if _normalize_text(part)
-    ]
-    return len(fragments) > 1 and all(fragment in page for fragment in fragments)
 
 
 def _currency_mentions(text: str) -> list[tuple[float, int, int]]:
@@ -301,11 +288,13 @@ def validate_offer_evidence(
     *,
     member_context: bool = False,
     scope_text: str | None = None,
+    section_text: str | None = None,
 ) -> OfferEvidenceDecision:
     """Return an immutable evidence decision and a sanitized offer copy.
 
     价格与折扣只按 offer 原文核验；新客、会员要求与最低数量是整张卡片的条件，按 scope_text（offer 所在的完整卡片，
-    含追加的条款段落）核验，未给出时同样按 offer 原文核验。
+    含追加的条款段落）核验，未给出时同样按 offer 原文核验。新客限制还可以来自 section_text（页面标题与 offer 上方的
+    区块标题，见 offer_conditions.section_context）："First Time Specials" 下列出的 offer 继承这个限制。
     """
     candidate = dict(offer)
     source = str(evidence or "")
@@ -313,11 +302,11 @@ def validate_offer_evidence(
     scope = f"{raw_text}\n{scope_text}" if scope_text else raw_text
     if not source.strip():
         return OfferEvidenceDecision(False, "missing_source_evidence", candidate)
-    if not raw_text or not _raw_text_supported(raw_text, source):
+    if not raw_text or not raw_text_supported(raw_text, source):
         return OfferEvidenceDecision(False, "offer_raw_text_not_supported", candidate)
     source_quote = candidate.get("source_offer_raw_text")
-    if source_quote and (not _raw_text_supported(str(source_quote), source)
-                         or not _raw_text_supported(raw_text, str(source_quote))):
+    if source_quote and (not raw_text_supported(str(source_quote), source)
+                         or not raw_text_supported(raw_text, str(source_quote))):
         return OfferEvidenceDecision(False, "purchase_branch_not_supported", candidate)
     if (candidate.get("discount_price") is not None
             and infer_explicit_per_unit_price(raw_text) is None
@@ -386,6 +375,7 @@ def validate_offer_evidence(
         supported=(
             not bool(candidate.get("is_new_customer_required"))
             or requires_new_customer(scope)
+            or bool(section_text) and section_requires_new_customer(scope, section_text)
         ),
         replacement=False,
     )

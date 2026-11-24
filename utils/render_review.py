@@ -121,40 +121,52 @@ def _amount(token: str) -> float | None:
 
 
 def _original_role_holds(clause: str, page: List[str]) -> bool:
-    """分句用原价类标签说明一个金额时，页面上该金额旁边（PRICE_PAIR_DISTANCE 个词以内）须有一个更低的金额。"""
+    """分句用原价类标签说明一个金额时，页面上该金额旁边（PRICE_PAIR_DISTANCE 个词以内）须有一个更低的金额，
+    或者页面自己在该金额旁边写了同一个标签（赠品的「a $135 value」）。"""
     tokens = _tokens(clause)
     amounts = [value for value in map(_amount, tokens) if value is not None]
-    if len(amounts) != 1 or not ORIGINAL_ROLE_WORDS & set(tokens):
+    roles = ORIGINAL_ROLE_WORDS & set(tokens)
+    if len(amounts) != 1 or not roles:
         return True
     for index, token in enumerate(page):
         if _amount(token) != amounts[0]:
             continue
         nearby = page[max(0, index - PRICE_PAIR_DISTANCE):index + PRICE_PAIR_DISTANCE + 1]
-        if any((value := _amount(other)) is not None and value < amounts[0] for other in nearby):
+        if roles & set(nearby) or any((value := _amount(other)) is not None and value < amounts[0] for other in nearby):
             return True
     return False
+
+
+def _joined_amounts(text: str) -> str:
+    """渲染文本常把一个金额拆在几行（"$" / "1,350" / ".00"）：合并成 "$1,350.00"。"""
+    return re.sub(r"(\d)\s+(?=\.\d)", r"\1", re.sub(r"\$\s+(?=\d)", "$", str(text)))
+
+
+def _page_tokens(texts: Iterable[str]) -> List[str]:
+    """页面文字合成一段再分词：换行与空白都按一个空格处理。"""
+    return _tokens(_joined_amounts(" ".join(str(t) for t in texts)))
 
 
 def claim_matches(claim: Mapping[str, Any], texts: Iterable[str]) -> bool:
     """声明能在页面可见文本中追溯（允许改写）。声明按句号、分号拆成分句，每个分句各自追溯：
     同一段相邻文本窗口内包含该分句的全部金额、百分比与数量，且包含至少六成关键词。
     窗口不少于 80 个词（同一张方案卡片的价格与说明常相隔数十个词），或分句关键词数的三倍。"""
-    page = [t for text in texts for t in _tokens(text)]
+    page = _page_tokens(texts)
     if claim.get("is_name"):
         anchors, keys = _key_words(str(claim["line"]))
         return bool(keys - anchors) and _name_matches(keys - anchors, anchors, page)
-    clauses = [c for c in CLAUSE_SPLIT.split(str(claim.get("line", ""))) if _key_words(c)[1]]
+    clauses = [c for c in CLAUSE_SPLIT.split(_joined_amounts(claim.get("line", ""))) if _key_words(c)[1]]
     return bool(clauses) and all(_clause_matches(clause, page) for clause in clauses)
 
 
 def claim_matches_sources(claim: Mapping[str, Any], sources: Iterable[Iterable[str]]) -> bool:
     """声明的内容来自多个页面（促销页与卡片链接到的条款页）时，每一行的每个分句在任一来源页面上能追溯即可；
     单个分句仍须在同一页面的相邻窗口内追溯，不跨页面拼接。"""
-    pages = [[t for text in texts for t in _tokens(text)] for texts in sources]
+    pages = [_page_tokens(texts) for texts in sources]
     if claim.get("is_name"):
         anchors, keys = _key_words(str(claim["line"]))
         return bool(keys - anchors) and any(_name_matches(keys - anchors, anchors, page) for page in pages)
-    clauses = [c for line in str(claim.get("line", "")).splitlines() for c in CLAUSE_SPLIT.split(line)
+    clauses = [c for line in _joined_amounts(claim.get("line", "")).splitlines() for c in CLAUSE_SPLIT.split(line)
                if _key_words(c)[1]]
     return bool(clauses) and all(any(_clause_matches(clause, page) for page in pages) for clause in clauses)
 

@@ -1,0 +1,87 @@
+# 排版与格式差异不再整条拒绝 offer；价格、数字与否定词的差异照旧拒绝。页面文字取自监控主机被拒的真实页面。
+from __future__ import annotations
+
+from monitor_price_plan_support import SOURCE, _evidence, _graph, _offer
+from utils.monitor_price_plan import build_plan
+from utils.offer_evidence_validator import validate_offer_evidence
+from utils.render_review import claim_matches
+
+LIQUID_BEAUTY = ("New\nPatient Offer\n$65 Off Botox Treatment\nView Offer Details\nfor the New Patient Offer\n"
+                 "Available for first-time patients. A consultation is required to determine if this treatment is "
+                 "appropriate for you.\nAllē\nFlash Sale")
+REMARKABLE = ("Price list\nEvery new client\noffer.\nFirst-visit pricing at our Henderson med spa. One offer per "
+              "treatment, for first-time clients.\nXeomin (50 units)\n$8 per unit, 50-unit minimum\n$399\n"
+              "Laser hair removal\nTwo small areas or one medium area\n$49.99\nMelasma treatment\n"
+              "Skin analysis and first treatment\n$99\nFlexible payments\nPay over\ntime.")
+SCULPTRA_PAGE = ("Sculptra Package special $1,800 for 3 vials. The Sculptra package must be used within 12 months of "
+                 "purchase. The Sculptra package is refundable within 30 days.")
+
+
+def _no_rows_graph():
+    graph = _graph()
+    graph.update(promotions=[], offers=[], items=[])
+    return graph
+
+
+def _inserted(plan, table):
+    return [op["values"] for op in plan["operations"] if op["table"] == table]
+
+
+def test_button_text_between_offer_lines_does_not_break_the_quote():
+    raw = ("$65 Off Botox Treatment Available for first-time patients. A consultation is required to determine "
+           "if this treatment is appropriate for you.")
+    offer = _offer(offer_raw_text=raw, regular_price=None, discount_price=None, discount_amount=65,
+                   is_new_customer_required=True, items=[{"item_name": "Botox", "service_id": 12}])
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([offer], markdown=LIQUID_BEAUTY), {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert _inserted(plan, "promo_offer_master")[0]["offer_raw_text"] == raw
+
+
+def test_quote_joining_two_lines_across_page_content_is_still_rejected():
+    raw = "$65 Off Botox Treatment Flash Sale"
+    decision = validate_offer_evidence(_offer(offer_raw_text=raw), LIQUID_BEAUTY)
+    assert decision.reason == "offer_raw_text_not_supported"
+
+
+def test_section_heading_above_the_offer_supports_the_new_customer_flag():
+    # remarkablelv.com/specials：渲染文本没有标题层级，价目表上方写着 "for first-time clients"，卡片本身没写
+    offer = _offer(offer_raw_text="Melasma treatment Skin analysis and first treatment $99", regular_price=None,
+                   discount_price=99, is_new_customer_required=True,
+                   items=[{"item_name": "Melasma treatment", "service_id": None}])
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([offer], markdown=REMARKABLE), {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert _inserted(plan, "promo_offer_master")[0]["is_new_customer_required"] is True
+
+
+def _sculptra(evidence: str):
+    offer = _offer(offer_raw_text="Sculptra Package special $1,800 for 3 vials", regular_price=None,
+                   discount_price=1800, conditions=[{"requirement": "Use within 12 months", "evidence": evidence}],
+                   items=[{"service_name": "Sculptra", "quantity": None}])
+    return validate_offer_evidence(offer, SCULPTRA_PAGE)
+
+
+def test_condition_quote_with_a_changed_article_is_accepted():
+    decision = _sculptra("This Sculptra package must be used within 12 months of purchase.")
+    assert decision.accepted, decision
+    assert decision.offer["conditions"] == ["Use within 12 months"]
+
+
+def test_condition_quote_with_a_changed_number_or_negation_is_rejected():
+    assert _sculptra("The Sculptra package must be used within 6 months of purchase.").reason == \
+        "invalid_conditions_evidence"
+    assert _sculptra("The Sculptra package is not refundable within 30 days.").reason == "invalid_conditions_evidence"
+
+
+def test_amount_split_over_lines_is_visible():
+    page = ["Body Contouring Arms Package", "Regular price", "$", "1,350", ".00", "Sale price", "$", "900", ".00"]
+    claim = "Body Contouring Arms Package\nRegular price\n$1,350.00\nSale price\n$900.00"
+    assert claim_matches({"line": claim}, page)
+    assert not claim_matches({"line": claim.replace("900", "800")}, page)
+
+
+def test_value_label_written_on_the_page_is_visible():
+    page = ["Swimsuit Season: Laser Hair Removal Special",
+            "Purchase any Bikini or Brazilian laser series and receive a free Underarm Series — a $525 value."]
+    assert claim_matches({"line": "Receive a free Underarm Series — a $525 value with any Bikini series"}, page)
+    # 页面没写的原价标签仍须有更低的金额相邻
+    assert not claim_matches({"line": "Underarm Series regular price $525"}, page)

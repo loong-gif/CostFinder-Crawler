@@ -7,8 +7,9 @@ import re
 from utils.monitor_price_plan_common import (
     _PRICE_FIELDS, _Review, _id, _number, _rounded, _service_name_key, _text,
 )
+from utils.db_write_repair import repaired_item_name, repaired_offer_text
 from utils.db_write_rules import offer_text_problem, stored_item_name_problem
-from utils.offer_conditions import _normalize_text
+from utils.offer_conditions import _normalize_text, section_context
 from utils.offer_scope_filter import short_item_label
 from utils.offer_evidence_validator import (
     stated_paid_and_delivered, validate_offer_evidence,
@@ -61,6 +62,8 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
                 service_id = None
             # item_name keeps the source title; the catalogue name is only the FK's label.
             stored_name = str(item.get("item_name") or name).strip()
+            if stored_item_name_problem(stored_name, offer.get("offer_raw_text")):
+                stored_name = repaired_item_name(stored_name)
         quantity = _number(item.get("delivered_units", item.get("quantity")), "delivered_units", positive=True)
         _number(item.get("unit_price"), "unit_price")
         if offer.get("quantity_kind", "fixed") != "fixed":
@@ -137,8 +140,10 @@ def _offer_block(offer_raw_text: str, markdown: str) -> str | None:
     return "\n".join(lines[start:end])
 
 
-def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict | None, str | None]:
+def _validated_offer(raw: dict, markdown: str, items: list[dict],
+                     page_title: str | None = None) -> tuple[dict | None, str | None]:
     candidate = deepcopy(raw)
+    candidate["offer_raw_text"] = repaired_offer_text(raw.get("offer_raw_text"))
     for field in _PRICE_FIELDS:
         value = _number(candidate.get(field), field)
         if field == "discount_percent" and value is not None and value > 100:
@@ -162,7 +167,8 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict]) -> tuple[dict 
             and infer_explicit_per_unit_price(str(raw.get("offer_raw_text") or ""), prefer_first=True) is not None):
         return None, "ambiguous_unit_price_context"
     block = _offer_block(str(raw.get("offer_raw_text") or ""), markdown)
-    decision = validate_offer_evidence(candidate, markdown, scope_text=block)
+    decision = validate_offer_evidence(candidate, markdown, scope_text=block, section_text=section_context(
+        raw.get("offer_raw_text"), markdown, page_title))
     if not decision.accepted:
         return None, decision.reason
     if any(issue.field in _PRICE_FIELDS for issue in decision.issues):
