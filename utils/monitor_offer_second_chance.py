@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from utils.monitor_image_evidence import _norm, offer_identity
 from utils.monitor_price_plan_offer import offer_rejection
 from utils.monitor_price_store import atomic_json
 
@@ -37,6 +38,17 @@ def _explanation(reason: str) -> str:
         reason, "The validator rejected this offer. Re-quote the page text verbatim and fill only facts the page states.")
 
 
+def _names(offer: dict) -> set[str]:
+    return {str(i.get("item_name") or "").strip().casefold() for i in offer.get("items", []) if isinstance(i, dict)}
+
+
+def _same_fact(first: dict, second: dict) -> bool:
+    """项目、新客与会员要求、条件与折扣数字都相同：数据库按这些字段算 offer_fingerprint。"""
+    return offer_identity(first) == offer_identity(second) and all(
+        _norm(first.get(field)) == _norm(second.get(field))
+        for field in ("discount_price", "discount_amount", "discount_percent"))
+
+
 def second_chance(client, schema: dict, system_prompt: str, source_text: str, markdown: str,
                   offers: list[dict], directory: Path) -> tuple[list[dict], dict]:
     if not source_text.strip():
@@ -59,12 +71,20 @@ def second_chance(client, schema: dict, system_prompt: str, source_text: str, ma
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": json.dumps(request, ensure_ascii=False)}], json_schema=schema)
     accepted = [o for o in response.get("offers", []) if isinstance(o, dict) and offer_rejection(o, markdown) is None]
-    # 通过校验的返回 offer 替换与它项目名称相同的被拒 offer；没有被替换的被拒 offer 保留原样，让计划照常报出原因
-    names = lambda offer: {str(i.get("item_name") or "").strip().casefold()
-                           for i in offer.get("items", []) if isinstance(i, dict)}
-    replaced = {index for index in rejected if any(names(offers[index]) & names(o) for o in accepted)}
-    result = [o for index, o in enumerate(offers) if index not in replaced] + accepted
-    stats = {"rejected": len(rejected), "recovered": len(accepted)}
+    # 模型常把已通过的 offer 一并返回：与已保留 offer 是同一事实（与数据库 offer_fingerprint 同口径）的不再加入，
+    # 否则同一 promotion 出现两条相同指纹的 active offer，整个待执行 SQL 被唯一索引回滚。
+    # 其余返回 offer 替换同一事实或项目名称相同的被拒 offer；没有被替换的被拒 offer 保留原样，让计划照常报出原因。
+    valid = [o for index, o in enumerate(offers) if index not in rejected]
+    replaced, added = set(), []
+    for candidate in accepted:
+        if any(_same_fact(candidate, kept) for kept in valid + added):
+            continue
+        targets = [index for index in rejected if index not in replaced
+                   and (_same_fact(candidate, offers[index]) or _names(candidate) & _names(offers[index]))]
+        replaced.update(targets[:1])
+        added.append(candidate)
+    result = [o for index, o in enumerate(offers) if index not in replaced] + added
+    stats = {"rejected": len(rejected), "recovered": len(added)}
     atomic_json(directory / "extraction_second_chance.json",
                 {"rejected": [{"index": index, "reason": reason} for index, reason in rejected.items()],
                  "response": response, "result": result, "stats": stats})

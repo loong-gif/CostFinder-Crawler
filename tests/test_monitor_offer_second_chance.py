@@ -49,6 +49,20 @@ def test_rejected_offer_is_replaced_by_the_compliant_answer(tmp_path):
     assert (tmp_path / "extraction_second_chance.json").exists()
 
 
+def test_valid_offer_returned_again_is_not_duplicated(tmp_path):
+    # 2026-11-24 的积压重处理：模型把已通过的 offer 一并返回，计划出现两条相同指纹的 offer，待执行 SQL 被唯一索引回滚
+    page = RAW + "\nDysport 60 units Regular $600 Special $420"
+    valid = _extracted()
+    dysport = {"items": [{"item_name": "Dysport", "service_id": 13, "delivered_units": 60, "unit_price": 7, "quantity": 60}],
+               "regular_price": 600, "discount_price": 420}
+    rejected = _extracted(offer_raw_text="Dysport 60 units special $420 for new guests", **dysport)
+    fixed = _extracted(offer_raw_text="Dysport 60 units Regular $600 Special $420", **dysport)
+    assert offer_rejection(valid, page) is None and offer_rejection(rejected, page) and offer_rejection(fixed, page) is None
+    client = ScriptedClient({"offers": [_extracted(), fixed]})
+    result, stats = second_chance(client, {"type": "object"}, "system", page, page, [valid, rejected], tmp_path)
+    assert result == [valid, fixed] and stats == {"rejected": 1, "recovered": 1}
+
+
 def test_offer_still_rejected_after_the_second_answer_keeps_the_original(tmp_path):
     rejected = _extracted(offer_raw_text="Botox 50 units special $350 for new guests")
     still_bad = _extracted(offer_raw_text="Botox 50 units special $300")
