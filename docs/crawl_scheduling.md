@@ -102,6 +102,19 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
   登记阶段先在 Google Maps 发现每个 `--city` 的地点，再运行主题搜索（结果与缓存在批次的 `topic/`），只登记对上搜索命中网站的诊所，不设评论数门槛（评分与网站门槛不变）；`discover-pages` 带 `--seeds topic/seeds.json`。主题批次不占每天 5 个城市的名额，也不改变城市的下次发现时间。
   搜索服务不可用时自托管 Firecrawl 只返回空结果：主题搜索遇到空结果用探测查询区分，探测查询也为空即报错终止该批次，下一次定时运行重试。
   命令每 5 分钟打印批次阶段与已生成的 SQL 文件（文件名以批次名开头，状态为 waiting / applied / rejected），批次完成时退出；`--no-follow` 建立批次后即退出，`scheduled-discovery status <批次> [--follow]` 随时查看。
+  给 `--center LAT,LON --radius-miles R --lookup-city <区域名>` 时（不带 `--city`），目标区域按坐标发现、按距离匹配，见下一条。
+- 坐标区域批次：按中心坐标与半径发现区域内的诊所，与主题批次一样由命令建立、由定时任务推进到完成：
+
+  ```bash
+  python scripts/promo_pipeline.py scheduled-discovery area --name "Woodland Hills" --state CA \
+      --center 34.1683,-118.6059 --radius-miles 10
+  ```
+
+  抓取服务普通模式下坐标只决定地图中心（`/@lat,lon,zoomz`），结果按相关度向外排列，不按距离截断；每个关键词的列表也有上限。
+  因此区域内按 `--spacing-km`（默认 5）铺方格中心点，只保留半径以内的点；每个中心点以 `--zoom`（默认 14）搜索
+  `med spa`、`aesthetic clinic`、`botox`（`--keyword` 可重复替换），结果存入批次的 `area_places/`，一次推进超时后从下一个中心点继续。
+  合并去重后按地点坐标与区域中心的距离（haversine）截掉半径以外的地点，按过滤线登记（与城市批次相同），之后的页面发现到服务关联与城市批次相同。
+  区域批次不占每天 5 个城市的名额，也不改变任何城市的下次发现时间；区域里第一次出现商家的城市由 `crawl-schedule plan` 补种为活跃城市，按各自的周期重新发现。
 - 主模型达到月度支出上限后，本次进程使用 CPA 备用模型；服务器缺少 `CPA_API_KEY` 时，可运行 `python scripts/deploy_monitor_price_sync.py --sync-cpa-key`，从本机 `.env` 经 SSH 标准输入同步该项，服务器已有不同值时终止。
 
 ## 用自部署 Firecrawl Map 发现新促销页 / 会员页

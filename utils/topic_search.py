@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
+from utils.area_discovery import in_area
 from utils.discovery_search import SearchHealth
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
 from utils.promo_page_discovery import is_aggregator, registrable_root, search_candidates
@@ -76,9 +77,18 @@ def owned_hits(place: Mapping[str, Any], root: str, hits: list[Mapping[str, str]
     return [hit for hit in hits if host == root or host == site_host(hit["url"])]
 
 
+def _local(place: Mapping[str, Any], wanted: set[str], area: Mapping[str, Any] | None) -> bool:
+    """地点是否在目标区域：给了坐标区域时按与中心的距离判定；否则按城市，没有目标城市时任何城市的诊所都算，
+    没有城市的地点无法核对页面城市，不登记。"""
+    if area is not None:
+        return in_area(area, place)
+    city = str(place.get("city") or "").strip()
+    return city.casefold() in wanted if wanted else bool(city)
+
+
 def match_hits(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]],
-               cities: Iterable[str]) -> dict[str, Any]:
-    """命中按网站域名归到目标城市的诊所；返回 clinics（含候选页面）、out_of_area 与 unmatched 三类。"""
+               cities: Iterable[str], area: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """命中按网站域名归到目标区域的诊所；返回 clinics（含候选页面）、out_of_area 与 unmatched 三类。"""
     wanted = {city.casefold() for city in cities}
     places_by_root: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for place in places:
@@ -94,10 +104,7 @@ def match_hits(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]],
     for root, root_hits in sorted(hits_by_root.items()):
         owners = [(place, owned) for place in places_by_root.get(root, [])
                   if (owned := owned_hits(place, root, root_hits))]
-        # 没有目标城市时任何城市的诊所都算；没有城市的地点无法核对页面城市，不登记
-        local = [(place, owned) for place, owned in owners
-                 if (not wanted and str(place.get("city") or "").strip())
-                 or str(place.get("city") or "").casefold() in wanted]
+        local = [(place, owned) for place, owned in owners if _local(place, wanted, area)]
         if local:
             website = str(local[0][0]["website"])
             local_hits = list({hit["url"]: hit for _, owned in local for hit in owned}.values())
@@ -122,7 +129,7 @@ def lookup_keyword(root: str, city: str | None, state: str | None) -> str:
 
 def match_with_lookups(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]], cities: Iterable[str],
                        lookup: Callable[[str], list[dict[str, Any]]], *, done: Mapping[str, list[dict[str, Any]]],
-                       save: Callable[[dict[str, list[dict[str, Any]]]], None]
+                       save: Callable[[dict[str, list[dict[str, Any]]]], None], area: Mapping[str, Any] | None = None
                        ) -> tuple[dict[str, Any], list[Mapping[str, Any]], dict[str, list[dict[str, Any]]]]:
     """匹配命中；没有对应诊所的站点逐个在 Google Maps 补查，补查到的地点加入后重新匹配，直至没有未查过的站点。
     done 是早先的补查结果（不再重复查询），每查完一个站点调用 save 保存全部补查结果。
@@ -131,7 +138,7 @@ def match_with_lookups(hits: list[Mapping[str, str]], places: list[Mapping[str, 
     while True:
         everything = list({str(p["google_place_id"]): p for p in
                            [*places, *(p for found in lookups.values() for p in found)]}.values())
-        matched = match_hits(hits, everything, cities)
+        matched = match_hits(hits, everything, cities, area)
         pending = [site["root"] for site in matched["unmatched"] if site["root"] not in lookups]
         if not pending:
             return matched, everything, lookups

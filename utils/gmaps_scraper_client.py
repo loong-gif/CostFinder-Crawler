@@ -7,7 +7,7 @@ import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import requests
 
@@ -39,6 +39,11 @@ def _to_float(value: Any) -> Optional[float]:
         return None
 
 
+def _coordinate(value: float) -> str:
+    """scraper 的 lat / lon 是字符串；固定 6 位小数，同一中心点每次生成相同的任务参数。"""
+    return f"{value:.6f}"
+
+
 def rows_to_places(rows: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     """Map scraper CSV rows to place dicts, one per ``place_id`` (first row wins); rows without one are dropped."""
     places: Dict[str, Dict[str, Any]] = {}
@@ -63,6 +68,8 @@ def rows_to_places(rows: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:
             "category": str(row.get("category") or "").strip() or None,
             "website": str(row.get("website") or "").strip() or None,
             "phone": str(row.get("phone") or "").strip() or None,
+            "latitude": _to_float(row.get("latitude")),
+            "longitude": _to_float(row.get("longitude")),
         }
     return list(places.values())
 
@@ -86,11 +93,16 @@ class GmapsClient:
 
     def create_job(
         self, name: str, keywords: Sequence[str], *, lang: str = "en", depth: int = 1, max_time: int = 600,
-        zoom: Optional[int] = None,
+        zoom: Optional[int] = None, center: Optional[Tuple[float, float]] = None,
     ) -> str:
         body: Dict[str, Any] = {"name": name, "keywords": list(keywords), "lang": lang, "depth": depth, "max_time": max_time}
         if zoom is not None:
             body["zoom"] = zoom
+        if center is not None:
+            # scraper 只在坐标与 zoom 同时给出时把搜索定位到 /@lat,lon,zoomz，缺 zoom 会静默忽略坐标
+            if zoom is None:
+                raise ValueError("center needs zoom")
+            body["lat"], body["lon"] = _coordinate(center[0]), _coordinate(center[1])
         if self.proxies:
             body["proxies"] = self.proxies
         response = self.session.post(f"{self.base_url}/jobs", json=body, timeout=30)
@@ -142,8 +154,14 @@ class GmapsClient:
         # 上一次运行等待超时的同名任务仍在排队或运行时继续等待它：每次运行都新建任务会在队列里不断堆积。
         # 超过自身 max_time 仍是 working 的任务已经停止（scraper 重启后状态不再变化），不再等待
         now = datetime.now(timezone.utc)
+        center = job_options.get("center")
+        # 同名任务只在搜索范围（坐标、zoom）与深度都相同时复用：参数不同的任务结果不能代替本次搜索
+        search = ((_coordinate(center[0]), _coordinate(center[1])) if center else ("", ""),
+                  job_options.get("zoom") or 0, job_options.get("depth", 1))
         unfinished = sorted((_created(job), job["ID"]) for job in self.jobs() if job["Name"] == name
                             and list(job["Data"]["keywords"]) == list(keywords)
+                            and ((job["Data"].get("lat") or "", job["Data"].get("lon") or ""),
+                                 job["Data"].get("zoom") or 0, job["Data"].get("depth")) == search
                             and (str(job["Status"]).lower() == "pending"
                                  or (str(job["Status"]).lower() == "working"
                                      and now - _created(job) < timedelta(microseconds=job["Data"]["max_time"] / 1000))))

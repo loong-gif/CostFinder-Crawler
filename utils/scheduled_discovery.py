@@ -229,11 +229,15 @@ def run_batch(batch: Path) -> str:
             raise ValueError(f"unknown discovery stage: {stage}")
 
 
+def _commanded(registration: dict) -> bool:
+    return bool(registration.get("topic") or registration.get("area"))
+
+
 def city_check_due(batches: list[Path], now: datetime) -> bool:
     if now.time() < time(4, 30):
         return False
-    # 主题批次由命令创建，不占每天的城市数量
-    today = [batch for batch in batches if not load_state("registration", batch).get("topic")
+    # 主题批次与坐标区域批次由命令创建，不占每天的城市数量
+    today = [batch for batch in batches if not _commanded(load_state("registration", batch))
              and datetime.strptime(batch.name, "%Y%m%dT%H%M%S%fZ")
              .replace(tzinfo=timezone.utc).astimezone(now.tzinfo).date() == now.date()]
     if len(today) >= MAX_CITIES_PER_DAY:
@@ -245,10 +249,8 @@ def batch_name(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
-def create_topic_batch(topic: dict, root: Path = ROOT, reuse_search: str | None = None) -> Path:
-    """建立主题搜索批次；下一次定时运行从登记阶段开始处理。批次目录整体换入，运行中的任务不会读到半成品。
-
-    reuse_search 是早先主题批次的名称：沿用它的搜索命中与 Google Maps 补查结果，只按本批次的条件重新匹配和登记。"""
+def _create_batch(record: dict, root: Path, reuse_search: str | None = None) -> Path:
+    """建立由命令发起的批次；下一次定时运行从登记阶段开始处理。批次目录整体换入，运行中的任务不会读到半成品。"""
     now = datetime.now(timezone.utc)
     root.mkdir(parents=True, exist_ok=True)
     target = root / batch_name(now)
@@ -258,12 +260,23 @@ def create_topic_batch(topic: dict, root: Path = ROOT, reuse_search: str | None 
         (staging / "topic").mkdir()
         for name in ("hits.json", "lookups.json"):
             shutil.copyfile(root / reuse_search / "topic" / name, staging / "topic" / name)
-    save_state("registration", {"city": (topic["cities"] or [None])[0], "state": topic["state"],
-                                "observed_at": now.isoformat(), "topic": topic, "reuse_search": reuse_search}, staging)
+    save_state("registration", {**record, "observed_at": now.isoformat()}, staging)
     staging.rename(target)
     # 阶段记录按批次路径保存，换入之后再写；其间定时运行读到的也是 registration
     save(target, {"stage": "registration"})
     return target
+
+
+def create_topic_batch(topic: dict, root: Path = ROOT, reuse_search: str | None = None) -> Path:
+    """建立主题搜索批次。reuse_search 是早先主题批次的名称：沿用它的搜索命中与 Google Maps 补查结果，
+    只按本批次的条件重新匹配和登记。"""
+    return _create_batch({"city": (topic["cities"] or [None])[0], "state": topic["state"], "topic": topic,
+                          "reuse_search": reuse_search}, root, reuse_search)
+
+
+def create_area_batch(area: dict, root: Path = ROOT) -> Path:
+    """建立坐标区域批次：区域内全部 Google Maps 地点按过滤线登记，再走完页面到服务关联的全部阶段。"""
+    return _create_batch({"city": None, "state": area["state"], "area": area}, root)
 
 
 def batch_sql(batch: Path, directory: Path = PENDING) -> list[dict]:

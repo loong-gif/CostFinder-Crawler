@@ -8,6 +8,7 @@ from pathlib import Path
 
 from config.discovery_filters import MIN_REVIEW_COUNT
 from scripts.gmaps_discovery import discover_city, scraper_client
+from utils.area_discovery import discover_area
 from utils.city_selection import due_for_rediscovery
 from utils.crawl_schedule_state import city_key, load_state, save_state, schedule_lock
 from utils.discovery_logic import classify_places
@@ -100,8 +101,9 @@ def _finish(batch: Path, record: dict) -> dict:
         for key, value in record["candidates"].items():
             if candidates.get(key) not in (record["previous_candidates"].get(key), value):
                 raise RuntimeError(f"candidate_changed: {key}")
-        if record.get("topic"):
-            # 主题批次只发现搜索命中的诊所，不算一次城市发现，不改变城市的发现时间
+        if record.get("topic") or record.get("area"):
+            # 主题批次与坐标区域批次不算某个城市的一次发现，不改变城市的发现时间；
+            # 区域里新出现城市的商家登记后由 crawl-schedule 补种为活跃城市，按各自的周期重新发现
             candidates.update(record["candidates"])
             save_state("candidates", candidates)
         else:
@@ -128,10 +130,16 @@ def _city_places(city: str, state: str) -> list[dict]:
     return discover_city(scraper_client(), city, state, args)
 
 
+def _area_places(batch: Path, area: dict) -> list[dict]:
+    return discover_area(scraper_client(), area, batch / "area_places")
+
+
 def _topic_places(batch: Path, record: dict) -> list[dict]:
-    """主题批次待注册的地点：各目标城市的 Google Maps 地点用于匹配搜索命中，只注册对上命中网站的诊所。
-    不限城市时没有城市地点，诊所全部来自按网站补查到的地点。"""
+    """主题批次待注册的地点：目标区域（坐标区域或各目标城市）的 Google Maps 地点用于匹配搜索命中，
+    只注册对上命中网站的诊所。不限区域时没有区域地点，诊所全部来自按网站补查到的地点。"""
     topic = record["topic"]
+    if topic.get("area"):
+        return search_topic(batch / "topic", topic, _area_places(batch, topic["area"]))["register"]
     places = []
     for city in topic["cities"]:
         path = batch / "city_places" / f"{city}.json"
@@ -159,7 +167,12 @@ def run_registration(batch: Path) -> dict:
         batch.mkdir(parents=True, exist_ok=True)
         save_state("registration", record, batch)
     if not (batch / "places.json").exists():
-        places = _topic_places(batch, record) if record.get("topic") else _city_places(record["city"], record["state"])
+        if record.get("topic"):
+            places = _topic_places(batch, record)
+        elif record.get("area"):
+            places = _area_places(batch, record["area"])
+        else:
+            places = _city_places(record["city"], record["state"])
         _write_json(batch / "places.json", places)
     root = pending_dir(PROJECT_ROOT / "state")
     if record.get("pending") and (root / APPLIED_DIR_NAME / record["pending"]).is_file():

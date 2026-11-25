@@ -19,7 +19,9 @@ COMMANDS: Dict[str, Tuple[str, str, str]] = {
                             "apply.sql via MCP (--due)"),
     "scheduled-discovery": ("scripts.scheduled_discovery",
                             "resume scheduled city discovery and processing; `topic --query ... --area ... --city ... "
-                            "--state ...` runs a topic-search batch on the monitor host end to end; `status BATCH`",
+                            "--state ...` runs a topic-search batch on the monitor host end to end; `area --name ... "
+                            "--state ... --center LAT,LON --radius-miles R` registers every place within a radius and "
+                            "runs it end to end; `status BATCH`",
                             "pending SQL"),
     "register-businesses": ("scripts.process_discovery_results",
                             "1: link / insert discovered places into master_business_info", "apply.sql via MCP"),

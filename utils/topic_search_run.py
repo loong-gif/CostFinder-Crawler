@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Mapping
 
 from dotenv import load_dotenv
 
+from utils.area_discovery import add_area_arguments, area_from_args
 from utils.gmaps_scraper_client import GMAPS_SCRAPER_URL, GmapsClient
 from utils.page_discovery_run import Firecrawl
 from utils.pipeline_run import PROJECT_ROOT
@@ -36,15 +37,21 @@ def add_topic_arguments(parser: argparse.ArgumentParser) -> None:
                         help=f"query template, repeatable (default {list(DEFAULT_QUERY_TEMPLATES)})")
     parser.add_argument("--limit", type=int, default=100, help="results per query (100 is what the search returns at most)")
     parser.add_argument("--interval", type=float, default=4.0, help="minimum seconds between queries")
+    add_area_arguments(parser)
 
 
 def topic_from_args(args: argparse.Namespace) -> Dict[str, Any]:
     cities = args.city or []
     if cities and not args.state:
         raise SystemExit("--city needs --state")
-    return {"areas": args.area or [], "cities": cities, "state": args.state,
-            "lookup_city": args.lookup_city or (cities[0] if cities else None),
-            "queries": args.query or list(DEFAULT_QUERY_TEMPLATES), "limit": args.limit, "interval": args.interval}
+    lookup_city = args.lookup_city or (cities[0] if cities else None)
+    # 坐标区域按距离匹配，替代 --city 名单；区域名用作补查关键词里的城市（--lookup-city）
+    area = area_from_args(args, lookup_city, args.state)
+    if area is not None and cities:
+        raise SystemExit("--center replaces --city: give the area name with --lookup-city")
+    return {"areas": args.area or [], "cities": cities, "state": args.state, "lookup_city": lookup_city,
+            "queries": args.query or list(DEFAULT_QUERY_TEMPLATES), "limit": args.limit, "interval": args.interval,
+            "area": area}
 
 
 def search_topic(out_dir: Path, topic: Mapping[str, Any], places: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -70,7 +77,8 @@ def search_topic(out_dir: Path, topic: Mapping[str, Any], places: List[Dict[str,
     def save(lookups: Dict[str, List[Dict[str, Any]]]) -> None:
         lookups_path.write_text(json.dumps(lookups, indent=1, ensure_ascii=False))
 
-    matched, _, lookups = match_with_lookups(hits, places, topic["cities"], lookup, done=done, save=save)
+    matched, _, lookups = match_with_lookups(hits, places, topic["cities"], lookup, done=done, save=save,
+                                             area=topic.get("area"))
     report = {**search_report(hits, matched), "lookups": len(lookups)}
     register = list({p["google_place_id"]: p for c in matched["clinics"] for p in c["places"]}.values())
     seeds = {c["root"]: {"website": c["website"], "candidates": c["candidates"]} for c in matched["clinics"]}

@@ -9,8 +9,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from utils import scheduled_discovery
-from utils.scheduled_discovery import (batch_status, city_check_due, create_topic_batch, next_raw_directory,
-                                       pending_status, run_batch, settle_sql)
+from utils.area_discovery import make_area
+from utils.scheduled_discovery import (batch_status, city_check_due, create_area_batch, create_topic_batch,
+                                       next_raw_directory, pending_status, run_batch, settle_sql)
 from utils.topic_search_run import search_topic
 
 
@@ -143,6 +144,16 @@ def test_topic_batches_do_not_use_the_daily_city_quota(tmp_path: Path):
     batches = [create_topic_batch(TOPIC, root) for _ in range(5)]
     assert sorted(root.iterdir()) == batches
     assert scheduled_discovery.load(batches[0]) == {"stage": "registration"}
+    now = datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=12)
+    assert city_check_due(batches, now)
+
+
+def test_area_batches_do_not_use_the_daily_city_quota(tmp_path: Path):
+    root = tmp_path / "scheduled_discovery"
+    area = make_area("Woodland Hills", "CA", 34.1683, -118.6059, 10)
+    batches = [create_area_batch(area, root) for _ in range(5)]
+    record = json.loads((batches[0] / "registration.json").read_text())
+    assert record["area"] == area and record["city"] is None and record["state"] == "CA"
     now = datetime.now(ZoneInfo("America/Los_Angeles")).replace(hour=12)
     assert city_check_due(batches, now)
 

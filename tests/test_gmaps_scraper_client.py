@@ -75,6 +75,44 @@ def test_rows_to_places_dedupes_and_maps_fields() -> None:
     assert place["review_count"] == 651 and place["score"] == 4.8
 
 
+def test_rows_to_places_keeps_coordinates() -> None:
+    text = ("title,address,place_id,latitude,longitude,complete_address\n"
+            'A,"1 Main St, Woodland Hills, CA 91367",PID9,34.168300,-118.605900,{}\n'
+            "B,,PID8,,,{}\n")
+    first, second = rows_to_places(parse_csv(text))
+    assert (first["latitude"], first["longitude"]) == (34.1683, -118.6059)
+    assert (second["latitude"], second["longitude"]) == (None, None)
+
+
+def test_a_centered_job_sends_coordinates_with_zoom() -> None:
+    session = _Session([])
+    client = GmapsClient("http://scraper:8081", session=session, host=_Host())
+    client.create_job("area", ["med spa"], zoom=14, center=(34.1683, -118.6059))
+    body = session.posted[0][1]
+    assert (body["lat"], body["lon"], body["zoom"]) == ("34.168300", "-118.605900", 14)
+    # scraper 缺 zoom 时静默忽略坐标，只按关键词全局搜索
+    with pytest.raises(ValueError):
+        client.create_job("area", ["med spa"], center=(34.1683, -118.6059))
+
+
+def test_a_queued_job_is_reused_only_for_the_same_center() -> None:
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    queued = {"ID": "queued", "Name": "area", "Date": now, "Status": "pending",
+              "Data": {"keywords": ["med spa"], "lat": "34.168300", "lon": "-118.605900", "zoom": 14, "depth": 1,
+                       "max_time": 900_000_000_000}}
+    session = _Session(["ok"], jobs=[queued])
+    GmapsClient("http://scraper:8081", session=session, host=_Host()).discover(
+        "area", ["med spa"], poll=0, zoom=14, center=(34.1683, -118.6059))
+    assert session.posted == [] and session.waited == ["queued"]
+    # 中心点、zoom 或深度不同：新建任务
+    for options in ({"zoom": 14, "center": (34.2, -118.6)}, {"zoom": 13, "center": (34.1683, -118.6059)},
+                    {"zoom": 14, "center": (34.1683, -118.6059), "depth": 2}):
+        session = _Session(["ok"], jobs=[queued])
+        GmapsClient("http://scraper:8081", session=session, host=_Host()).discover(
+            "area", ["med spa"], poll=0, **options)
+        assert len(session.posted) == 1 and session.waited == ["job-1"]
+
+
 def test_discover_creates_job_with_proxy_and_returns_places() -> None:
     session = _Session(["working", "ok"])
     client = GmapsClient("http://scraper:8081", proxies=["http://x:x@127.0.0.1:7890"], session=session, host=_Host())
@@ -93,7 +131,7 @@ def test_discover_waits_for_the_queued_job_of_an_earlier_run_instead_of_queueing
     def job(job_id, age_minutes, status, keywords=("med spa in Reno, NV",), name="costfinder-Reno-NV"):
         date = (now - timedelta(minutes=age_minutes)).isoformat().replace("+00:00", "Z")
         return {"ID": job_id, "Name": name, "Date": date, "Status": status,
-                "Data": {"keywords": list(keywords), "max_time": 900_000_000_000}}
+                "Data": {"keywords": list(keywords), "depth": 1, "max_time": 900_000_000_000}}
 
     session = _Session(["ok"], jobs=[job("new", 1, "pending"), job("running", 10, "working"),
                                      job("done", 60, "ok"),

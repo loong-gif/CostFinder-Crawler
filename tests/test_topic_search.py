@@ -51,6 +51,21 @@ def test_hits_are_kept_only_for_clinics_in_the_target_cities():
     assert [c["root"] for c in matched["unmatched"]] == ["carriespilatesplus.com", "vixenaesthetics.com"]
 
 
+def test_an_area_matches_clinics_by_distance_instead_of_city_name():
+    from utils.area_discovery import make_area
+
+    area = make_area("Woodland Hills", "CA", 34.1683, -118.6059, 10)
+    places = [{"google_place_id": "t1", "city": "Tarzana", "website": "https://tarzanaspa.com",
+               "latitude": 34.1722, "longitude": -118.5536},
+              {"google_place_id": "m1", "city": "Santa Monica", "website": "https://smspa.com",
+               "latitude": 34.0195, "longitude": -118.4912}]
+    hits = [{"query": "med spa specials Woodland Hills, CA", "url": f"{p['website']}/specials", "title": "Specials",
+             "description": ""} for p in places]
+    matched = match_hits(hits, places, [], area)
+    assert [c["root"] for c in matched["clinics"]] == ["tarzanaspa.com"]
+    assert [c["root"] for c in matched["out_of_area"]] == ["smspa.com"]
+
+
 def test_a_booking_platform_page_does_not_match_the_businesses_hosted_on_it():
     tenants = [{"google_place_id": "g1", "name": "Dream Skin Studio", "city": "Irvine",
                 "website": "https://dss.glossgenius.com/"},
