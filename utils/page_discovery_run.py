@@ -3,10 +3,13 @@ from __future__ import annotations
 import argparse
 import threading
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 from urllib.parse import urlparse
 
 from utils.crawler_visibility_fetch import fetch_stylesheets
+from utils.discovery_scrapes import ONLY_MAIN_CONTENT, SCRAPE_FORMATS, save_scrape
 from utils.discovery_search import BudgetExhausted
 from utils.ego_browser import ego_scrape
 from utils.firecrawl_client import SelfHostedFirecrawl, firecrawl_session
@@ -22,7 +25,10 @@ from utils.topic_search import site_root
 
 
 class Firecrawl:
-    def __init__(self, api_url: str, api_key: str = "", timeout: float = 120, search_interval: float = 0.0) -> None:
+    def __init__(self, api_url: str, api_key: str = "", timeout: float = 120, search_interval: float = 0.0,
+                 scrape_dir: Optional[Path] = None) -> None:
+        """scrape_dir：每个抓到的页面存在这里，抓取阶段直接使用（utils/discovery_scrapes.py）。"""
+        self.scrape_dir = scrape_dir
         self.search_interval = search_interval
         self._search_lock = threading.Lock()
         self._last_search = 0.0
@@ -59,7 +65,11 @@ class Firecrawl:
         return [str(link) for link in data.get("links") or []]
 
     def scrape(self, url: str) -> Dict[str, str]:
-        data = self.pages.scrape(url, ("markdown", "rawHtml"), only_main_content=False)
+        # 与页面抽取相同的请求：判断价格证据所用的正文就是之后抽取的正文
+        captured_at = datetime.now(timezone.utc)
+        data = self.pages.scrape(url, SCRAPE_FORMATS, only_main_content=ONLY_MAIN_CONTENT)
+        if self.scrape_dir is not None:
+            save_scrape(self.scrape_dir, url, data, captured_at)
         return {"markdown": str(data.get("markdown") or ""), "rawHtml": str(data.get("rawHtml") or "")}
 
 

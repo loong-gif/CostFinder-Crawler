@@ -45,6 +45,7 @@
 - fastMode 失败、状态码 ≥ 400、正文为空或拿到拦截页时，改用 ego-lite（Windows 版 Chromium）抓取。拦截页不能证明优惠下架，只有 404/410 或明确下架才停用。
 - 出网分流：部分网站在网络层丢弃监控主机的连接。抓取发现 443 端口连不上时，把主域名加入名单，经本机 mihomo 代理改走 Apify 美国住宅代理再抓一次。Firecrawl、监控任务与 ego-lite（经 Chromium PAC 策略）共用同一份名单（`utils/egress_proxy.py`）。
 - 每次抓取使用新的原始数据目录，抽取只读取本次抓取结果。
+- 发现批次只请求一次 Firecrawl：页面发现按页面抽取的请求抓取（正文 markdown 加 rawHtml），结果存在 `pages/scrapes/`；抓取阶段直接用这份结果补条款页、全站横幅与 OCR，原始记录沿用页面发现的抓取时间作为证据时间。结果超过证据时长一半（12 小时）时重新抓取，证据过期退回抓取阶段时同样重新抓取（`utils/discovery_scrapes.py`）。
 
 ### 3.5 可见性证据
 

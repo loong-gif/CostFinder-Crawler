@@ -25,6 +25,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 from utils.discovery_batch import DISCOVERY_DIR, discovered_path  # noqa: E402
 from utils.discovery_retry import retry_failed_pages, retry_one  # noqa: E402
+from utils.discovery_scrapes import scrapes_dir  # noqa: E402
 from utils.discovery_search import CloudSearch, SearchHealth  # noqa: E402
 from utils.discovery_snapshot import business_contexts, business_rows, known_urls, read_discovery_snapshot  # noqa: E402
 from utils.service_endpoints import FIRECRAWL_URL  # noqa: E402
@@ -108,7 +109,8 @@ def main() -> int:
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
-    fc = Firecrawl(FIRECRAWL_URL,os.getenv("FIRECRAWL_SELF_HOSTED_API_KEY", ""), search_interval=args.search_interval)
+    fc = Firecrawl(FIRECRAWL_URL, os.getenv("FIRECRAWL_SELF_HOSTED_API_KEY", ""), search_interval=args.search_interval,
+                   scrape_dir=scrapes_dir(args.batch_dir))
     args.search_health = SearchHealth()
     args.search_client = None
     if args.search_backend == "cloud":

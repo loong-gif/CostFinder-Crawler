@@ -119,6 +119,7 @@ def save_scrape_response(
     search_raw_id: Optional[int] = None,
     success: bool = True,
     error_message: Optional[str] = None,
+    captured_at: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
     """Upsert by request_fingerprint (unique constraint on table)."""
     fp = str(request_fingerprint or "").strip()
@@ -139,7 +140,8 @@ def save_scrape_response(
         "source_url": norm_url,
         "success": success,
         "error_message": error_message,
-        "updated_at": now,
+        # updated_at 是页面证据时间（页面抽取按它核对证据时长）：沿用早先抓取的结果时记它的抓取时间
+        "updated_at": captured_at.isoformat() if captured_at else now,
     }
     payload.update(scrape_response_to_row_fields(response_json))
     if search_raw_id is not None:

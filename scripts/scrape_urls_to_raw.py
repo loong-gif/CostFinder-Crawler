@@ -3,12 +3,14 @@ import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
 
 from utils.discovery_batch import DECISIONS
+from utils.discovery_scrapes import ONLY_MAIN_CONTENT, SCRAPE_FORMATS, reusable_scrape
 from utils.firecrawl_client import self_hosted_firecrawl
 from utils.firecrawl_scrape_raw_db import save_scrape_response, scrape_request_fingerprint
 from utils.browser_scrape import BrowserScrapeFailed, ego_scrape, scrapling_browser_scrape, scrapling_scrape
@@ -33,6 +35,8 @@ def main() -> int:
                         help="firecrawl 为 fastMode 抓取、失败时改由 ego-lite 渲染；ego 直接由本机 ego-browser 渲染；"
                              "scrapling 为 HTTP 抓取，scrapling-browser 为隐身浏览器渲染")
     parser.add_argument("--url", action="append", help="只抓取决定文件中的这些 URL，可重复")
+    parser.add_argument("--scrapes", type=Path,
+                        help="页面发现保存的抓取结果目录（<batch>/pages/scrapes）：未超过证据时长一半的页面直接使用，不再抓取")
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
@@ -52,14 +56,19 @@ def main() -> int:
         urls = sorted(args.url)
     urls = urls[: args.limit]
 
-    def fetch(url: str) -> dict:
+    def fetch(url: str) -> tuple[dict, datetime | None]:
+        """页面内容与抓取时间；抓取时间为 None 表示此刻抓取。"""
         if args.engine == "ego":
-            return ego_scrape(url)
+            return ego_scrape(url), None
         if args.engine == "scrapling":
-            return scrapling_scrape(url)
+            return scrapling_scrape(url), None
         if args.engine == "scrapling-browser":
-            return scrapling_browser_scrape(url)
-        return firecrawl.scrape(url)
+            return scrapling_browser_scrape(url), None
+        # 页面发现时已按相同请求抓过：在证据时长允许的范围内直接使用
+        reused = reusable_scrape(args.scrapes, url, datetime.now(timezone.utc)) if args.scrapes else None
+        if reused:
+            return reused
+        return firecrawl.scrape(url, SCRAPE_FORMATS, only_main_content=ONLY_MAIN_CONTENT), None
 
     terms_pages: dict[str, str] = {}
     terms_lock = threading.Lock()
@@ -76,7 +85,7 @@ def main() -> int:
     def scrape(url: str) -> str:
         fingerprint = scrape_request_fingerprint(url, only_main_content=True)
         try:
-            data = fetch(url)
+            data, captured_at = fetch(url)
             # 卡片链接到的条款段落（条件、数量与活动日期常只写在条款页上）；条款页抓不到时页面证据不完整，按抓取失败处理
             linked_terms = collect_linked_terms(str(data.get("markdown") or ""), url, terms_html)
         except (requests.HTTPError, BrowserScrapeFailed) as exc:
@@ -107,8 +116,8 @@ def main() -> int:
             markdown_ocr, ocr_meta = build_markdown_ocr(image_urls) if image_urls else ("", [])
             payload.update({"images": image_urls, "markdown_ocr": markdown_ocr or None, "ocr_meta": ocr_meta})
             print(f"image OCR {url}: images={len(image_urls)} readable={sum(bool(item.get('n_lines')) for item in ocr_meta)}")
-        save_scrape_response(store, fingerprint, url, payload, success=True)
-        return "ok"
+        save_scrape_response(store, fingerprint, url, payload, success=True, captured_at=captured_at)
+        return "reused" if captured_at else "ok"
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         outcomes = list(pool.map(scrape, urls))

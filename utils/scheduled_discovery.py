@@ -11,6 +11,7 @@ from datetime import datetime, time, timezone
 from pathlib import Path
 
 from utils.crawl_schedule_state import load_state, save_state
+from utils.discovery_scrapes import scrapes_dir
 from utils.monitor_price_store import atomic_json, read_json
 from utils.offer_stage import snapshot_tables as offer_tables
 from utils.page_discovery_run import finished
@@ -197,7 +198,8 @@ def run_batch(batch: Path) -> str:
                 temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
                 temporary.replace(path)
                 if any(record["decision"] == "add" for record in records):
-                    command("crawl", "--decisions", pages / "decisions.json", raw=next_raw_directory(batch, state))
+                    command("crawl", "--decisions", pages / "decisions.json", "--scrapes", scrapes_dir(pages),
+                            raw=next_raw_directory(batch, state))
                 else:
                     state.pop("page_plan", None)
                     state["stage"] = "finish"
