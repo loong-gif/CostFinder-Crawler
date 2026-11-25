@@ -1,7 +1,8 @@
 # 监控主机上的无人值守任务只生成 SQL 文件，不写库。列出前经 ssh 自动把监控主机 state/pending_sql/ 里待执行的文件
 # 拉回第一个目录（自托管 Firecrawl 故障期间生成的文件不列出，见 utils.pending_sql.FIRECRAWL_OUTAGES）。
 # --apply 用钥匙串中的可写令牌经托管 Supabase MCP 的 execute_sql 按文件名顺序执行，文件自身报错的移入
-# rejected/ 并继续，只读令牌或非 SQL 报错时停止（见 utils.pending_sql_apply）。
+# rejected/ 并继续，只读令牌或非 SQL 报错时停止（见 utils.pending_sql_apply）。定时发现批次的文件先审阅计划，
+# --apply 跳过它们，审阅通过后用 --apply-reviewed 按文件名执行。
 # --mark-applied 把文件移入 applied/，拉回的文件同时在监控主机上移入 applied/，下一次 monitor 运行时事件即完成。
 from __future__ import annotations
 
@@ -12,19 +13,20 @@ from pathlib import Path
 from utils.monitor_host import BASE, HOST, mark_applied_remote, pull_pending
 from utils.pending_sql import list_pending, mark_applied
 from utils.launchd_agents import install_plist, load_agent
-from utils.pending_sql_apply import LAUNCHD_LABEL, apply_pulled, keychain_token, supabase_session
+from utils.pending_sql_apply import (LAUNCHD_LABEL, apply_pulled, automatic, is_discovery_sql, keychain_token,
+                                    reviewed, supabase_session)
 from utils.pipeline_run import PROJECT_ROOT
 
 PULL_DIR = PROJECT_ROOT / "output" / "self_hosted_monitor_state" / "pending_sql"
 DEFAULT_DIRS = (PULL_DIR, PROJECT_ROOT / "output" / "data_quality_state" / "pending_sql")
 
 
-def _apply(pulled_dir: Path, base: str, host: str) -> int:
+def _apply(pulled_dir: Path, base: str, host: str, select=automatic) -> int:
     token = keychain_token()
 
     async def run() -> dict:
         async with supabase_session(token) as client:
-            return await apply_pulled(pulled_dir, client, base=base, host=host)
+            return await apply_pulled(pulled_dir, client, base=base, host=host, select=select)
     report = asyncio.run(run())
     for path in report["applied"]:
         print(f"applied {path}")
@@ -48,6 +50,9 @@ def main() -> int:
                         help="pull, then execute the pulled files through the Supabase MCP in filename order and mark "
                              "them applied; a file failing its own SQL checks moves to rejected/ and the run continues; "
                              "a read-only token or a non-SQL failure stops the run (exit code 1)")
+    parser.add_argument("--apply-reviewed", nargs="+", metavar="FILE",
+                        help="pull, then execute only these discovery batch files (by file name) after their plans "
+                             "were reviewed; --apply leaves discovery batch files waiting for this review")
     parser.add_argument("--install-schedule", action="store_true",
                         help="install and load the launchd agent that runs --apply every 5 minutes")
     parser.add_argument("--host", default=HOST)
@@ -62,6 +67,11 @@ def main() -> int:
         return 0
     if args.apply:
         return _apply(pulled_dir, args.remote_base, args.host)
+    if args.apply_reviewed:
+        unknown = [name for name in args.apply_reviewed if not is_discovery_sql(Path(name))]
+        if unknown:
+            raise SystemExit(f"not discovery batch SQL files: {unknown}")
+        return _apply(pulled_dir, args.remote_base, args.host, select=reviewed(args.apply_reviewed))
     if args.mark_applied:
         path = args.mark_applied.resolve()
         if path.is_relative_to(pulled_dir):

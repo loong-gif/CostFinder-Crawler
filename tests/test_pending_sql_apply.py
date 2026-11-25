@@ -207,6 +207,27 @@ def test_pulled_files_run_in_filename_order_and_are_marked_applied_on_both_sides
         ("automated_data_repair", "pending_sql_applied", "pending_sql", f"{nested.parent.name}/apply.sql")]
 
 
+def test_discovery_batch_files_wait_for_review_and_run_only_when_named(tmp_path, host, supabase, database):
+    monitor = remote_file(host, "evt1", guarded(1, 100, 90))
+    batch = host / "state" / "pending_sql" / "20261125T051748469003Z_pages_0_0.sql"
+    batch.write_text(guarded(2, 200, 20))
+    other = host / "state" / "pending_sql" / "20261125T051748469003Z_offers_0_0.sql"
+    other.write_text(guarded(3, 300, 30))
+    local = tmp_path / "pending_sql"
+    # 定时执行只执行监控的文件，发现批次的文件保持待执行
+    assert run(supabase, local, host)["applied"] == [local / monitor.name]
+    assert prices(database) == {1: 90, 2: 200, 3: 300}
+    assert batch.is_file() and other.is_file()
+
+    async def go():
+        async with Client(supabase) as client:
+            return await apply.apply_pulled(local, client, base=str(host), select=apply.reviewed([batch.name]))
+    # 审阅通过的文件按文件名执行，其余发现批次的文件继续等待审阅
+    assert asyncio.run(go())["applied"] == [local / batch.name]
+    assert prices(database) == {1: 90, 2: 20, 3: 300}
+    assert (host / "state" / "pending_sql" / "applied" / batch.name).is_file() and other.is_file()
+
+
 def test_file_rejected_by_its_own_guard_moves_to_rejected_and_the_batch_continues(tmp_path, host, supabase, database):
     ok = remote_file(host, "evt1", guarded(1, 100, 90))
     stale = remote_file(host, "evt2", guarded(2, 999, 1))

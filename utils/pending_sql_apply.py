@@ -5,7 +5,7 @@ import re
 import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator, Callable
+from typing import AsyncIterator, Callable, Iterable
 
 import httpx2
 from mcp import Client
@@ -30,6 +30,7 @@ READ_ONLY_SQLSTATE = "25006"
 READ_ONLY_TOKEN = f"钥匙串中的 {KEYCHAIN_SERVICE} 令牌只有只读权限（SQLSTATE 25006），换成可写令牌后重新运行"
 _NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 # 托管 Supabase MCP 的 SQL 报错：Failed to run sql query: ERROR:  <SQLSTATE>: <消息>；消息以核对名开头时取出核对名
+_DISCOVERY_SQL = re.compile(r"^\d{8}T\d{12}Z_(registration|pages|offers|link|activate)_.*\.sql$")
 _SQL_ERROR = re.compile(r"Failed to run sql query: ERROR:\s+([0-9A-Z]{5}): (?:([a-z_]+)(?=:|$|\\n))?", re.M)
 
 
@@ -102,12 +103,28 @@ def error_path(path: Path) -> Path:
     return Path(path).with_name(Path(path).name + ".error.txt")
 
 
+def is_discovery_sql(path: Path) -> bool:
+    """定时发现批次生成的 SQL（<批次名>_registration|pages|offers|link|activate_…）：要先审阅，定时执行时跳过。"""
+    return bool(_DISCOVERY_SQL.match(Path(path).name))
+
+
+def automatic(path: Path) -> bool:
+    return not is_discovery_sql(path)
+
+
+def reviewed(names: Iterable[str]) -> Callable[[Path], bool]:
+    """审阅通过的文件：只执行这些文件名。"""
+    wanted = set(names)
+    return lambda path: Path(path).name in wanted
+
+
 async def apply_directory(directory: Path, client: Client, mark: Callable[[Path], object],
-                          reject: Callable[[Path, str], object]) -> dict:
-    """按文件名顺序执行。文件自身报错的移入 rejected/ 并继续；只读令牌或非 SQL 报错时把错误写入
-    <文件>.error.txt 并停止，该文件与其后的文件保持待执行。"""
+                          reject: Callable[[Path, str], object], select: Callable[[Path], bool] = automatic) -> dict:
+    """按文件名顺序执行 select 选中的文件。文件自身报错的移入 rejected/ 并继续；只读令牌或非 SQL 报错时把错误写入
+    <文件>.error.txt 并停止，该文件与其后的文件保持待执行。没有选中的文件保持待执行。"""
     directory = Path(directory)
-    paths = sorted((path for path, _ in list_pending(directory)), key=lambda p: p.relative_to(directory).as_posix())
+    paths = sorted((path for path, _ in list_pending(directory) if select(path)),
+                   key=lambda p: p.relative_to(directory).as_posix())
     report: dict = {"applied": [], "rejected": [], "stopped": None, "error": None}
     for path in paths:
         result, text = await execute_file(client, path, directory)
@@ -138,7 +155,9 @@ def reject_pulled(path: Path, error: str, root: Path, *, base: str = BASE, host:
     mark_rejected(path, error)
 
 
-async def apply_pulled(local_dir: Path, client: Client, *, base: str = BASE, host: str = HOST) -> dict:
+async def apply_pulled(local_dir: Path, client: Client, *, base: str = BASE, host: str = HOST,
+                       select: Callable[[Path], bool] = automatic) -> dict:
     pull_pending(local_dir, base=base, host=host)
     return await apply_directory(local_dir, client, lambda path: mark_pulled(path, local_dir, base=base, host=host),
-                                 lambda path, error: reject_pulled(path, error, local_dir, base=base, host=host))
+                                 lambda path, error: reject_pulled(path, error, local_dir, base=base, host=host),
+                                 select)
