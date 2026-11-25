@@ -40,7 +40,8 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 写入只在本机（Mac）执行，监控主机不持有写权限。`python scripts/promo_pipeline.py pending-sql --apply`
 （`utils/pending_sql_apply.py`）。定时发现批次的文件（`<批次名>_registration|pages|offers|link|activate_*.sql`）
 不在无人值守执行之列：先对照批次的 plan.json 审阅（页面证据、商家类别、活动日期、数量），通过后用
-`pending-sql --apply-reviewed <文件名>…` 执行，执行步骤与下面相同；`--apply` 让它们保持待执行。
+`pending-sql --apply-reviewed <文件名>…` 执行，执行步骤与下面相同；`--apply` 让它们保持待执行。审阅不通过的文件用
+`pending-sql --reject-reviewed <文件名>… --reason <原因>` 移入 `rejected/`（错误原文为 `review_rejected: <原因>`），批次重新规划该阶段。
 
 1. 从 macOS 钥匙串读取可写访问令牌（服务名 `costfinder-supabase-write`）；缺少时立即终止并给出创建方法，不拉取、不执行。
 2. 经 ssh（主机别名 `firecrawl`，目录 `$BASE`，见 `utils/monitor_host.py`）把服务器 `$BASE/state/pending_sql/`

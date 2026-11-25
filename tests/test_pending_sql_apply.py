@@ -228,6 +228,20 @@ def test_discovery_batch_files_wait_for_review_and_run_only_when_named(tmp_path,
     assert (host / "state" / "pending_sql" / "applied" / batch.name).is_file() and other.is_file()
 
 
+def test_a_discovery_file_failing_review_moves_to_rejected_with_the_reason(tmp_path, host, monkeypatch):
+    from scripts import pending_sql
+    batch = host / "state" / "pending_sql" / "20261125T051748469003Z_offers_0_0.sql"
+    batch.parent.mkdir(parents=True)
+    batch.write_text(guarded(2, 200, 20))
+    local = tmp_path / "pending_sql"
+    monkeypatch.setattr(sys, "argv", ["pending-sql", "--dir", str(local), "--remote-base", str(host),
+                                      "--reject-reviewed", batch.name, "--reason", "offers of a deactivated promotion"])
+    assert pending_sql.main() == 0
+    rejected = host / "state" / "pending_sql" / "rejected"
+    assert (rejected / batch.name).is_file() and not batch.exists()
+    assert "review_rejected: offers of a deactivated promotion" in (rejected / (batch.name + ".error.txt")).read_text()
+
+
 def test_file_rejected_by_its_own_guard_moves_to_rejected_and_the_batch_continues(tmp_path, host, supabase, database):
     ok = remote_file(host, "evt1", guarded(1, 100, 90))
     stale = remote_file(host, "evt2", guarded(2, 999, 1))
