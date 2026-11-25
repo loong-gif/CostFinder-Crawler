@@ -25,6 +25,7 @@ TAIL_LINES = 60
 # 交给 Claude 的说明里每种失败特征附一段输出末尾，最多这么多种
 MAX_SAMPLES = 4
 LABEL_CHARS = 120
+EXCEPTION_CHARS = 400
 TRACEBACK_START = "Traceback (most recent call last):"
 _DIGITS = re.compile(r"\d+")
 
@@ -43,26 +44,31 @@ def is_failed(run: Mapping, now: datetime) -> bool:
     return now - started > timedelta(minutes=limit + WINDOWS_LIMIT_MARGIN_MINUTES) + UNFINISHED_GRACE
 
 
-def _failure_line(tail: Sequence[str]) -> str:
-    """输出末尾最后一个 Python traceback 的异常行（Traceback 之后第一个不缩进的行）；没有 traceback 时取最后一行非空内容。"""
-    lines = [line.rstrip() for line in tail if line.strip()]
+def _exception_line(lines: Sequence[str]) -> str | None:
+    """最后一个 Python traceback 的异常行（Traceback 之后第一个不缩进的行）；没有 traceback 时为 None。"""
     starts = [index for index, line in enumerate(lines) if line == TRACEBACK_START]
     if starts:
         for line in lines[starts[-1] + 1:]:
             if not line[0].isspace():
                 return line
-    return lines[-1] if lines else ""
+    return None
 
 
 def signature(run: Mapping, tail: Sequence[str]) -> str:
-    """失败特征：超时与未结束各为一类；其他失败取退出码与失败行第一个冒号前的部分（异常类型或 原因码: 详情 的原因码），
-    数字替换为 N。详情里的批次号、地址与数量不同仍是同一类。"""
+    """失败特征：超时与未结束各为一类。有 traceback 时取退出码与完整异常行（失败的命令与阶段，如 render-pages、
+    extract-pages，各成一类）；没有时取最后一行第一个冒号前的部分（原因码: 详情 的原因码，汇总行随批次个数变化的详情不计）。
+    数字替换为 N：批次号、编号不同仍是同一类。"""
     if run["exit_code"] is None:
         return UNFINISHED
     if run["exit_code"] == TIMEOUT_EXIT:
         return TIMEOUT
-    label = _DIGITS.sub("N", _failure_line(tail).split(":", 1)[0].strip())[:LABEL_CHARS]
-    return f"exit {run['exit_code']}: {label}"
+    lines = [line.rstrip() for line in tail if line.strip()]
+    exception = _exception_line(lines)
+    if exception is not None:
+        label = exception[:EXCEPTION_CHARS]
+    else:
+        label = (lines[-1] if lines else "").split(":", 1)[0].strip()[:LABEL_CHARS]
+    return f"exit {run['exit_code']}: {_DIGITS.sub('N', label)}"
 
 
 def candidates(runs: Sequence[Mapping], records: Sequence[Mapping], now: datetime) -> list[Mapping]:

@@ -14,22 +14,26 @@
 
 ## 分组与去重
 
-- 失败特征：超时为 `run_task_timeout`，未结束为 `run_unfinished`；其他失败取退出码加失败行第一个冒号前的部分。
-  失败行是输出末尾最后一个 traceback 的异常行，没有 traceback 时取最后一行非空内容；数字替换为 N。
+- 失败特征：超时为 `run_task_timeout`，未结束为 `run_unfinished`；其他失败取退出码加输出末尾最后一个 traceback 的
+  完整异常行（失败的命令与阶段各成一类），没有 traceback 时取最后一行第一个冒号前的部分（随批次个数变化的汇总详情不计）；
+  数字替换为 N。
 - 每轮每个任务最多开一次 Claude 会话，带上该任务全部新失败运行，每种失败特征附最近一次运行的输出末尾 60 行。
 - 同一任务的同一失败特征 24 小时内只交给 Claude 一次；之后的同类失败记为重复，不开会话。
 - 分派记录写回监控主机 `records`（`kind = 'failure_dispatch'`，`subject` 为任务名）：`task`、`signatures`、`runs`，
   开会话的带 `workspace`、`bookmark`、`session_id`，重复的带 `repeat_of`（那次会话的记录 id）。每个运行只分派一次。
-  记录在启动会话之前写入：会话中途本机关机或进程被结束，这组运行也不会被再次分派。
 
 ## 一次会话
 
-1. 在主仓库的 main 上建立 jj 工作区 `output/failure_dispatch/run-<最新运行 id>`（工作区名 `failure-run-<id>`）。
-2. 写分派记录，发飞书「已交给 Claude 处理」，带工作区与 `claude --resume <会话 id>`。
-3. 在工作区运行 `claude -p --permission-mode bypassPermissions --output-format json --session-id <id>`，最长 2 小时。
+1. 在主仓库的 main 上建立 jj 工作区 `output/failure_dispatch/run-<最新运行 id>`（工作区名 `failure-run-<id>`）；
+   上一次分派在写记录之前中断、同名工作区已存在时沿用它。
+2. 发飞书「已交给 Claude 处理」，带工作区与 `claude --resume <会话 id>`。
+3. 在工作区启动 `claude -p --permission-mode bypassPermissions --output-format json --session-id <id>`，最长 2 小时。
    说明里要求：找根本原因；代码原因就修改、补测试、跑测试，用 jj 提交并把书签 `failure/run-<id>` 指到提交；
    外部原因给出证据不改代码；main 上已有未部署的修复就指出提交。不推送、不部署、不写生产数据库，交给用户审阅。
-4. 会话的最后一条回复（原因、处理、测试、书签、需要用户决定）原样发到飞书。超过 2 小时即结束会话并发通知。
+4. 会话启动之后写分派记录；写入失败即结束会话。通知、启动或写记录失败时这组运行没有记录，下一轮重试。
+   记录写入之后会话中途本机关机或进程被结束，这组运行不再分派，用开始通知里的命令恢复会话。
+5. 会话的最后一条回复（原因、处理、测试、书签、需要用户决定）原样发到飞书；会话报错、异常退出或超过 2 小时时
+   发送对应说明。
 
 同一时间只有一个分派在运行（`output/failure_dispatch/.lock`），会话进行中的轮次直接退出，下一轮再看。
 

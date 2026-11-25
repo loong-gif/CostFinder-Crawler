@@ -73,43 +73,62 @@ def save_record(body: dict, *, host: str, base: str) -> int:
     return remote({"action": "record", "kind": RECORD_KIND, "body": body}, host=host, base=base)["id"]
 
 
+def workspace_names() -> set[str]:
+    listed = subprocess.run(["jj", "workspace", "list", "-T", 'name ++ "\\n"'], cwd=PROJECT_ROOT, check=True,
+                            capture_output=True, text=True)
+    return set(listed.stdout.split())
+
+
 def create_workspace(run_id: int) -> tuple[Path, str]:
-    """在主仓库的 main 上为这次失败建立 jj 工作区，返回 (目录, 书签名)。"""
-    path = WORK_DIR / f"run-{run_id}"
-    subprocess.run(["jj", "workspace", "add", "--name", f"failure-run-{run_id}", "-r", "main", str(path)],
-                   cwd=PROJECT_ROOT, check=True, capture_output=True)
+    """在主仓库的 main 上为这次失败建立 jj 工作区，返回 (目录, 书签名)。上一次分派在写记录之前中断时，
+    同名工作区已经存在，直接沿用。"""
+    path, name = WORK_DIR / f"run-{run_id}", f"failure-run-{run_id}"
+    if name not in workspace_names():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["jj", "workspace", "add", "--name", name, "-r", "main", str(path)],
+                       cwd=PROJECT_ROOT, check=True, capture_output=True)
     return path, f"failure/run-{run_id}"
 
 
-def run_claude(text: str, workspace: Path, session_id: str) -> str:
-    """在工作区运行 claude -p，返回最后一条回复；会话报错时抛出。"""
+def start_claude(text: str, workspace: Path, session_id: str) -> subprocess.Popen:
     env = {key: value for key, value in os.environ.items() if key not in PARENT_SESSION_ENV}
-    completed = subprocess.run([shutil.which("claude"), "-p", text, "--session-id", session_id,
-                                "--permission-mode", "bypassPermissions", "--output-format", "json"],
-                               cwd=workspace, env=env, capture_output=True, text=True, check=True,
-                               timeout=SESSION_TIMEOUT_SECONDS)
-    result = json.loads(completed.stdout)
-    if result["is_error"]:
-        raise RuntimeError(f"claude_session_failed: {result['result']}")
-    return result["result"]
+    return subprocess.Popen([shutil.which("claude"), "-p", text, "--session-id", session_id,
+                             "--permission-mode", "bypassPermissions", "--output-format", "json"],
+                            cwd=workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def session_reply(session: subprocess.Popen) -> str:
+    """等会话结束，返回交给用户的文字：最后一条回复、会话报错或超时说明。"""
+    try:
+        stdout, stderr = session.communicate(timeout=SESSION_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        session.kill()
+        session.communicate()
+        return f"会话超过 {SESSION_TIMEOUT_SECONDS // 60} 分钟被结束，处理没有完成。"
+    if session.returncode:
+        return f"会话异常退出，退出码 {session.returncode}：{(stderr or stdout)[-1500:]}"
+    result = json.loads(stdout)
+    return ("会话报错：" if result["is_error"] else "") + result["result"]
 
 
 def dispatch(group: dict, tails: dict[int, list[str]], *, host: str, base: str) -> None:
+    """分派记录在 Claude 会话启动之后写入：通知或启动失败时没有记录，下一轮重试（沿用同一工作区）；
+    记录写入之后会话中途本机关机或进程被结束，这组运行不再分派，开始通知里有恢复会话的命令。"""
     latest = group["runs"][-1]["id"]
     workspace, bookmark = create_workspace(latest)
     session_id = str(uuid.uuid4())
-    # 先写分派记录：会话中途本机关机或进程被结束，这组运行也不会被再次分派
-    save_record(record_body(group, workspace=str(workspace), bookmark=bookmark, session_id=session_id),
-                host=host, base=base)
     send_text(start_notice(group, workspace=str(workspace), session_id=session_id))
-    text = prompt(group, tails, bookmark=bookmark, python=str(PYTHON), show_run=SHOW_RUN)
+    session = start_claude(prompt(group, tails, bookmark=bookmark, python=str(PYTHON), show_run=SHOW_RUN),
+                           workspace, session_id)
     try:
-        result = run_claude(text, workspace, session_id)
-    except subprocess.TimeoutExpired:
-        send_text(result_notice(group, result=f"会话超过 {SESSION_TIMEOUT_SECONDS // 60} 分钟被结束，处理没有完成。",
-                                workspace=str(workspace), session_id=session_id))
+        save_record(record_body(group, workspace=str(workspace), bookmark=bookmark, session_id=session_id),
+                    host=host, base=base)
+    except BaseException:
+        # 没有记录的会话不能继续：下一轮会为这组运行重新开会话
+        session.kill()
+        session.wait()
         raise
-    send_text(result_notice(group, result=result, workspace=str(workspace), session_id=session_id))
+    send_text(result_notice(group, result=session_reply(session), workspace=str(workspace), session_id=session_id))
     print(json.dumps({"dispatched": group["task"], "runs": record_body(group)["runs"], "workspace": str(workspace)},
                      ensure_ascii=False), flush=True)
 

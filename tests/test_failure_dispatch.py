@@ -50,11 +50,13 @@ def test_runs_already_recorded_are_not_selected_again():
     assert [item["id"] for item in candidates(runs, records, NOW)] == [2]
 
 
-def test_signature_ignores_batch_ids_and_summary_lines():
+def test_signature_ignores_batch_ids_and_summary_lines_but_keeps_the_failing_stage():
     other = [line.replace("20261124T153927396204Z", "20261125T010203040506Z") for line in DISCOVERY_TAIL]
     first = signature(run(1, "scheduled_discovery", 1), DISCOVERY_TAIL)
-    assert first == "exit 1: subprocess.CalledProcessError"
+    assert first.startswith("exit 1: subprocess.CalledProcessError: ") and "'render-pages'" in first
     assert signature(run(2, "scheduled_discovery", 1), other[:-1] + ["failed batches: ['a', 'b']"]) == first
+    extract = [line.replace("render-pages", "extract-pages") for line in DISCOVERY_TAIL]
+    assert signature(run(6, "scheduled_discovery", 1), extract) != first
     assert signature(run(3, "scheduled_discovery", 1), ["failed batches: ['20261124T153927396204Z', 'x']"]) \
         == "exit 1: failed batches"
     assert signature(run(4, "data_quality", 124), ["run_task_timeout: task data_quality exceeded 120 minutes"]) \
@@ -78,8 +80,8 @@ def test_one_session_per_task_and_known_failures_become_repeats():
 def test_new_failure_kind_of_a_handled_task_opens_a_session_with_only_the_new_runs():
     failed = [run(1, "scheduled_discovery", 1), run(2, "scheduled_discovery", 1)]
     tails = {1: DISCOVERY_TAIL, 2: ["decision_model_fallback: gemini-decision-1 (HTTPError: 500)"]}
-    records = [record(80, {"task": "scheduled_discovery", "signatures": ["exit 1: subprocess.CalledProcessError"],
-                           "runs": [0]})]
+    records = [record(80, {"task": "scheduled_discovery",
+                           "signatures": [signature(run(0, "scheduled_discovery", 1), DISCOVERY_TAIL)], "runs": [0]})]
     planned = plan(failed, tails, records, NOW)
     assert [[item["id"] for item in group["runs"]] for group in planned["sessions"]] == [[2]]
     assert planned["sessions"][0]["runs"][0]["signature"] == "exit 1: decision_model_fallback"
@@ -125,6 +127,18 @@ def test_host_side_code_reads_runs_tails_and_saves_records(tmp_path):
     fetched = _remote(tmp_path, {"action": "fetch", "since": since, "kind": "failure_dispatch"})
     assert [(item["id"], item["body"]) for item in fetched["records"]] == [(saved["id"], body)]
     assert candidates(fetched["runs"], fetched["records"], datetime.now(timezone.utc)) == []
+
+
+def test_workspace_left_by_an_interrupted_dispatch_is_reused(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    subprocess.run(["jj", "git", "init", str(repo)], check=True, capture_output=True)
+    subprocess.run(["jj", "bookmark", "create", "main", "-r", "@"], cwd=repo, check=True, capture_output=True)
+    monkeypatch.setattr(failure_dispatch, "PROJECT_ROOT", repo)
+    monkeypatch.setattr(failure_dispatch, "WORK_DIR", repo / "output" / "failure_dispatch")
+    first = failure_dispatch.create_workspace(1539)
+    assert failure_dispatch.create_workspace(1539) == first
+    assert first == (repo / "output" / "failure_dispatch" / "run-1539", "failure/run-1539")
+    assert "failure-run-1539" in failure_dispatch.workspace_names()
 
 
 def test_launchd_agent_runs_the_dispatch_every_5_minutes_with_claude_and_jj_on_the_path(tmp_path):
