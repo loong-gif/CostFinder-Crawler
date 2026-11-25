@@ -48,7 +48,8 @@ def test_discover_business_follows_a_priceless_hub_one_hop() -> None:
     result = discover_business(fc, {"business_id": 1, "name": "Spa", "city": "X", "website": "https://spa.com"},
                                set(), args)
     by_url = {p["url"]: p for p in result["pages"]}
-    assert by_url["https://spa.com/pages/deals"]["status"] == "rejected" and by_url["https://spa.com/pages/deals"]["hop"] == 0
+    # 写了促销但没有任何金额的中心页交给渲染核验，同时沿正文链接再找一层
+    assert by_url["https://spa.com/pages/deals"]["status"] == "needs_review" and by_url["https://spa.com/pages/deals"]["hop"] == 0
     duo = by_url["https://spa.com/products/duo-promo"]
     assert duo["hop"] == 1 and duo["via"] == "https://spa.com/pages/deals" and duo["status"] in ("valid", "needs_review")
     assert by_url["https://spa.com/products/free-consult"]["status"] == "rejected"
@@ -62,6 +63,27 @@ def test_discover_business_follows_a_priceless_hub_one_hop() -> None:
     fc3 = _FakeFirecrawl(fc.pages)
     assert len(discover_business(fc3, {"business_id": 1, "name": "Spa", "city": "X", "website": "https://spa.com"},
                                  set(), args)["pages"]) == 2
+
+
+def test_a_membership_page_linked_from_a_promotion_hub_keeps_its_own_kind() -> None:
+    import argparse
+
+    from utils.page_discovery_run import discover_business
+
+    hub_html = ("<html><body><main>Our current deals. See each offer below."
+                "<a href='/pages/vip-membership'>VIP</a></main></body></html>")
+    fc = _FakeFirecrawl({
+        "https://spa.com/pages/deals": {"markdown": "Our current deals. See each offer below.", "rawHtml": hub_html},
+        "https://spa.com/pages/vip-membership": {
+            "markdown": "VIP Membership $99/month includes one facial",
+            "rawHtml": _html("<p>VIP Membership $99/month includes one facial</p>")},
+    })
+    args = argparse.Namespace(map_limit=100, allow_blog=False, max_candidates=5, hops=1, max_hop_links=8, max_pages=10,
+                               sources="map", search_limit=10)
+    result = discover_business(fc, {"business_id": 1, "name": "Spa", "city": "X", "website": "https://spa.com"},
+                               set(), args)
+    vip = {p["url"]: p for p in result["pages"]}["https://spa.com/pages/vip-membership"]
+    assert vip["hop"] == 1 and vip["kind_hint"] == "membership" and vip["status"] == "valid"
 
 
 def test_search_and_crawl_sources_add_candidates_without_a_second_scrape() -> None:

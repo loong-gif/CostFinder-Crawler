@@ -130,11 +130,10 @@ python scripts/promo_pipeline.py discover-pages --city "Newport Beach" --limit 1
 2. 路径按**整词**匹配（special/promo/offer/deal/discount/package/membership/vip/rewards/black-friday/
    pricing 等，`ideal` 不会命中 `deal`），同站、非博客/标签/资源文件，`/es/` 等语言重复页去重，
    并排除监控列表与库里已有证据 URL 的页面。
-3. 抓取候选页（markdown + rawHtml）并校验，**只有出现真实折扣或价格才算有效**：
-   百分比折扣、金额折扣、买赠、划线原价/现价、起价/单价、月费，金额范围 5–20000 美元；
-   `$0`、"Free consultation"、URL 里的 `%E2%84` 不算。
+3. 抓取候选页（正文 markdown + rawHtml），每页问决策模型一次「页面是否写了促销」（整页 markdown 一个问题）；
+   免费咨询不算。会员页（URL 种类）写了月费、价目页写了单价也算有效。证据行是金额在 5–20000 美元或带百分比的行。
 4. 证据行的数字必须出现在按页面 HTML 与 CSS 计算出的可见文本里（`utils/crawler_visibility.py`）；
-   样式表取不到、CSS 无法判定、文本过少或脚本过重的页面标 `needs_review`，不直接算有效。
+   样式表取不到、CSS 无法判定、文本过少或脚本过重的页面，以及写了促销却没有任何金额的页面（买赠）标 `needs_review`，不直接算有效。
 
 输出每页的 `status`：`valid` / `needs_review` / `rejected` / `scrape_failed`，
 附 `kind`（promotion / membership / pricing）和证据行。不会自动写入监控列表或数据库。

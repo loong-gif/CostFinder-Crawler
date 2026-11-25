@@ -95,7 +95,8 @@ def boilerplate_question(text: Any, section: Any = None) -> dict[str, Any]:
 def promotion_text_question(text: Any) -> dict[str, Any]:
     return {"type": "noul", "instructions": (
         "Does this page text state a promotion: a discount, a sale, special or introductory price, a stated saving "
-        "or amount off, or something free with a purchase?\n" + f"Text: {_quote(text)}")}
+        "or amount off, or something free with a purchase? A free consultation alone does not count.\n"
+        + f"Text: {_quote(text)}")}
 
 
 def free_with_purchase_question(text: Any) -> dict[str, Any]:

@@ -19,6 +19,7 @@ from utils.promo_page_discovery import (
     extract_end_dates,
     hub_links,
     is_hub_page,
+    path_kind,
     search_candidates,
 )
 from utils.topic_search import site_root
@@ -233,7 +234,7 @@ def discover_business(fc: Firecrawl, business: Dict[str, Any], known: Set[str], 
                                         "title": titles_of.get(url, ""), "error": str(exc)[:160]})
                 return None
             assessment = assess_offer_page(page["markdown"], page["rawHtml"], page_url=url,
-                                           stylesheets=fetch_stylesheets(url, page["rawHtml"]))
+                                           stylesheets=fetch_stylesheets(url, page["rawHtml"]), kind_hint=kind_hint)
             result["pages"].append({
                 "url": url, "hop": hop, "via": via, "kind_hint": kind_hint, "kind": assessment.kind,
                 "sources": sources_of.get(url, []), "title": titles_of.get(url, ""),
@@ -254,7 +255,8 @@ def discover_business(fc: Firecrawl, business: Dict[str, Any], known: Set[str], 
             for link in hub_links(hub["rawHtml"], candidate["url"], known=known, visited=visited,
                                   limit=args.max_hop_links):
                 visited.add(link)
-                assess(link, candidate["kind_hint"], 1, candidate["url"])
+                # 下一层页面的种类按它自己的路径判定，判定不了时沿用中心页的种类
+                assess(link, path_kind(urlparse(link).path or "/") or candidate["kind_hint"], 1, candidate["url"])
             result["hubs"] = result.get("hubs", 0) + 1
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"

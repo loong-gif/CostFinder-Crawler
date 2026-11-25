@@ -41,10 +41,12 @@ def test_hits_are_kept_only_for_clinics_in_the_target_cities():
     assert set(clinics) == {"oubeauty.com", "kalologie.com"}
     # 同一网站的每家目标城市分店都注册
     assert {p["google_place_id"] for p in clinics["kalologie.com"]["places"]} == {"k1", "k2"}
-    # 只有像促销页的同站命中成为候选页面，并记下来自哪条查询
-    assert clinics["oubeauty.com"]["candidates"] == [{"url": "https://oubeauty.com/botox-special", "kind_hint": "promotion",
-                                                      "title": "Botox Special $10/unit",
-                                                      "query": "botox specials Los Angeles"}]
+    # 同站命中都成为候选页面（页面有没有促销在抓取后判定），并记下来自哪条查询
+    assert clinics["oubeauty.com"]["candidates"] == [
+        {"url": "https://oubeauty.com/botox-special", "kind_hint": "promotion", "title": "Botox Special $10/unit",
+         "query": "botox specials Los Angeles"},
+        {"url": "https://oubeauty.com/about", "kind_hint": "promotion", "title": "About us",
+         "query": "botox specials Los Angeles"}]
     assert clinics["kalologie.com"]["candidates"] == []
     assert [c["root"] for c in matched["out_of_area"]] == ["swancenteratlanta.com"]
     # 聚合站与目录站不算网站；没有对应诊所（或只有非诊所类别的地点）的命中归入 unmatched
@@ -98,7 +100,7 @@ def test_report_measures_how_much_of_the_search_lands_on_target_clinics():
     report = search_report(HITS, match_hits(HITS, PLACES, CITIES))
     assert report["hits"] == 8 and report["clinic_hits"] == 3 and report["clinic_hit_rate"] == 0.375
     assert report["clinic_sites"] == 2 and report["clinic_places"] == 3
-    assert report["promotion_page_candidates"] == 1
+    assert report["promotion_page_candidates"] == 2
     assert report["out_of_area_sites"] == ["swancenteratlanta.com"] and report["unmatched_sites"] == 2
 
 

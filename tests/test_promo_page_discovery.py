@@ -9,8 +9,9 @@ def _html(body: str) -> str:
     return f"<html><body><main>{FILLER}{body}</main></body></html>"
 
 
-def _offer(markdown: str, raw_html, **kwargs):
-    return assess_offer_page(markdown, raw_html, page_url="https://spa.com/specials", stylesheets={}, **kwargs)
+def _offer(markdown: str, raw_html, kind_hint: str = "promotion", **kwargs):
+    return assess_offer_page(markdown, raw_html, page_url="https://spa.com/specials", stylesheets={},
+                             kind_hint=kind_hint, **kwargs)
 
 
 def test_candidates_are_same_site_new_and_prioritised() -> None:
@@ -54,7 +55,7 @@ def test_unit_bundle_price_for_toxin_is_valid_promotion() -> None:
 
 def test_monthly_price_is_membership() -> None:
     md = "VIP Membership $99/month includes one facial"
-    result = _offer(md, _html("<p>VIP Membership $99/month includes one facial</p>"))
+    result = _offer(md, _html("<p>VIP Membership $99/month includes one facial</p>"), kind_hint="membership")
     assert result.valid and result.kind == "membership"
 
 
@@ -65,29 +66,46 @@ def test_page_without_price_or_discount_is_rejected() -> None:
 
 
 def test_hidden_price_is_not_valid() -> None:
-    md = "Botox $9 per unit"
-    html = f'<html><body>{FILLER}<p style="display:none">Botox $9 per unit</p></body></html>'
+    md = "Botox special: $9 per unit this week only"
+    html = f'<html><body>{FILLER}<p style="display:none">Botox special: $9 per unit this week only</p></body></html>'
     result = _offer(md, html)
     assert not result.valid and "evidence_not_in_visible_text" in result.reasons
 
 
+def test_a_hidden_discount_next_to_visible_regular_prices_does_not_make_the_page_valid() -> None:
+    md = "20% off all facials this month\nSignature Facial $180\nHydraFacial $250"
+    html = (f'<html><body><main>{FILLER}<p style="display:none">20% off all facials this month</p>'
+            "<p>Signature Facial $180</p><p>HydraFacial $250</p></main></body></html>")
+    assert not _offer(md, html).valid
+
+
+def test_discovery_does_not_ask_about_images() -> None:
+    from utils.crawler_visibility import assess_page
+
+    html = _html('<img src="/promo-20-off.jpg" alt="20% off Botox this week"><p>Botox $10 per unit</p>')
+    result = assess_page("Botox $10 per unit", html, page_url="https://spa.com/specials", stylesheets={},
+                         classify_images=False)
+    assert "image_promo_candidate" not in result.reasons
+
+
 def test_missing_html_needs_review_not_valid_silently() -> None:
-    result = _offer("Botox $10 per unit", None)
+    result = _offer("Botox special: $10 per unit this week only", None)
     assert result.valid and result.needs_review and "no_html_for_visibility" in result.reasons
 
 
 def test_undecidable_css_marks_review() -> None:
-    html = _html('<link rel="stylesheet" href="/site.css"><p>Botox $10 per unit</p>')
-    result = _offer("Botox $10 per unit", html)
+    line = "Botox special: $10 per unit this week only"
+    html = _html(f'<link rel="stylesheet" href="/site.css"><p>{line}</p>')
+    result = _offer(line, html)
     assert result.valid and result.needs_review and "stylesheet_unavailable" in result.reasons
-    styled = _html('<style>.old{display:none}</style><p>Botox $10 per unit</p><div class="old">Botox $8 per unit</div>')
-    shown = _offer("Botox $10 per unit\nBotox $8 per unit", styled)
-    assert shown.valid and not shown.needs_review and shown.evidence == ("Botox $10 per unit",)
+    styled = _html(f'<style>.old{{display:none}}</style><p>{line}</p><div class="old">Botox special: $8 per unit</div>')
+    shown = _offer(f"{line}\nBotox special: $8 per unit", styled)
+    assert shown.valid and not shown.needs_review and shown.evidence == (line,)
 
 
-def test_implausible_amounts_are_ignored() -> None:
+def test_implausible_amounts_are_not_evidence() -> None:
     result = _offer("Call 555 for $1 off your first visit", _html("<p>Call 555 for $1 off</p>"))
-    assert not result.valid
+    assert result.evidence == ()
 
 
 def test_path_words_not_substrings() -> None:
@@ -116,7 +134,7 @@ def test_language_duplicates_and_zero_price_are_dropped() -> None:
     urls = [c["url"] for c in candidate_urls("https://spa.com", mapped, limit=10)]
     assert urls == ["https://spa.com/pages/deals", "https://spa.com/es/pages/only-spanish-offers"]
     free = _offer("Regular price Sale price $0.00 USD", _html("<p>Regular price Sale price $0.00 USD</p>"))
-    assert not free.valid
+    assert free.evidence == () and not (free.valid and not free.needs_review)
 
 
 def test_free_consultation_is_not_a_price_discount() -> None:
@@ -169,7 +187,7 @@ def test_specialty_and_navigation_pages_are_not_offers_or_hops() -> None:
     assert not search_candidates("https://spa.com", [{"url": "https://spa.com/offer-terms", "title": "Offer Terms | 20% off"}])
 
 
-def test_search_candidates_filter_site_aggregators_and_titles() -> None:
+def test_search_candidates_keep_same_site_pages_only() -> None:
     from utils.promo_page_discovery import search_candidates
 
     results = [
@@ -182,8 +200,10 @@ def test_search_candidates_filter_site_aggregators_and_titles() -> None:
         {"url": "https://spa.com/known", "title": "Deal"},
     ]
     got = search_candidates("https://spa.com", results, known={"https://spa.com/known"})
-    assert [c["url"] for c in got] == ["https://spa.com/products/botox-50-off", "https://spa.com/specials"]
-    assert got[0]["kind_hint"] == "promotion"
+    # 搜索词已限定促销、会员与价格；页面有没有促销在抓取后每页判定一次
+    assert [c["url"] for c in got] == ["https://spa.com/products/botox-50-off", "https://spa.com/about-us",
+                                       "https://spa.com/specials"]
+    assert [c["kind_hint"] for c in got] == ["promotion", "promotion", "promotion"]
 
 
 def test_end_dates_with_and_without_year() -> None:

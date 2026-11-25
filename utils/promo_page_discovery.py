@@ -1,6 +1,6 @@
 # 从站点地图找新的促销 / 会员页面，只保留有真实价格证据的页面。
-# 页面种类（看 URL）、单价行是否指向具体服务、页面是哪种 offer 页面由决策模型判断（utils/page_decisions.py）；
-# 价格、折扣、日期的格式与可见性检查是确定性的。
+# 候选页面的种类按 URL 路径整词判定（促销 / 会员 / 价目）；页面有没有促销每页问一次决策模型（整页 markdown 一个问题）。
+# 证据行、价格与日期的格式、可见性检查是确定性的。
 from __future__ import annotations
 
 import datetime as _dt
@@ -13,13 +13,20 @@ from urllib.parse import urljoin, urlparse
 from utils import promotion_rules
 from utils.crawler_visibility import CSS_UNCERTAIN_REASONS, assess_page
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
-from utils.page_decisions import (
-    ARTICLE, MEMBERSHIP, OFFER_PAGE_KINDS, PROMOTION, article_offers, name_priced_items, page_offer_kind,
-    search_hits_offer, url_kinds)
 from utils.promo_paths import normalized_host
-from utils.price_decisions import (
-    holds, free_with_purchase_question, promotion_text_question,
-)
+from utils.price_decisions import holds, promotion_text_question
+
+PROMOTION, MEMBERSHIP, PRICING = "promotion", "membership", "pricing"
+# 候选页面的 URL 路径词典（整词或词首；black-friday 等相邻两词连写后再比较）
+PROMO_PREFIXES = ("special", "promo", "offer", "deal", "discount", "coupon", "saving", "sale", "bundle", "package",
+                  "reward", "loyalty", "blackfriday", "cybermonday", "holiday", "seasonal", "vip", "giftwith")
+PROMO_TOKENS = frozenset({"event", "events", "summer", "fall", "winter", "spring", "sale", "bogo", "free"})
+MEMBERSHIP_PREFIXES = ("member", "subscription", "beautybank", "botoxbank", "toxbank")
+MEMBERSHIP_TOKENS = frozenset({"club", "vip"})
+PRICING_TOKENS = frozenset({"price", "prices", "pricing", "rate", "rates", "cost", "costs", "menu", "fees", "fee"})
+# specialty、specialist 不是 special
+_NOT_PROMO_WORD = re.compile(r"^special(?:t|i)")
+BLOG_PATH_RE = re.compile(r"/(blog|news|articles?|press|journal|post|posts)(/|$)", re.I)
 
 # 不是内容页的路径：站点结构、账户与购物流程、条款与政策、静态文件
 EXCLUDED_PATH_RE = re.compile(
@@ -58,15 +65,21 @@ def registrable_root(host: str) -> str:
 _LANG_PREFIX = re.compile(r"^/([a-z]{2}(?:-[a-z]{2})?)/", re.I)
 
 
-def _offer_kinds(urls: List[str], allow_blog: bool) -> List[str]:
-    """每个 URL 的 offer 页面种类（promotion / membership / pricing），不是 offer 页面时为空串。
-    allow_blog 时讲本诊所 offer 的文章按促销页处理。一个站点的全部 URL 一起问。"""
-    kinds = [kind if kind in OFFER_PAGE_KINDS or kind == ARTICLE else "" for kind in url_kinds(urls)]
-    articles = [index for index, kind in enumerate(kinds) if kind == ARTICLE]
-    offering = article_offers([urls[index] for index in articles]) if allow_blog else [False] * len(articles)
-    for index, offers in zip(articles, offering):
-        kinds[index] = PROMOTION if offers else ""
-    return kinds
+def _promo_word(word: str) -> bool:
+    return word.startswith(PROMO_PREFIXES) and not _NOT_PROMO_WORD.match(word)
+
+
+def path_kind(path: str) -> str:
+    """URL 路径按整词判定页面种类（promotion / membership / pricing），都不是时为空串；"ideal" 不会命中 "deal"。"""
+    tokens = [t for t in re.split(r"[^a-z0-9]+", path.lower()) if t]
+    words = tokens + [a + b for a, b in zip(tokens, tokens[1:])]  # black-friday -> blackfriday
+    if any(w.startswith(MEMBERSHIP_PREFIXES) for w in words) or MEMBERSHIP_TOKENS & set(tokens):
+        return MEMBERSHIP
+    if any(_promo_word(w) for w in words) or PROMO_TOKENS & set(tokens):
+        return PROMOTION
+    if PRICING_TOKENS & set(tokens):
+        return PRICING
+    return ""
 
 
 def candidate_urls(
@@ -95,10 +108,10 @@ def candidate_urls(
         if not host or registrable_root(host) != root:
             continue
         path = urlparse(url).path or "/"
-        if path == "/" or EXCLUDED_PATH_RE.search(path):
+        if path == "/" or EXCLUDED_PATH_RE.search(path) or (BLOG_PATH_RE.search(path) and not allow_blog):
             continue
         urls.append(url)
-    found = [{"url": url, "kind_hint": kind} for url, kind in zip(urls, _offer_kinds(urls, allow_blog)) if kind]
+    found = [{"url": url, "kind_hint": kind} for url in urls if (kind := path_kind(urlparse(url).path or "/"))]
     order = {"promotion": 0, "membership": 1, "pricing": 2}
     found.sort(key=lambda c: (order[c["kind_hint"]], len(c["url"])))
     return found[:limit]
@@ -116,63 +129,62 @@ def _amounts(text: str) -> List[float]:
 
 
 def assess_offer_page(markdown: str, raw_html: Optional[str], *, page_url: str,
-                      stylesheets: Mapping[str, Optional[str]]) -> OfferAssessment:
-    """A page is valid only when it states a real discount or price tied to a service or plan.
+                      stylesheets: Mapping[str, Optional[str]], kind_hint: str) -> OfferAssessment:
+    """页面有效：决策模型判定页面的可见文字写了促销（每页问一次）；会员页写了月费、价目页写了单价也算。
+    kind_hint 是 URL 路径判定的页面种类。
 
-    Evidence lines must also appear in the page's visible text (computed from the page's HTML and CSS,
-    ``stylesheets`` as returned by ``fetch_stylesheets``); pages whose visibility cannot be judged from
-    HTML and CSS are returned with ``needs_review=True`` instead of valid. The decision model tells from the
-    URL and the evidence lines whether the page offers promotions, a membership or regular prices.
+    可见文字按 HTML 与 CSS 计算（``stylesheets`` 来自 ``fetch_stylesheets``），隐藏的折扣不算；证据行（带金额或
+    百分比的行）只保留数字出现在可见文字中的行。没有 HTML、或 HTML 与 CSS 判定不了可见性的页面标为待复核。
     """
-    evidence = _evidence_lines(markdown)
-    if not evidence:
-        return OfferAssessment(False, "", False, (), ("no_discount_or_price_evidence",))
-    visibility = assess_page(markdown, raw_html, facts=(), page_url=page_url, stylesheets=stylesheets)
+    lines = _lines(markdown)
+    if not lines:
+        return OfferAssessment(False, "", False, (), (HUB_NO_PRICE_REASON,))
+    evidence = _evidence_lines(lines)
+    visibility = assess_page(markdown, raw_html, facts=(), page_url=page_url, stylesheets=stylesheets,
+                             classify_images=False)
     reasons: List[str] = []
-    needs_review = "no_html" in visibility.reasons
-    if needs_review:
+    if "no_html" in visibility.reasons:
         reasons.append("no_html_for_visibility")
+        text, shown = "\n".join(lines), evidence
     else:
         visible = visibility.visible_text.casefold()
+        text = visibility.visible_text
         shown = [e for e in evidence if all(tok in visible for tok in re.findall(r"\d+(?:[.,]\d+)*", e))]
-        if not shown:
-            return OfferAssessment(False, "", False, tuple(evidence[:3]), ("evidence_not_in_visible_text",))
-        evidence = shown
         reasons.extend(sorted(REVIEW_VISIBILITY_REASONS & set(visibility.reasons)))
-        needs_review = bool(reasons)
-    return OfferAssessment(True, page_offer_kind(page_url, evidence[:6]), needs_review, tuple(evidence[:6]),
-                           tuple(reasons))
+    # 每个页面问一次：页面的可见文字（没有 HTML 时整页 markdown）作为一个问题
+    promotion = holds([promotion_text_question(text)])[0]
+    membership = kind_hint == MEMBERSHIP and any(MONTHLY_RE.search(line) for line in shown)
+    pricing = kind_hint == PRICING and any(UNIT_PRICE_RE.search(line) for line in shown)
+    if not (promotion or membership or pricing):
+        if not evidence:
+            reason = HUB_NO_PRICE_REASON
+        else:
+            reason = "no_promotion_stated" if shown else "evidence_not_in_visible_text"
+        return OfferAssessment(False, "", False, tuple(evidence[:3]), (reason,))
+    kind = kind_hint or PROMOTION
+    if not evidence:
+        # 促销没有写金额或百分比（买赠）：证据数字核对不了，交给渲染核验；页面也按中心页沿链接再找一层
+        return OfferAssessment(True, kind, True, (), (HUB_NO_PRICE_REASON, *reasons))
+    if not shown:
+        return OfferAssessment(False, "", False, tuple(evidence[:3]), ("evidence_not_in_visible_text",))
+    return OfferAssessment(True, kind, bool(reasons), tuple(shown[:6]), tuple(reasons))
 
 
 def _plausible(amount: float) -> bool:
     return MIN_PLAUSIBLE_AMOUNT <= amount <= MAX_PLAUSIBLE_AMOUNT
 
 
-def _evidence_lines(markdown: str) -> List[str]:
-    lines = [ln for ln in (re.sub(r"\s+", " ", ln).strip() for ln in str(markdown or "").splitlines()) if ln]
-    if not lines:
-        return []
-    amounts = [[amount for amount in _amounts(line) if _plausible(amount)] for line in lines]
-    has_value = [bool(values or PERCENT_RE.search(line)) for line, values in zip(lines, amounts)]
-    promoted = holds([promotion_text_question(line) if valued else free_with_purchase_question(line)
-                      for line, valued in zip(lines, has_value)])
-    signals = []
-    for line, values, is_promotion in zip(lines, amounts, promoted):
-        priced = bool(values)
-        if is_promotion or (priced and MONTHLY_RE.search(line)):
-            signals.append("offer")
-        elif priced and UNIT_PRICE_RE.search(line):
-            signals.append("unit")
-        else:
-            signals.append("")
-    # 单价行还要指向具体的服务、商品或会员计划；一个页面的单价行一起问
-    unit_lines = [line for line, signal in zip(lines, signals) if signal == "unit"]
-    tied = dict(zip(unit_lines, name_priced_items(unit_lines)))
+def _lines(markdown: str) -> List[str]:
+    return [ln for ln in (re.sub(r"\s+", " ", ln).strip() for ln in str(markdown or "").splitlines()) if ln]
+
+
+def _evidence_lines(lines: List[str]) -> List[str]:
+    """写了合理金额或百分比的行（格式判断）。"""
     evidence: List[str] = []
     # 同一句话在导航、横幅与正文中重复出现时只差空格、脚注符号或 markdown 转义，按字母数字与 %、$ 去重
     seen_keys: set = set()
-    for line, signal in zip(lines, signals):
-        if not (signal == "offer" or (signal == "unit" and tied[line])):
+    for line in lines:
+        if not (any(_plausible(amount) for amount in _amounts(line)) or PERCENT_RE.search(line)):
             continue
         key = re.sub(r"[^0-9a-z%$]+", "", line.casefold())
         if key not in seen_keys:
@@ -208,9 +220,8 @@ class _MainLinks(HTMLParser):
 
 
 def is_hub_page(assessment: OfferAssessment, kind_hint: str) -> bool:
-    """A promotion or membership page that states no price itself, so the offers must sit one click away."""
-    return (not assessment.valid and HUB_NO_PRICE_REASON in assessment.reasons
-            and kind_hint in {"promotion", "membership"})
+    """促销或会员页本身没写任何金额：优惠可能在下一层页面。"""
+    return HUB_NO_PRICE_REASON in assessment.reasons and kind_hint in {PROMOTION, MEMBERSHIP}
 
 
 def hub_links(
@@ -239,16 +250,16 @@ def hub_links(
         if not host or registrable_root(host) != root:
             continue
         path = urlparse(url).path or "/"
-        if path == "/" or EXCLUDED_PATH_RE.search(path):
+        if path == "/" or EXCLUDED_PATH_RE.search(path) or BLOG_PATH_RE.search(path):
             continue
         lang = _LANG_PREFIX.match(path)
         if lang:
             bare = url.replace(f"/{lang.group(1)}/", "/", 1)
             if bare in all_links or bare.rstrip("/") in all_links:
                 continue
-        links.append(url)
-    picked = [url for url, kind in zip(links, url_kinds(links)) if kind in (PROMOTION, MEMBERSHIP)]
-    return sorted(picked, key=len)[:limit]
+        if path_kind(path) in (PROMOTION, MEMBERSHIP):
+            links.append(url)
+    return sorted(links, key=len)[:limit]
 
 
 # --- search results as candidates, and offer end dates ------------------------------------------
@@ -274,32 +285,24 @@ def search_candidates(
     allow_blog: bool = False,
     limit: int = 10,
 ) -> List[Dict[str, str]]:
-    """Same-site pages returned by a site-restricted search that are offer pages by URL, or whose title and
-    snippet show the clinic's offers or prices."""
+    """站内搜索返回的同站页面（不含聚合站、站点结构页与默认不含的博客）。搜索词本身限定了促销、会员与价格，
+    页面有没有促销在抓取后判定；种类按 URL 路径判定，判定不了时按促销页处理。"""
     root = registrable_root(normalized_host(canonical_scrape_url(website)))
-    hits: Dict[str, Mapping[str, Any]] = {}
+    found: List[Dict[str, str]] = []
+    seen: Set[str] = set()
     for item in results:
         url = canonical_scrape_url(str(item.get("url") or ""))
-        if not url or url in hits or url in known:
+        if not url or url in seen or url in known:
             continue
         host = normalized_host(url)
         if not host or registrable_root(host) != root or is_aggregator(host):
             continue
         path = urlparse(url).path or "/"
-        if path == "/" or EXCLUDED_PATH_RE.search(path):
+        if path == "/" or EXCLUDED_PATH_RE.search(path) or (BLOG_PATH_RE.search(path) and not allow_blog):
             continue
-        hits[url] = item
-    urls = list(hits)
-    kinds = url_kinds(urls)
-    # URL 不是 offer 页面（允许文章时包括文章）的结果，看标题与摘要
-    unsure = [url for url, kind in zip(urls, kinds) if kind not in OFFER_PAGE_KINDS and (kind != ARTICLE or allow_blog)]
-    offering = dict(zip(unsure, search_hits_offer([(url, hits[url].get("title"), hits[url].get("description"))
-                                                    for url in unsure])))
-    found: List[Dict[str, str]] = []
-    for url, kind in zip(urls, kinds):
-        if kind in OFFER_PAGE_KINDS or offering.get(url):
-            found.append({"url": url, "kind_hint": kind if kind in OFFER_PAGE_KINDS else PROMOTION,
-                          "title": str(hits[url].get("title") or "")[:160]})
+        seen.add(url)
+        found.append({"url": url, "kind_hint": path_kind(path) or PROMOTION,
+                      "title": str(item.get("title") or "")[:160]})
     return found[:limit]
 
 

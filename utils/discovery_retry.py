@@ -79,7 +79,7 @@ def retry_one(
                     "kind_hint": record["kind_hint"], "sources": record["sources"], "title": record["title"],
                     "error": f"{last_error}; direct: {type(exc).__name__}: {str(exc)[:100]}", "retried": True}
     assessment = assess_offer_page(page["markdown"], page["rawHtml"], page_url=url,
-                                   stylesheets=fetch_stylesheets(url, page["rawHtml"]))
+                                   stylesheets=fetch_stylesheets(url, page["rawHtml"]), kind_hint=record["kind_hint"])
     return {
         "url": url, "hop": record["hop"], "via": record["via"], "kind_hint": record["kind_hint"],
         "kind": assessment.kind, "sources": record["sources"], "title": record["title"],

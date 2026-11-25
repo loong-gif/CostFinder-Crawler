@@ -77,12 +77,12 @@ def _image_hint(element) -> Tuple[str, str, str]:
     return str(element.get("alt", "")).strip(), url, str(element.get("title", "")).strip()
 
 
-def _markup_reasons(elements: List, boxes: Dict[int, Box]) -> Set[str]:
+def _markup_reasons(elements: List, boxes: Dict[int, Box], classify_images: bool) -> Set[str]:
     reasons: Set[str] = set()
-    # 可见图片由决策模型按 alt、title 与网址判断是否是促销或会员图，一次请求
+    # 可见图片由决策模型按 alt、title 与网址判断是否是促销或会员图，一次请求；页面发现只看可见文字，不问图片
     hints = [hint for element in elements if not boxes[id(element)].hidden and element.name in ("img", "source")
-             and any(hint := _image_hint(element))]
-    if OFFER_IMAGE_KINDS & set(image_kinds(hints)):
+             and any(hint := _image_hint(element))] if classify_images else []
+    if hints and OFFER_IMAGE_KINDS & set(image_kinds(hints)):
         reasons.add("image_promo_candidate")
     for element in elements:
         box = boxes[id(element)]
@@ -104,7 +104,8 @@ def _numeric_tokens(fact: str) -> List[str]:
 
 
 def assess_page(markdown: str, raw_html: Optional[str], facts: Iterable[str] = (), *, page_url: str,
-                stylesheets: Mapping[str, Optional[str]], width: float = DESKTOP_WIDTH) -> PageAssessment:
+                stylesheets: Mapping[str, Optional[str]], width: float = DESKTOP_WIDTH,
+                classify_images: bool = True) -> PageAssessment:
     """Decide whether crawler evidence is enough or the page must go to the browser.
 
     ``stylesheets`` maps absolute stylesheet URLs to their text (``None`` when unavailable), as returned by
@@ -121,7 +122,8 @@ def assess_page(markdown: str, raw_html: Optional[str], facts: Iterable[str] = (
     cascade = Cascade(soup, collector.collect(soup, page_url))
     boxes, value_reasons = compute_boxes(cascade)
     text = _visible_text(soup, boxes)
-    reasons |= (collector.reasons | cascade.reasons | value_reasons | _markup_reasons(cascade.index.elements, boxes)
+    reasons |= (collector.reasons | cascade.reasons | value_reasons
+                | _markup_reasons(cascade.index.elements, boxes, classify_images)
                 | _text_reasons(text, len(soup.find_all("script")), facts))
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
     return PageAssessment(bool(reasons), tuple(sorted(reasons)), text, digest)
