@@ -78,7 +78,7 @@ def main() -> int:
         with terms_lock:
             if url not in terms_pages:
                 data = (firecrawl.scrape(url, ("markdown", "rawHtml"), only_main_content=False) if firecrawl
-                        else fetch(url))
+                        else fetch(url)[0])
                 terms_pages[url] = str(data.get("rawHtml") or data.get("html") or "")
             return terms_pages[url]
 
