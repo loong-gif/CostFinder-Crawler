@@ -18,6 +18,7 @@ NON_CLINIC_CATEGORIES = frozenset({
     "physical fitness program", "gym", "yoga studio", "pilates studio", "hair salon", "barber shop", "nail salon",
     "corporate office", "software company", "marketing agency", "internet marketing service", "pharmacy",
     "federal government office", "government office", "hospital", "medical center", "dentist", "dental clinic",
+    "cosmetic dentist",
     "massage supply store", "medical equipment manufacturer", "beauty products wholesaler", "hairdresser",
     "eyelash salon", "factory equipment supplier", "mental health clinic", "psychotherapist",
     "addiction treatment center", "eating disorder treatment center",
