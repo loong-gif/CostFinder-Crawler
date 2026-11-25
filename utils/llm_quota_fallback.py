@@ -61,11 +61,17 @@ def answering_model(client) -> str:
     return client.answered_model if isinstance(client, QuotaFallbackClient) else str(client.model)
 
 
+def cpa_client(model: str, client_class):
+    """监控主机 CPA 上的模型；client_class 是 OpenAI 兼容客户端（utils.llm_http_clients 引用本模块，由调用方传入）。
+    需要 CPA_API_KEY。"""
+    client = client_class(api_url=f"{CPA_URL}/v1/chat/completions", api_key=os.environ["CPA_API_KEY"].strip(),
+                          model=model)
+    client.session.trust_env = False  # CPA 在监控主机上，本地 HTTP(S)_PROXY 会让它返回 502
+    return client
+
+
 def with_cpa_fallback(primary, client_class):
     """设置了 CPA_API_KEY 时给主客户端加上备用模型；未设置时原样返回。"""
-    api_key = os.getenv("CPA_API_KEY", "").strip()
-    if not api_key:
+    if not os.getenv("CPA_API_KEY", "").strip():
         return primary
-    fallback = client_class(api_url=f"{CPA_URL}/v1/chat/completions", api_key=api_key, model=FALLBACK_MODEL)
-    fallback.session.trust_env = False  # CPA 在监控主机上，本地 HTTP(S)_PROXY 会让它返回 502
-    return QuotaFallbackClient(primary, fallback)
+    return QuotaFallbackClient(primary, cpa_client(FALLBACK_MODEL, client_class))

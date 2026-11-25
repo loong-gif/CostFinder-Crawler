@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol
 
 from utils.llm_http_clients import GeminiNativeClient, OpenAICompatibleClient, parse_json_payload
-from utils.llm_quota_fallback import with_cpa_fallback
+from utils.llm_quota_fallback import cpa_client, with_cpa_fallback
 from utils.offer_scope_filter import filter_service_offers
 from utils.service_category_lookup import resolve_service_category
 
@@ -234,6 +234,9 @@ def build_client_from_env(
     resolved_model = (model or os.getenv("LLM_MODEL", "")).strip()
     resolved_key = (api_key or os.getenv(api_key_env, "")).strip().strip("'\"")
     backend = os.getenv("LLM_BACKEND", "").strip().lower()
+    if backend == "cpa":
+        # 监控主机上的 CPA（OpenAI 兼容接口）直接作为主模型，不再配备用模型
+        return cpa_client(resolved_model, OpenAICompatibleClient)
     use_gemini = backend in {"gemini", "gemini_native"} or (
         not backend and "gemini" in resolved_model.lower()
     )

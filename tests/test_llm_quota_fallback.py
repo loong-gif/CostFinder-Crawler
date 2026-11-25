@@ -93,6 +93,17 @@ def test_fallback_answers_are_cached_under_the_fallback_model(tmp_path):
     assert len(list(tmp_path.iterdir())) == 2
 
 
+def test_cpa_backend_uses_the_cpa_model_as_the_primary_client(monkeypatch):
+    monkeypatch.setenv("LLM_BACKEND", "cpa")
+    monkeypatch.setenv("LLM_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setenv("CPA_API_KEY", "cpa-key")
+    client = build_client_from_env()
+    assert isinstance(client, OpenAICompatibleClient) and not isinstance(client, QuotaFallbackClient)
+    assert (client.model, client.api_url, client.api_key) == ("claude-sonnet-5-5", f"{CPA_URL}/v1/chat/completions",
+                                                               "cpa-key")
+    assert client.session.trust_env is False
+
+
 def test_build_client_wires_claude_sonnet_through_cpa(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash-lite")
     monkeypatch.setenv("LLM_API_KEY", "gemini-key")

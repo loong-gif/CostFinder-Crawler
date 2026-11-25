@@ -35,6 +35,10 @@ BATCH_LIMIT_SECONDS = 40 * 60
 # 同时推进的批次数。主机 12 核、60 GB 内存；每个批次渲染时开 4 个 ego-lite 分片，3 个批次同时渲染即 12 个页面
 MAX_PARALLEL_BATCHES = 3
 REGISTRATION_CLAIM = "registration"
+# 发现批次的页面抽取与 Offer 抽取用 CPA 上的 claude-sonnet-5-5。同一批 Woodland Hills 促销：gemini-2.5-flash-lite
+# 产出 42 条 offer、78 条因原文与页面不符被拒，且有价格与数量错误；claude-sonnet-5-5 产出 58 条、没有一条被拒
+EXTRACTION_COMMANDS = frozenset({"extract-pages", "extract-offers"})
+EXTRACTION_LLM_ENV = {"LLM_BACKEND": "cpa", "LLM_MODEL": "claude-sonnet-5-5"}
 BATCH_KILL_GRACE_SECONDS = 60
 
 
@@ -60,6 +64,8 @@ def command(*args: str, raw: Path | None = None) -> None:
     env = os.environ.copy()
     if raw is not None:
         env["COSTFINDER_RAW_DIR"] = str(raw)
+    if args[0] in EXTRACTION_COMMANDS:
+        env.update(EXTRACTION_LLM_ENV)
     subprocess.run([sys.executable, str(COMMAND), *map(str, args)], cwd=PROJECT_ROOT, env=env, check=True)
 
 
