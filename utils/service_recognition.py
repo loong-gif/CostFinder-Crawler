@@ -11,7 +11,9 @@ from utils.clinic_service_taxonomy import (
 from utils.offer_extraction_llm import _service_dictionary_indexes
 from utils.service_decisions import prefetch, unlisted_service_question, unlisted_services
 
-LLM_BATCH_SIZE = 25
+# 每批一个序号一个必填属性、值为服务名枚举（LlmServiceResolver.schema）：CPA 上的 Claude 结构化输出在 88 个枚举值时
+# 14 项可编译、16 项返回 400 "Schema is too complex for compilation"
+LLM_BATCH_SIZE = 10
 LLM_NONE = "NONE"
 LLM_MULTIPLE = "MULTIPLE"
 
@@ -148,18 +150,14 @@ class LlmServiceResolver:
     def __init__(self, client: StructuredClient, enum_values: list[str]) -> None:
         self.client = client
         self.enum_values = list(enum_values)
-        self.schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["results"],
-            "properties": {"results": {"type": "array", "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["index", "service_name"],
-                "properties": {"index": {"type": "integer"},
-                               "service_name": {"type": "string", "enum": self.enum_values + [LLM_NONE, LLM_MULTIPLE]}},
-            }}},
-        }
+
+    def schema(self, count: int) -> dict[str, Any]:
+        """批内每个序号一个必填属性，值为服务名：结构化输出必须逐项作答。答案数组的长度约束发给 CPA 时会被去掉，
+        备用模型曾对 25 项只答了第 0 项。"""
+        answer = {"type": "string", "enum": self.enum_values + [LLM_NONE, LLM_MULTIPLE]}
+        keys = [str(position) for position in range(count)]
+        return {"type": "object", "additionalProperties": False, "required": keys,
+                "properties": {key: answer for key in keys}}
 
     def resolve(self, requests: list[dict[str, Any]]) -> dict[int, str]:
         answers: dict[int, str] = {}
@@ -172,15 +170,14 @@ class LlmServiceResolver:
                 {"role": "system", "content": (
                     "You map medical-aesthetics promotion items to exactly one service_name from the allowed enum. "
                     f"Answer {LLM_MULTIPLE} when the item bundles several different services, and {LLM_NONE} "
-                    "when no allowed service is clearly identified. Use only the given text.")},
+                    "when no allowed service is clearly identified. Use only the given text. "
+                    "Return an object whose keys are the item indexes and whose values are the service names.")},
                 {"role": "user", "content": json.dumps(batch, ensure_ascii=False)},
             ]
-            payload = self.client.create_json_response(messages, json_schema=self.schema)
-            results = payload["results"]
-            returned = sorted(entry["index"] for entry in results)
-            if returned != sorted(request["index"] for request in batch):
-                raise RuntimeError(f"llm_index_mismatch: expected {[r['index'] for r in batch]}, got {returned}")
+            payload = self.client.create_json_response(messages, json_schema=self.schema(len(batch)))
+            if sorted(payload, key=int) != [str(position) for position in range(len(batch))]:
+                raise RuntimeError(f"llm_index_mismatch: expected 0..{len(batch) - 1}, got {sorted(payload)}")
             # 备用模型（经 CPA）不保证遵守枚举：原样返回，由调用方把枚举外的答案记为未关联
-            for entry in results:
-                answers[ids[entry["index"]]] = entry["service_name"]
+            for position, service_name in payload.items():
+                answers[ids[int(position)]] = service_name
         return answers

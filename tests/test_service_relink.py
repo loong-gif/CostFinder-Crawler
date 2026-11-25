@@ -8,7 +8,7 @@ from scripts import link_services
 from utils import offer_extraction_llm, service_mapping_confirmations
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES
 from utils.data_quality_audit import audit_snapshot
-from utils.service_linking import render_apply
+from utils.service_linking_sql import render_apply
 from utils.state_db import add_record
 
 AT = datetime(2026, 10, 14, 8, tzinfo=timezone.utc)
@@ -26,7 +26,7 @@ class FakeClient:
     def create_json_response(self, messages, *, json_schema=None):
         batch = json.loads(messages[-1]["content"])
         self.asked.extend(entry["item_name"] for entry in batch)
-        return {"results": [{"index": e["index"], "service_name": self.answers[e["item_name"]]} for e in batch]}
+        return {str(e["index"]): self.answers[e["item_name"]] for e in batch}
 
 
 def graph():

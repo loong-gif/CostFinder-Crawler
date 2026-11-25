@@ -3,8 +3,9 @@ import json
 import pytest
 
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES
-from utils.pipeline_db import snapshot_query
-from utils.service_linking import SNAPSHOT_TABLES, build_plan, build_plan_from_rows, dump_plan, render_apply
+from utils.pipeline_db import snapshot_query, validate_do_block
+from utils.service_linking import SNAPSHOT_TABLES, build_plan, build_plan_from_rows, dump_plan
+from utils.service_linking_sql import render_apply
 from utils.service_recognition import LlmServiceResolver, item_unit_type, recognize_deterministic, scan_services
 
 ENUMS = list(SERVICE_NAME_ENUM_VALUES)
@@ -44,8 +45,7 @@ class FakeClient:
         """按 item 名称回答，index 原样取自请求。"""
         self.calls += 1
         self.batches = getattr(self, "batches", []) + [json.loads(messages[-1]["content"])]
-        return {"results": [{"index": e["index"], "service_name": self.answers[e["item_name"]]}
-                            for e in self.batches[-1]]}
+        return {str(e["index"]): self.answers[e["item_name"]] for e in self.batches[-1]}
 
 
 def test_deterministic_recognition_from_item_name_and_alias():
@@ -196,6 +196,16 @@ def test_apply_sql_creates_service_and_links_item():
     assert text.index("returning service_id into v_service") < text.index("update public.promo_offer_items")
     # is_offer_extracted 由数据库触发器派生，关联服务不写来源行
     assert "clinic_promotions" not in text and "is_offer_extracted" not in text
+
+
+def test_apply_sql_with_links_and_unlinks_is_valid_plpgsql():
+    # 关联与置空都先检查是否与另一条有效 offer 完全重复（保留最小 ID），整个 DO 块必须能被 PostgreSQL 解析
+    frozen = {"services_to_create": [], "items": [
+        {"offer_item_id": 1, "action": "link", "service_id": 100, "current_service_id": None},
+        {"offer_item_id": 2, "action": "unlink", "service_id": None, "current_service_id": 200}]}
+    text = sql_for(frozen)
+    validate_do_block(text)
+    assert text.count("v_deactivated := v_deactivated || greatest(v_offer, v_duplicate);") == 2
 
 
 def test_apply_sql_links_existing_service_without_creating():

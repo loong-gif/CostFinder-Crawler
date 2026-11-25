@@ -15,7 +15,8 @@ from utils.offer_extraction_llm import build_client_from_env
 from utils.pipeline_db import load_snapshot, write_text
 from utils.pipeline_run import PROJECT_ROOT
 from utils.service_mapping_confirmations import record_confirmations
-from utils.service_linking import SNAPSHOT_TABLES, build_plan, dump_plan, render_apply, snapshot_tables
+from utils.service_linking import SNAPSHOT_TABLES, build_plan, dump_plan, snapshot_tables
+from utils.service_linking_sql import render_apply
 from utils.state_db import latest_record
 
 OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "link_services"
