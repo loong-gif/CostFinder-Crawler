@@ -288,7 +288,9 @@ def main() -> int:
                                 configured_urls=monitored_urls)
         stages.mark("events")
         report["monitors"] = reports
-        report["firecrawl"] = {**firecrawl, **summary(root, MONITORED)}
+        # 只有本轮读取了 Firecrawl 检查才报告监控数字；小时重试等不读取检查的运行不带上沿用的累计状态
+        if firecrawl:
+            report["firecrawl"] = {**firecrawl, **summary(root, MONITORED)}
         report["expiry_checks_enqueued"] = expiry_checks
         report["quality_checks_enqueued"] = quality_checks
         report["scrape_failed_pages"] = sum(row["error"] for row in reports)

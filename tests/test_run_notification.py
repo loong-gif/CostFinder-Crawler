@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import json
 
+from firecrawl_monitor_api_support import MonitorApi
+from monitor_health_support import monitor_services  # noqa: F401
+from test_monitor_price_retry import setup_event
 from scripts import notify_monitor_run
+from scripts import run_monitor_price_sync as runner
+from utils import firecrawl_monitor
+from utils.monitor_changes import load, sync
+from utils.monitor_price_store import atomic_json, read_json
 from utils.run_notification import report_message
 from utils.state_db import add_record
 
@@ -76,6 +83,35 @@ def test_crash_without_a_fresh_report_sends_the_log_tail(tmp_path):
     stale = {**REPORT, "generated_at": "2026-11-06T09:00:00+00:00"}
     out = run(tmp_path, run_type="full_monitor", exit_code=1, report=stale)
     assert "运行异常终止，退出码 1" in out and "KeyError: 'x'" in out
+
+
+def test_only_the_run_that_reads_firecrawl_checks_reports_firecrawl_numbers(tmp_path, monkeypatch, monitor_services):
+    # 每日监控读取 Firecrawl 检查并报告；小时重试不读取检查，通知里不出现沿用的累计数字
+    api = MonitorApi()
+    monkeypatch.setattr(firecrawl_monitor, "FIRECRAWL_URL", api.url)
+    url = "https://a.test/specials"
+    snapshot = {"promotions": [{"promotion_id": 1, "business_id": 1, "source_url": url, "is_active": True}],
+                "memberships": [], "offers": [], "items": [], "services": [], "confirmations": [], "audit": [],
+                "businesses": [{"business_id": 1, "website": "a.test"}], "service_names": ["Botox", "Others"]}
+    monkeypatch.setattr(runner, "database_snapshot", lambda: snapshot)
+    sync(tmp_path, {"daily_01": ("promotion", [url])}, prefixes=("daily",))
+    api.add_check(load(tmp_path)["buckets"]["daily_01"]["monitor_id"], "2026-11-24 06:01:00+00",
+                  [{"url": url, "status": "error"}])
+    monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path)])
+    runner.main()
+    daily = notify_monitor_run.notice(tmp_path, "full_monitor", STARTED, 0, [])
+    assert "Firecrawl 监控：1 页，本轮读取检查 1 次，有变化 0，判定与促销或会员有关 0，抓不到 1" in daily
+    setup_event(tmp_path)
+    event = read_json(tmp_path / "events/1.json")
+    atomic_json(tmp_path / "events/1.json", {**event, "status": "retryable"})
+    monkeypatch.setattr(runner, "prepare_event", lambda path, *a: {"status": "ready", "operations": [], "review": []})
+    monkeypatch.setattr(runner, "render_pending", lambda *a: {"status": "pending_sql", "sql_path": "x.sql"})
+    monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--retry-transient-only"])
+    runner.main()
+    retry = notify_monitor_run.notice(tmp_path, "failure_retry", STARTED, 0, [])
+    assert "【CostFinder 失败重试】" in retry and "处理 1 个" in retry
+    assert "Firecrawl" not in retry
+    api.server.shutdown()
 
 
 def test_idle_hourly_retry_sends_nothing_and_a_busy_one_is_reported(tmp_path):
