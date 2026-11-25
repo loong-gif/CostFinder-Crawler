@@ -1,0 +1,44 @@
+# 定时任务失败交给 Claude 处理
+
+本机 launchd 每 5 分钟运行 `promo_pipeline.py failure-dispatch`（`scripts/failure_dispatch.py`，判定规则在
+`utils/run_failure_dispatch.py`）。它经 ssh 读取监控主机 `state/costfinder.db` 的 `runs`，把异常退出的定时任务交给
+本机的 Claude Code 处理。
+
+## 什么算失败
+
+- 只看 `utils/run_deadline.TASK_TIMEOUT_MINUTES` 里的定时任务，一次性命令由启动它的人查看结果。
+- 退出码不在正常范围：`full_monitor`、`failure_retry` 的 0 与 2（2 表示有抓取失败或待重试来源，运行完整结束，
+  见飞书运行通知），其他任务只有 0。超时（124）、被信号结束（-15）都算失败。
+- 没有结束记录、开始后超过任务上限 + Windows 余量（10 分钟）+ 5 分钟的运行：`run-task` 自身被结束。
+- 只看最近 24 小时内开始的运行；安装前的历史失败不分派。
+
+## 分组与去重
+
+- 失败特征：超时为 `run_task_timeout`，未结束为 `run_unfinished`；其他失败取退出码加失败行第一个冒号前的部分。
+  失败行是输出末尾最后一个 traceback 的异常行，没有 traceback 时取最后一行非空内容；数字替换为 N。
+- 每轮每个任务最多开一次 Claude 会话，带上该任务全部新失败运行，每种失败特征附最近一次运行的输出末尾 60 行。
+- 同一任务的同一失败特征 24 小时内只交给 Claude 一次；之后的同类失败记为重复，不开会话。
+- 分派记录写回监控主机 `records`（`kind = 'failure_dispatch'`，`subject` 为任务名）：`task`、`signatures`、`runs`，
+  开会话的带 `workspace`、`bookmark`、`session_id`，重复的带 `repeat_of`（那次会话的记录 id）。每个运行只分派一次。
+  记录在启动会话之前写入：会话中途本机关机或进程被结束，这组运行也不会被再次分派。
+
+## 一次会话
+
+1. 在主仓库的 main 上建立 jj 工作区 `output/failure_dispatch/run-<最新运行 id>`（工作区名 `failure-run-<id>`）。
+2. 写分派记录，发飞书「已交给 Claude 处理」，带工作区与 `claude --resume <会话 id>`。
+3. 在工作区运行 `claude -p --permission-mode bypassPermissions --output-format json --session-id <id>`，最长 2 小时。
+   说明里要求：找根本原因；代码原因就修改、补测试、跑测试，用 jj 提交并把书签 `failure/run-<id>` 指到提交；
+   外部原因给出证据不改代码；main 上已有未部署的修复就指出提交。不推送、不部署、不写生产数据库，交给用户审阅。
+4. 会话的最后一条回复（原因、处理、测试、书签、需要用户决定）原样发到飞书。超过 2 小时即结束会话并发通知。
+
+同一时间只有一个分派在运行（`output/failure_dispatch/.lock`），会话进行中的轮次直接退出，下一轮再看。
+
+## 命令
+
+```bash
+.venv/bin/python scripts/promo_pipeline.py failure-dispatch --dry-run          # 只打印分组与交给 Claude 的说明
+.venv/bin/python scripts/promo_pipeline.py failure-dispatch --show-run 1539    # 打印一次运行与它的全部输出
+.venv/bin/python scripts/promo_pipeline.py failure-dispatch --install-schedule # 安装并加载 launchd 定时任务
+```
+
+launchd 配置在 `config/launchd/com.costfinder.failure-dispatch.plist`，输出写入 `output/launchd/failure_dispatch.log`。

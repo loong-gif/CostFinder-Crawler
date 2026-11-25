@@ -7,7 +7,7 @@
 | --- | --- |
 | `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`services`）、命令、起止时间、退出码；永久保留 |
 | `run_output` | 运行输出逐行（标准输出与标准错误合并），保留 90 天 |
-| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`firecrawl_change`（`subject` 为页面地址，Firecrawl 判定的有意义变化）、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention` |
+| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`firecrawl_change`（`subject` 为页面地址，Firecrawl 判定的有意义变化）、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention`、`failure_dispatch`（`subject` 为任务名，失败运行交给 Claude 处理的记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)） |
 | `documents` | 监控的记录，键为相对状态目录的路径（`utils/state_docs.locate`）：`events/<ID>.json`（事件与状态）、`evidence/<ID>.json`（每次抓取的原始响应、原文与可见性证据）、`failed_evidence/<ID>.json`、`sync/<事件ID>/*.json`（冻结计划、提取、OCR、可见性门禁、图片双读，`browser.json` 除外）、`data_quality/captures/<目录>/*.json`、`scheduled_discovery/<批次>/state.json` |
 
 命令自己的 `--state-dir` 不同时，`runs`、`run_output` 与 `records` 仍写入启动它的那次运行所在的库
@@ -38,7 +38,8 @@ with transaction(Path('state')) as db:
 1. **整个任务**：`run-task` 按 `utils/run_deadline.py` 的 `TASK_TIMEOUT_MINUTES` 限制运行时间，上限不超过 120 分钟；
    表里没有的一次性命令必须带 `--timeout-minutes`（不超过 120），否则不运行。命令在独立会话中运行，超时后写入一行
    `run_task_timeout: ...`，会话里的全部进程（包括各单项自己的进程组）先收 SIGTERM，60 秒后 SIGKILL，退出码记为 124。
-   超时一律发飞书通知，不带 `--notify` 的任务也发。命令正常结束后，会话里留下的进程同样被结束，释放它们持有的锁、端口与浏览器空间。
+   超时一律发飞书通知，不带 `--notify` 的任务也发；本机的失败分派把它与其他异常退出交给 Claude 处理
+   （[`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）。命令正常结束后，会话里留下的进程同样被结束，释放它们持有的锁、端口与浏览器空间。
 2. **剩余时间**：`run-task` 把截止时间放进环境变量 `COSTFINDER_RUN_DEADLINE`，比强制结束早上限的 10%（最多 5 分钟），
    留给任务写报告与生成 SQL。任务内部的循环在每项开始前比较剩余时间与这一项的预估用时，不够就不再开始新项：
    - monitor 的事件：预估为该页面上一次实际处理的用时，没有记录时取 120 秒；没开始的事件记为 retryable，

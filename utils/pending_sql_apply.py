@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
-import shutil
 import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,7 +17,6 @@ from utils.batch_gate_checks import OUTPUT_STATE_DIR, RETAINED_FILE, write_gate_
 from utils.monitor_host import BASE, HOST, mark_applied_remote, mark_rejected_remote, pull_pending
 from utils.monitor_price_store import read_json
 from utils.pending_sql import list_pending, mark_applied, mark_rejected
-from utils.pipeline_run import PROJECT_ROOT
 
 SUPABASE_MCP_URL = "https://mcp.supabase.com/mcp?project_ref=kdlpkjzcnbkjcvwsvlwn&features=database"
 KEYCHAIN_SERVICE = "costfinder-supabase-write"
@@ -139,24 +136,6 @@ def reject_pulled(path: Path, error: str, root: Path, *, base: str = BASE, host:
     """先在监控主机上移入 rejected/（已移入则不变），再移动本地文件；两侧都保存错误原文。"""
     mark_rejected_remote(Path(path).relative_to(root).as_posix(), error, base=base, host=host)
     mark_rejected(path, error)
-
-
-def install_plist(agents_dir: Path = Path.home() / "Library" / "LaunchAgents") -> Path:
-    """把仓库里的 launchd 配置复制到 LaunchAgents，并建立日志目录（launchd 不创建日志的父目录）。"""
-    source = PROJECT_ROOT / "config" / "launchd" / f"{LAUNCHD_LABEL}.plist"
-    (PROJECT_ROOT / "output" / "launchd").mkdir(parents=True, exist_ok=True)
-    target = Path(agents_dir) / source.name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
-    return target
-
-
-def load_agent(path: Path) -> None:
-    """重新加载定时任务：已加载时先卸载，再从 path 加载。"""
-    domain = f"gui/{os.getuid()}"
-    if subprocess.run(["launchctl", "print", f"{domain}/{LAUNCHD_LABEL}"], capture_output=True).returncode == 0:
-        subprocess.run(["launchctl", "bootout", f"{domain}/{LAUNCHD_LABEL}"], check=True)
-    subprocess.run(["launchctl", "bootstrap", domain, str(path)], check=True)
 
 
 async def apply_pulled(local_dir: Path, client: Client, *, base: str = BASE, host: str = HOST) -> dict:

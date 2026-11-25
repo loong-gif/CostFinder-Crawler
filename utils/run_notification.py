@@ -19,7 +19,7 @@ MAX_HUMAN_LISTED = 2
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
-def _local(value: str) -> str:
+def pacific_time(value: str) -> str:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PT")
 
 
@@ -35,7 +35,7 @@ def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int
     enqueued = sum(row.get("meaningful_events", 0) for row in monitors)
     minutes = (datetime.fromisoformat(report["generated_at"]) - datetime.fromisoformat(started_at)).total_seconds() / 60
     counts = report.get("source_status_counts", {})
-    lines = [f"【CostFinder {RUN_NAMES.get(report.get('run_type'), report.get('run_type'))}】{_local(started_at)}，"
+    lines = [f"【CostFinder {RUN_NAMES.get(report.get('run_type'), report.get('run_type'))}】{pacific_time(started_at)}，"
              f"用时 {minutes:.0f} 分钟，退出码 {exit_code}"]
     firecrawl = report.get("firecrawl")
     if firecrawl:
@@ -106,7 +106,7 @@ def final_rejection_lines(report: Mapping[str, Any]) -> list[str]:
 
 
 def crash_message(*, run_type: str, started_at: str, exit_code: int, log_tail: Sequence[str]) -> str:
-    lines = [f"【CostFinder {RUN_NAMES.get(run_type, run_type)}】{_local(started_at)} 运行异常终止，退出码 {exit_code}，"
+    lines = [f"【CostFinder {RUN_NAMES.get(run_type, run_type)}】{pacific_time(started_at)} 运行异常终止，退出码 {exit_code}，"
              "本轮没有生成运行报告。", "日志末尾："]
     return "\n".join(lines + list(log_tail))
 

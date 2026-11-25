@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from utils.run_deadline import TIMEOUT_EXIT  # noqa: E402
+from utils.run_deadline import MONITOR_PARTIAL_EXIT, TIMEOUT_EXIT  # noqa: E402
 from utils.run_notification import crash_message, report_message, run_has_work, send_text  # noqa: E402
 from utils.run_records import output_tail, run_row  # noqa: E402
 from utils.state_db import latest_record  # noqa: E402
@@ -33,7 +33,7 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
         return None if exit_code == 0 else crash_message(run_type=run_type, started_at=started_at,
                                                          exit_code=exit_code, log_tail=log_tail)
     report = latest_record(state_dir, "monitor_report", run_type) or {}
-    fresh = (exit_code in (0, 2) and report.get("run_type") == run_type
+    fresh = (exit_code in (0, MONITOR_PARTIAL_EXIT) and report.get("run_type") == run_type
              and datetime.fromisoformat(report["generated_at"]) >= datetime.fromisoformat(started_at))
     if not fresh:
         return crash_message(run_type=run_type, started_at=started_at, exit_code=exit_code, log_tail=log_tail)

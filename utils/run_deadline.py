@@ -16,6 +16,8 @@ DEADLINE_ENV = "COSTFINDER_RUN_DEADLINE"
 LOCK_POLL_SECONDS = 2.0
 # 超时结束的运行记录的退出码
 TIMEOUT_EXIT = 124
+# 每日监控与小时重试有抓取失败或待重试来源时的退出码：运行完整结束，结果见运行报告与飞书通知
+MONITOR_PARTIAL_EXIT = 2
 # 每个定时任务的运行上限（分钟），依据 docs/monitor_run_records.md「运行上限」中的实测时长；None 为常驻服务。
 # Windows 任务计划的时间上限比它多 WINDOWS_LIMIT_MARGIN_MINUTES（utils/monitor_host_tasks.py）
 TASK_TIMEOUT_MINUTES = {

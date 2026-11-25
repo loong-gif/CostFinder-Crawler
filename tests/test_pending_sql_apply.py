@@ -17,7 +17,7 @@ from mcp import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from utils import monitor_host
+from utils import launchd_agents, monitor_host
 from utils import pending_sql_apply as apply
 from utils.monitor_pending_sql import settle
 from utils.pending_sql import write_pending
@@ -381,7 +381,7 @@ def test_launchd_agent_runs_the_apply_every_5_minutes_with_logs_in_the_repositor
 
 def test_install_copies_the_repository_plist_and_creates_the_log_directory(tmp_path):
     source = ROOT / "config" / "launchd" / f"{apply.LAUNCHD_LABEL}.plist"
-    installed = apply.install_plist(tmp_path / "LaunchAgents")
+    installed = launchd_agents.install_plist(apply.LAUNCHD_LABEL, tmp_path / "LaunchAgents")
     assert installed == tmp_path / "LaunchAgents" / source.name
     assert installed.read_bytes() == source.read_bytes()
     assert (ROOT / "output" / "launchd").is_dir()

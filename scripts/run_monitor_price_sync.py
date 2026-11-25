@@ -27,6 +27,7 @@ from utils.monitor_queue import BUCKET_PREFIX, build_config, config_urls
 from utils.monitor_changes import collect, pending, summary, sync
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_run_args import parse_args
+from utils.run_deadline import MONITOR_PARTIAL_EXIT
 from utils.run_stages import Stages, event_steps, timed
 from utils.monitor_review_policy import (
     content_digest, event_status, failure_item, needs_review, rejection_repeated,
@@ -269,7 +270,7 @@ def main() -> int:
                    or any(needs_review(item) for item in row.get("review", []))], subject=report["run_type"])
         print(json.dumps({"report_record":report_id,
                           "selected_events":report["selected_events"], "protection_count":report["protection_count"]}))
-    return 2 if any(row["error"] for row in reports) or any(row["status"] == "retryable" for row in report["sources"]) else 0
+    return MONITOR_PARTIAL_EXIT if any(row["error"] for row in reports) or any(row["status"] == "retryable" for row in report["sources"]) else 0
 
 
 if __name__ == "__main__":

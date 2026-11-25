@@ -11,7 +11,8 @@ from pathlib import Path
 
 from utils.monitor_host import BASE, HOST, mark_applied_remote, pull_pending
 from utils.pending_sql import list_pending, mark_applied
-from utils.pending_sql_apply import apply_pulled, install_plist, keychain_token, load_agent, supabase_session
+from utils.launchd_agents import install_plist, load_agent
+from utils.pending_sql_apply import LAUNCHD_LABEL, apply_pulled, keychain_token, supabase_session
 from utils.pipeline_run import PROJECT_ROOT
 
 PULL_DIR = PROJECT_ROOT / "output" / "self_hosted_monitor_state" / "pending_sql"
@@ -55,8 +56,8 @@ def main() -> int:
     directories = args.dir or list(DEFAULT_DIRS)
     pulled_dir = directories[0].resolve()
     if args.install_schedule:
-        path = install_plist()
-        load_agent(path)
+        path = install_plist(LAUNCHD_LABEL)
+        load_agent(LAUNCHD_LABEL, path)
         print(f"loaded {path}")
         return 0
     if args.apply:
