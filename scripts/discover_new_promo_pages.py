@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -36,6 +37,15 @@ from utils.page_discovery_run import (  # noqa: E402
     merge_results,
     select_discovery_businesses,
 )
+
+
+def _write(out: Path, summary: Dict[str, Any] | None, results: List[Dict[str, Any]]) -> None:
+    """整体换入：被结束的进程不会留下写了一半的文件。summary 为 None 表示运行尚未结束。"""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staging = out.with_suffix(".json.new")
+    staging.write_text(json.dumps({"generated_at": datetime.now(timezone.utc).isoformat(), "summary": summary,
+                                   "businesses": results}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(staging, out)
 
 
 def summarize(results: List[Dict[str, Any]], args: argparse.Namespace, retried: Dict[str, int], elapsed: float
@@ -135,9 +145,21 @@ def main() -> int:
     known = known_urls(snapshot)
 
     started = time.monotonic()
+    kept = {r["business_id"]: r for r in earlier}
+    kept_lock = threading.Lock()
+
+    def discover_and_keep(business: Dict[str, Any]) -> Dict[str, Any]:
+        result = discover_business(fc, business, known, args)
+        # 每家商家完成即写入：定时发现的批次一次推进有时限，超时被结束后再次运行跳过已完成的商家
+        if finished(result):
+            with kept_lock:
+                kept[result["business_id"]] = result
+                _write(out, None, merge_results([], list(kept.values())))
+        return result
+
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         def run_round(group: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-            return discover_per_site(group, lambda b: discover_business(fc, b, known, args), pool.map)
+            return discover_per_site(group, discover_and_keep, pool.map)
 
         def reset_search() -> None:
             args.search_health = SearchHealth()
@@ -147,9 +169,7 @@ def main() -> int:
         retried = retry_failed_pages(results, lambda url, record: retry_one(fc, url, record), workers=args.workers)
 
     summary = summarize(results, args, retried, time.monotonic() - started)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"generated_at": datetime.now(timezone.utc).isoformat(), "summary": summary,
-                               "businesses": results}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write(out, summary, results)
     print(json.dumps(summary))
     print(f"wrote {out}")
     return 0
