@@ -221,13 +221,14 @@ def run_batch(batch: Path) -> str:
                 return "waiting"
         elif stage == "finish":
             pending = unresolved(batch, state)
-            # 上一轮重试后待处理的网址完全没变（例如 404 的页面）：再跑一轮只会重抽全部页面，结束批次并留下这些网址
-            if pending == state.get("unresolved"):
-                state["stage"] = "done"
-            else:
-                state["stage"] = next((stage for stage, key in RETRY_STAGES if pending[key]), "done")
+            # 每个商家与网址只重试一次：重试后仍待处理（例如 404 的页面），或时有时无（某轮抓不到、下一轮又抓到）的，
+            # 再跑一轮只会重抽全部页面，结束批次并留下这些网址。按整组比较时，时有时无的网址让批次一直循环
+            retried = state.get("retried", state.get("unresolved", {}))
+            fresh = {key: [item for item in items if item not in retried.get(key, [])] for key, items in pending.items()}
+            state["stage"] = next((stage for stage, key in RETRY_STAGES if fresh[key]), "done")
             state["unresolved"] = pending
             if state["stage"] != "done":
+                state["retried"] = {key: sorted(set(retried.get(key, [])) | set(fresh[key]), key=str) for key in pending}
                 state["cycle"] = state.get("cycle", 0) + 1
             save(batch, state)
             if state["stage"] != "done":

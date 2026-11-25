@@ -116,6 +116,29 @@ def test_batch_retries_unresolved_pages_only_while_the_retry_changes_something(t
     assert json.loads((tmp_path / "state.json").read_text())["unresolved"]["scrape_failed"] == [gone["url"]]
 
 
+def test_urls_that_come_and_go_between_rounds_are_retried_once(tmp_path: Path):
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    a = {"url": "https://a.example/botox-day", "status": "scrape_failed", "error": "timeout"}
+    b = {"url": "https://a.example/juvederm-day", "status": "scrape_failed", "error": "timeout"}
+
+    def finish(failed_pages: list) -> str:
+        (pages / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0}, "businesses": [
+            {"business_id": 1, "error": None, "search_status": "ok", "pages": failed_pages}]}))
+        state = json.loads((tmp_path / "state.json").read_text())
+        (tmp_path / "state.json").write_text(json.dumps({**state, "stage": "finish"}))
+        run_batch(tmp_path)
+        return json.loads((tmp_path / "state.json").read_text())["stage"]
+
+    (tmp_path / "state.json").write_text(json.dumps({"stage": "finish", "business_ids": [1]}))
+    (pages / "decisions.json").write_text(json.dumps({"decisions": []}))
+    assert finish([a]) == "discover"
+    # 新出现的网址重试一次；之前重试过的网址又出现时不再重试
+    assert finish([b]) == "discover"
+    assert finish([a]) == "done"
+    assert json.loads((tmp_path / "state.json").read_text())["cycle"] == 2
+
+
 def test_sql_recovery_across_processes(tmp_path: Path):
     sql = tmp_path / "apply.sql"
     sql.write_text("DO $$ BEGIN NULL; END $$;")
