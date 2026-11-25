@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
+from config.discovery_filters import is_non_clinic_category
 from utils.area_discovery import in_area
 from utils.discovery_search import SearchHealth
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
@@ -18,12 +19,6 @@ DEFAULT_QUERY_TEMPLATES = ("botox price", "botox specials", "botox promotion")
 
 class SearchUnavailable(RuntimeError):
     pass
-# Google Maps 类别明显不是医美诊所的地点：同域名的命中不算诊所（例如普拉提馆、理发店、公司总部）
-NON_CLINIC_CATEGORIES = frozenset({
-    "physical fitness program", "gym", "yoga studio", "pilates studio", "hair salon", "barber shop", "nail salon",
-    "corporate office", "software company", "marketing agency", "internet marketing service", "pharmacy",
-    "federal government office", "government office", "hospital", "medical center", "dentist", "dental clinic",
-})
 
 
 def expand_queries(templates: Iterable[str], areas: Iterable[str]) -> list[str]:
@@ -92,8 +87,7 @@ def match_hits(hits: list[Mapping[str, str]], places: list[Mapping[str, Any]],
     wanted = {city.casefold() for city in cities}
     places_by_root: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for place in places:
-        if (str(place.get("website") or "").strip()
-                and str(place.get("category") or "").casefold() not in NON_CLINIC_CATEGORIES):
+        if str(place.get("website") or "").strip() and not is_non_clinic_category(place.get("category")):
             places_by_root[site_root(str(place["website"]))].append(place)
     hits_by_root: dict[str, list[Mapping[str, str]]] = defaultdict(list)
     for hit in hits:

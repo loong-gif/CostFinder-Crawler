@@ -25,7 +25,7 @@
 
 - 抓取服务：google-maps-scraper，运行在监控主机 8081 端口。
 - 过滤线（`config/discovery_filters.py`）：`review_count >= 50`、`score >= 4.0`、必须有官网。首次发现即达标直接登记；低于线后上升的需连续两次达标。现有低于线的商家只标记不删除。
-- 登记动作（insert / promote / link / refresh）按 `google_place_id` 判重，重复执行不会重复登记。同一网站对应多家商家时按街道地址匹配，并要求城市一致；仍无法判定的地点下一轮重新判定。目录站、普拉提馆、理发店等按地点类别排除。
+- 登记动作（insert / promote / link / refresh）按 `google_place_id` 判重，重复执行不会重复登记。同一网站对应多家商家时按街道地址匹配，并要求城市一致；仍无法判定的地点下一轮重新判定。登记与主题搜索都按 `config/discovery_filters.py` 中的 Google Maps 类别精确词典（`NON_CLINIC_CATEGORIES`）排除非诊所地点，多个类别以第一个类别为准；已有商家遇到该类别只标记不删除。
 - 城市调度：已覆盖城市按商家数量每 14 至 60 天重新发现一次；新城市每周最多选一个，试点达标商家不少于 15 家才转为活跃城市。
 - 主题搜索批次（`scheduled-discovery topic`）：先在 Google Maps 发现城市地点，再运行主题搜索，只登记搜索命中网站的诊所，不设评论数门槛。
 - 坐标区域批次（`scheduled-discovery area`）：按中心坐标与半径在区域内铺一组 Google Maps 搜索中心点，按地点坐标与中心的距离截掉半径以外的地点，按过滤线登记；主题批次给出 `--center` 时同样按距离匹配（`docs/crawl_scheduling.md`）。

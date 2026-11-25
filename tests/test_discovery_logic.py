@@ -42,6 +42,20 @@ def test_existing_business_refreshed_and_never_dropped() -> None:
     assert not actions["insert"] and not actions["promote"]
 
 
+def test_non_clinic_category_is_not_inserted() -> None:
+    places = [_place("S1", 120, category="Massage supply store"), _place("M1", 120, category="Medical spa"),
+              _place("H1", 120, category="Hair salon, Beauty salon")]
+    _, actions = classify_places(places, {}, {}, NOW)
+    assert [a["google_place_id"] for a in actions["insert"]] == ["M1"]
+
+
+def test_existing_master_with_non_clinic_category_is_flagged_not_removed() -> None:
+    master = {"p5": {"business_id": 9, "review_count": 100, "score": 4.5}}
+    _, actions = classify_places([_place("p5", 120, category="Dentist")], master, {}, NOW)
+    assert actions["flag_below"] == [{"business_id": 9, "google_place_id": "p5"}]
+    assert not actions["insert"] and not actions["promote"]
+
+
 def _master(business_id, name, city, website, place_id=None):
     return {"business_id": business_id, "name": name, "city": city, "website": website, "google_place_id": place_id}
 
