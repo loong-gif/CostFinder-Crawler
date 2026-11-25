@@ -33,7 +33,9 @@ valid, including wording like "valid through/until <date>", "before <date>", "en
 <date>" or booking windows "<date>-<date>", return that stated date as
 campaign_end_date exactly as written, without computing the day before. When several
 windows are stated, return the latest stated end date and the earliest stated start
-date. Never infer a date: use null when no campaign date is written.
+date. When a window states only months with a year ("Available March - May 2024"),
+return the first day of the start month and the last day of the end month. Never
+infer a date: use null when no campaign date is written.
 Each promotion must be one complete offer card: retain its name, price, original
 price, discount, quantity, eligibility and restrictions together. Exclude ordinary
 price lists, membership plans, articles, navigation and checkout UI. Never borrow
@@ -183,7 +185,15 @@ def _date_is_supported_by_evidence(value: Optional[str], evidence: str) -> bool:
         rf"(?<![a-z]){months} {day_ordinal} ?- ?{other_day}{year}",
         rf"(?<![a-z]){months} {other_day} ?- ?{day_ordinal}{year}",
     ]
-    return any(re.search(pattern, normalized_evidence) for pattern in short_year_patterns + range_patterns)
+    # 只写月份与年份（「May 2024」「March – May 2024」）：月末是结束日，月初是开始日
+    any_month = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+    month_patterns = []
+    if parsed.day == calendar.monthrange(parsed.year, parsed.month)[1]:
+        month_patterns.append(rf"(?<![a-z]){months}{year}")
+    if parsed.day == 1:
+        month_patterns += [rf"(?<![a-z]){months}{year}", rf"(?<![a-z]){months} ?- ?{any_month}{year}"]
+    return any(re.search(pattern, normalized_evidence)
+               for pattern in short_year_patterns + range_patterns + month_patterns)
 
 def _validated_schema_date(value: Any, field_name: str) -> Optional[str]:
     if value is None:

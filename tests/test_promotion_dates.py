@@ -29,6 +29,16 @@ def test_written_out_date_after_before_is_supported() -> None:
     assert _date_is_supported_by_evidence("2026-07-01", evidence)
 
 
+def test_a_month_and_year_window_supports_its_first_and_last_day() -> None:
+    evidence = "Upgrade your prebooked service to the seasonal for only $20\nAvailable March – May 2024"
+
+    assert _date_is_supported_by_evidence("2024-05-31", evidence)
+    assert _date_is_supported_by_evidence("2024-03-01", evidence)
+    assert not _date_is_supported_by_evidence("2024-05-30", evidence)
+    assert not _date_is_supported_by_evidence("2024-03-31", evidence)
+    assert not _date_is_supported_by_evidence("2025-05-31", evidence)
+
+
 def test_date_absent_from_the_text_is_rejected() -> None:
     assert not _date_is_supported_by_evidence("2026-12-31", "Valid Nov 1–30, 2026")
     assert _date_is_supported_by_evidence(None, "no dates here")
