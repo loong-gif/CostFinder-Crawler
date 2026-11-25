@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import socket
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping
@@ -225,17 +226,32 @@ def deep_verdict(claims: List[Mapping[str, Any]], visible_texts: Iterable[str], 
 RASTER_CONTENT_TYPES = ("application/octet-stream", "binary/octet-stream")
 
 
-def _get_image(url: str) -> requests.Response:
-    """下载图片；连接故障与 5xx 按递增间隔重试，重试用尽时连接故障终止命令，HTTP 错误状态交给调用方判定。"""
-    for attempt in range(1, MAX_ATTEMPTS):
+def _host_not_found(error: BaseException | None) -> bool:
+    """DNS 答复域名不存在（EAI_NONAME，例如页面把图片写成 example.comwp-content）；临时解析失败（EAI_AGAIN）不算。"""
+    while error is not None:
+        if isinstance(error, socket.gaierror) and error.errno == socket.EAI_NONAME:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def _get_image(url: str) -> requests.Response | None:
+    """下载图片；连接故障与 5xx 按递增间隔重试，重试用尽时连接故障终止命令，HTTP 错误状态交给调用方判定。
+    图片域名不存在时返回 None：访问者的浏览器同样加载不到。"""
+    attempt = 1
+    while True:
         try:
             response = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"}, proxies=clinic_proxies(url))
-            if response.status_code < 500:
+        except (requests.ConnectionError, requests.Timeout) as error:
+            if _host_not_found(error):
+                return None
+            if attempt == MAX_ATTEMPTS:
+                raise
+        else:
+            if response.status_code < 500 or attempt == MAX_ATTEMPTS:
                 return response
-        except (requests.ConnectionError, requests.Timeout):
-            pass
         time.sleep(5 * attempt)
-    return requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"}, proxies=clinic_proxies(url))
+        attempt += 1
 
 
 def ocr_image(url: str, image_dir: Path) -> Dict[str, str]:
@@ -244,6 +260,8 @@ def ocr_image(url: str, image_dir: Path) -> Dict[str, str]:
     target = image_dir / (hashlib.sha1(url.encode()).hexdigest()[:16] + ".png")
     if not target.exists():
         response = _get_image(url)
+        if response is None:
+            return {"url": url, "unavailable": "host_not_found"}
         if response.status_code >= 400:
             return {"url": url, "unavailable": f"http_{response.status_code}"}
         content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()

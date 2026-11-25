@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -81,6 +82,13 @@ def test_images_visitors_cannot_load_or_that_are_not_raster_are_not_read_and_oth
                                                                  "unavailable": "not_raster_image:image/svg+xml"}
         assert ocr_image(f"{images.url}/promo.gif", tmp_path) == {"url": f"{images.url}/promo.gif",
                                                                   "text": "Botox $10/unit"}
+        # 页面把图片地址写错成不存在的域名（真实页面 ivemedicalspa.com 的 src 漏了斜杠）：DNS 答复不存在，记为加载不到
+        # 监控主机（Linux）直连，不设 HTTP(S)_PROXY；macOS 的系统代理会替请求解析域名，答复变成连接错误
+        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(requests.utils, "getproxies", urllib.request.getproxies_environment)
+        broken = "https://ivemedicalspa.comwp-content.invalid/uploads/2023/10/about-us-cover.jpg"
+        assert ocr_image(broken, tmp_path) == {"url": broken, "unavailable": "host_not_found"}
         # GIF 转成 PNG 再交给 OCR 服务（服务只解码常见位图格式）
         assert Image.open(io.BytesIO(ocr.received[-1][1])).format == "PNG"
     finally:
