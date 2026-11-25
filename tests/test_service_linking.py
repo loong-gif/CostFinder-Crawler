@@ -206,6 +206,9 @@ def test_apply_sql_with_links_and_unlinks_is_valid_plpgsql():
     text = sql_for(frozen)
     validate_do_block(text)
     assert text.count("v_deactivated := v_deactivated || greatest(v_offer, v_duplicate);") == 2
+    # 全部修改之后，只因中途暂时相同而停用的 offer 重新激活
+    restore = text.index("foreach v_id in array array(select distinct x from unnest(v_deactivated) x order by x)")
+    assert restore > text.rindex("set service_id = null") and "set is_active = true" in text[restore:]
 
 
 def test_apply_sql_links_existing_service_without_creating():

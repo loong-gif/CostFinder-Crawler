@@ -84,6 +84,20 @@ def _duplicate_statements(service: str) -> list[str]:
     ]
 
 
+def _restore_statements() -> list[str]:
+    """同一 offer 的多个 item 依次修改时，中途可能与另一 offer 暂时相同而被停用（唯一索引不允许两条有效 offer 同时持有
+    同一指纹）。全部修改完成后按 ID 升序复查：存储的指纹（item 与 is_active 的触发器保持最新）不再与任何有效 offer
+    相同的重新激活，仍相同的保持停用，记入 v_kept。"""
+    return [
+        "foreach v_id in array array(select distinct x from unnest(v_deactivated) x order by x) loop",
+        "if exists (select 1 from public.promo_offer_master o, public.promo_offer_master d "
+        "where d.id = v_id and o.is_active and o.offer_fingerprint = d.offer_fingerprint and o.id <> v_id) "
+        "then v_kept := v_kept || v_id; "
+        "else update public.promo_offer_master set is_active = true, updated_at = now() where id = v_id; end if;",
+        "end loop;",
+    ]
+
+
 def _link_statements(entries: list[dict[str, Any]]) -> list[str]:
     """逐条关联：只更新 service_id 仍等于计划时的值（待关联为空，重新判定为原服务）且服务属于同一商家的 item，
     恰好 1 行。已有 service 以数字 id 给出，新建的以 create_key 给出（从 v_map 取）。"""
@@ -125,7 +139,8 @@ def render_apply(plan: Mapping[str, Any]) -> str:
     statements: list[str] = []
     declare = ["v_count bigint", "v_ids bigint[]", "v_service bigint", "v_ref bigint", "v_map jsonb := '{}'::jsonb",
                "v_offer bigint", "v_duplicate bigint", "v_fingerprint text", "v_current text", "v_next text",
-               "v_deactivated bigint[] := '{}'::bigint[]", "r record"]
+               "v_deactivated bigint[] := '{}'::bigint[]", "v_kept bigint[] := '{}'::bigint[]", "v_id bigint",
+               "r record"]
     used_keys = {i["create_key"] for i in plan["items"] if i["action"] == "create_and_link"}
     specs = [spec for spec in plan["services_to_create"] if spec["key"] in used_keys]
     if specs:
@@ -142,7 +157,8 @@ def render_apply(plan: Mapping[str, Any]) -> str:
         f"select count(*) into v_count from ({BLANKET_CHECK_SQL.strip()}\n"
         f"  and i.offer_item_id = any({literal(linked)}::bigint[])) blanket_rows;")
     statements.append(f"if v_count <> 0 then {raise_exception('blanket_check_failed: linked items under blanket offers')} end if;")
-    statements.append("raise notice 'duplicate offers deactivated: %', v_deactivated;")
+    statements.extend(_restore_statements())
+    statements.append("raise notice 'duplicate offers deactivated: %', v_kept;")
     header = (f"link-services apply\nplan sha256 {plan_digest(plan)}\n"
               f"links {len(linked)}, unlinks {len(unlinks)}, services {len(specs)}")
     return do_block(statements, declare=declare, header=header)
