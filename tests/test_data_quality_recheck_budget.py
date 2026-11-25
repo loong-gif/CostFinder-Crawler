@@ -72,6 +72,47 @@ def test_apply_reads_the_snapshot_itself_and_needs_no_approved_plan(tmp_path, mo
     assert json.loads(capsys.readouterr().out)["issues"] == 0
 
 
+def test_recheck_deadline_follows_the_run_deadline_minus_the_event_reserve(monkeypatch) -> None:
+    monkeypatch.delenv("DATA_QUALITY_RECHECK_MAX_SECONDS", raising=False)
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + 4000))
+    assert audit.recheck_deadline(None) == pytest.approx(time.monotonic() + 4000 - audit.RECHECK_EVENT_RESERVE_SECONDS, abs=5)
+    # 剩余时间不足保留时间时不开始任何重新抓取
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + 100))
+    assert audit.recheck_deadline(None) <= time.monotonic()
+
+
+def test_recheck_deadline_prefers_the_explicit_limit(monkeypatch) -> None:
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + 4000))
+    assert audit.recheck_deadline(100) == pytest.approx(time.monotonic() + 100, abs=5)
+    assert audit.recheck_deadline(0) is None
+    monkeypatch.setenv("DATA_QUALITY_RECHECK_MAX_SECONDS", "50")
+    assert audit.recheck_deadline(None) == pytest.approx(time.monotonic() + 50, abs=5)
+
+
+def test_recheck_deadline_without_a_run_deadline_is_1800_seconds(monkeypatch) -> None:
+    monkeypatch.delenv("DATA_QUALITY_RECHECK_MAX_SECONDS", raising=False)
+    monkeypatch.delenv("COSTFINDER_RUN_DEADLINE", raising=False)
+    assert audit.recheck_deadline(None) == pytest.approx(time.monotonic() + 1800, abs=5)
+
+
+def test_main_reserves_time_for_state_retention_before_starting_children(tmp_path, monkeypatch) -> None:
+    import os
+    import subprocess
+    import sys
+    from utils.data_quality_writer import SNAPSHOT_TABLES
+    from utils.pipeline_db import write_text
+
+    end = time.time() + 7000
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(end))
+    monkeypatch.setattr(audit, "fresh_snapshot", lambda directory, tables: write_text(
+        directory / "snapshot.json", json.dumps({name: {"count": 0, "rows": []} for name in tables})))
+    monkeypatch.setattr("sys.argv", ["quality", "--state-dir", str(tmp_path)])
+    audit.main()
+    child = subprocess.run([sys.executable, "-c", "import os; print(os.environ['COSTFINDER_RUN_DEADLINE'])"],
+                           capture_output=True, text=True, check=True, env=dict(os.environ))
+    assert float(child.stdout) == pytest.approx(end - audit.STATE_RETENTION_RESERVE_SECONDS)
+
+
 def test_backoff_doubles_and_is_capped():
     from datetime import datetime, timezone
     at = datetime(2026, 11, 1, tzinfo=timezone.utc)

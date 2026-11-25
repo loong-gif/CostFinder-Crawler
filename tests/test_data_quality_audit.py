@@ -214,6 +214,17 @@ def test_queue_keeps_the_retry_backoff_across_daily_scans():
     assert (merged["entries"][0]["attempts"], merged["entries"][0]["retry_after"]) == (3, "2026-10-20T00:00:00+00:00")
 
 
+def test_resolved_issue_reappears_without_its_previous_retry_backoff():
+    entry = {"source_url": URL, "source_kind": "membership", "business_id": 7, "status": "pending", "attempts": 3,
+             "retry_after": "2026-10-20T00:00:00+00:00", "last_error": "source_inaccessible_or_redirected"}
+    resolved = merge_queue({"entries": [entry]}, [])
+    assert resolved["entries"][0]["status"] == "resolved"
+    [fresh] = merge_queue(resolved, [{"source_url": URL, "source_kind": "membership", "business_id": 7,
+                                     "status": "pending"}])["entries"]
+    assert fresh["status"] == "pending"
+    assert not {"attempts", "retry_after", "last_error", "resolved_at"}.intersection(fresh)
+
+
 @pytest.mark.parametrize("method,args", [("update_row", ("clinic_services", 1, {})),
     ("insert_rows", ("clinic_services", [{}])), ("delete_rows", ("clinic_services", {})),
     ("upsert_rows", ("clinic_services", [{}])), ("rpc", ("write_anything", {}))])

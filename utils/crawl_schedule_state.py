@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import fcntl
 import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict
+
+from utils.run_deadline import wait_flock
 
 DEFAULT_STATE_DIR = Path(__file__).resolve().parents[1] / "state" / "crawl_schedule"
 
@@ -27,7 +28,7 @@ def schedule_lock(directory: Path | None = None):
     target = directory or state_dir()
     target.mkdir(parents=True, exist_ok=True)
     with (target / ".lock").open("a+") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        wait_flock(handle, "crawl_schedule")
         yield
 
 

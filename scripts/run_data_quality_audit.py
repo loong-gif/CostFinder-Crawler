@@ -21,7 +21,14 @@ from utils.monitor_database_snapshot import api_snapshot
 from utils.monitor_price_store import atomic_json, manual_protections, now, read_json, run_lock
 from utils.monitor_visibility_evidence import CRAWLER_SOURCE, coverage_complete, visibility_source
 from utils.pipeline_db import fresh_snapshot, load_snapshot
+from utils.run_deadline import remaining, reserve
 from utils.state_db import add_record, record_body
+
+# 给随后的 state-retention 留 10 分钟，实测 2.5–3.9 分钟；之后启动的 monitor --recheck-data-quality-only 子进程继承提前后的截止时间
+STATE_RETENTION_RESERVE_SECONDS = 600
+# 重新抓取之后的 monitor 子进程处理这些页面的事件所需时间；剩余不足时它把没开始的事件记为 run_budget_exhausted，由每小时重试接着处理
+RECHECK_EVENT_RESERVE_SECONDS = 1800
+DEFAULT_RECHECK_SECONDS = 1800
 
 
 def load_captures(root):
@@ -72,6 +79,8 @@ def merge_queue(previous, entries):
     result = []
     for entry in entries:
         earlier = old.get(key(entry), {})
+        if earlier.get("status") == "resolved":
+            earlier = {}
         # Daily scans must not undo the retry backoff or unfinished write recovery.
         merged = {**earlier, **entry}
         for name in ("attempts", "last_attempt_at", "last_error", "resume_required", "retry_after"):
@@ -177,8 +186,21 @@ def recheck_catalog_and_memberships(queue, snapshot, root, deadline=None):
     return deferred
 
 
+def recheck_deadline(max_seconds: float | None) -> float | None:
+    """重新抓取的 monotonic 截止时间；None 为不限。"""
+    if max_seconds is None and os.getenv("DATA_QUALITY_RECHECK_MAX_SECONDS"):
+        max_seconds = float(os.environ["DATA_QUALITY_RECHECK_MAX_SECONDS"])
+    if max_seconds is not None:
+        return time.monotonic() + max_seconds if max_seconds > 0 else None
+    left = remaining()
+    if left is None:
+        return time.monotonic() + DEFAULT_RECHECK_SECONDS
+    # 剩余不足时结果不晚于当前时刻，不开始任何重新抓取
+    return time.monotonic() + left - RECHECK_EVENT_RESERVE_SECONDS
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Audit the issue log on production (read-only snapshot); --apply renders the ready repairs as pending SQL")
+    parser =argparse.ArgumentParser(description="Audit the issue log on production (read-only snapshot); --apply renders the ready repairs as pending SQL")
     parser.add_argument("--state-dir", type=Path, default=ROOT / "output/data_quality_state")
     parser.add_argument("--snapshot", type=Path, help="Saved snapshot.json (read_snapshot format) instead of reading now")
     parser.add_argument("--snapshot-record", type=int,
@@ -190,9 +212,10 @@ def main():
     parser.add_argument("--apply", action="store_true",
                         help="Render frozen ready repairs as <state-dir>/pending_sql/*.sql (never writes the database)")
     parser.add_argument("--recheck", action="store_true", help="Refresh flagged sources and run promotion-only Monitor checks")
-    parser.add_argument("--max-seconds", type=float,
-                        default=float(os.getenv("DATA_QUALITY_RECHECK_MAX_SECONDS", "1800")),
+    parser.add_argument("--max-seconds", type=float, default=None,
                         help="Stop starting new rendered rechecks after this many seconds (0 = unlimited); "
+                             "default: DATA_QUALITY_RECHECK_MAX_SECONDS when set, else the time left before the run "
+                             "deadline minus the reserve for the monitor event processing, else 1800; "
                              "unfinished entries stay queued for the next run")
     args = parser.parse_args()
     if (args.snapshot or args.snapshot_record) and args.recheck:
@@ -200,6 +223,7 @@ def main():
     if (args.snapshot or args.snapshot_record) and args.management_api:
         parser.error("--management-api reads the database now; it cannot be combined with --snapshot")
     load_dotenv(ROOT / ".env")
+    reserve(STATE_RETENTION_RESERVE_SECONDS)
     root = args.state_dir
     with run_lock(root):
         protections = manual_protections(read_json(root / "manual_protections.json", {}))
@@ -222,7 +246,8 @@ def main():
         queue = merge_queue(read_json(root / "data_quality/recheck_queue.json", {}), report["rechecks"])
         atomic_json(root / "data_quality/recheck_queue.json", queue)
         if args.recheck:
-            deadline = time.monotonic() + args.max_seconds if args.max_seconds > 0 else None
+            deadline = recheck_deadline(args.max_seconds)
+            # 重新抓取不开始时 deadline 已过期，recheck_catalog_and_memberships 把全部条目记为 deferred
             deferred = recheck_catalog_and_memberships(queue, snapshot, root, deadline)
             captures = load_captures(root)
             report = audit_snapshot(snapshot, captures, protections=protections, firecrawl_checks=checks)

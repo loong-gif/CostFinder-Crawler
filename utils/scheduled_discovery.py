@@ -18,6 +18,7 @@ from utils.page_extraction_snapshot import load_decision_pages, snapshot_tables_
 from utils.pipeline_db import fresh_snapshot
 from utils.pipeline_run import PROJECT_ROOT
 from utils.promo_value_review import different_page_cities
+from utils.run_deadline import TIMEOUT_EXIT, fits, item_limit, run_group
 from utils.scheduled_discovery_registration import run_registration
 from utils.service_linking import snapshot_tables as service_tables
 
@@ -26,6 +27,9 @@ PENDING = PROJECT_ROOT / "state" / "pending_sql"
 COMMAND = PROJECT_ROOT / "scripts" / "promo_pipeline.py"
 NEXT = {"pages": "offers", "offers": "link", "link": "activate", "activate": "finish"}
 MAX_CITIES_PER_DAY = 5
+# 一个批次一次推进的上限；正常整轮运行最长 54 分钟且包含多个批次
+BATCH_LIMIT_SECONDS = 40 * 60
+BATCH_KILL_GRACE_SECONDS = 60
 
 
 def pending_status(directory: Path, name: str) -> str:
@@ -286,26 +290,46 @@ def stage_of(batch: Path) -> str:
 
 
 def run_isolated(batch: Path) -> int:
-    """批次在独立进程中推进：报错只终止这个批次的进程（完整报错写入日志），其余批次照常推进。"""
-    return subprocess.run([sys.executable, str(COMMAND), "scheduled-discovery", "batch", str(batch)],
-                          cwd=PROJECT_ROOT).returncode
+    """批次在独立进程组中推进：报错只终止这个批次的进程（完整报错写入日志），其余批次照常推进。
+    超过 BATCH_LIMIT_SECONDS 即结束整组（含批次派生的子进程）并记为失败，阶段已写在 state.json，下次从该阶段继续。"""
+    code, timed_out = run_group([sys.executable, str(COMMAND), "scheduled-discovery", "batch", str(batch)],
+                                item_limit(BATCH_LIMIT_SECONDS), BATCH_KILL_GRACE_SECONDS, cwd=PROJECT_ROOT)
+    if timed_out:
+        print(json.dumps({"phase": "batch_timeout", "batch": batch.name}), flush=True)
+        return code or TIMEOUT_EXIT
+    return code
 
 
 def run() -> None:
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / ".lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # 上一轮仍在运行不是失败：Windows 每 5 分钟触发一次，本次直接结束，退出码为 0
+            print("scheduled_discovery_already_running", flush=True)
+            return
         batches = sorted(path for path in ROOT.iterdir() if path.is_dir())
         failed = []
-        for batch in batches:
-            if stage_of(batch) not in ("done", "idle") and run_isolated(batch):
-                failed.append(batch.name)
-        # 登记阶段的 SQL 还没执行（或登记报错）时不开始新城市：同时登记会让两份 SQL 的快照互相过期
-        registration_waiting = any(stage_of(batch) == "registration" for batch in batches)
-        if not registration_waiting and city_check_due(batches, datetime.now().astimezone()):
-            batch = ROOT / batch_name(datetime.now(timezone.utc))
-            batch.mkdir()
+        active = [batch for batch in batches if stage_of(batch) not in ("done", "idle")]
+        for index, batch in enumerate(active):
+            if not fits(BATCH_LIMIT_SECONDS):
+                print(json.dumps({"phase": "discovery_budget_exhausted",
+                                  "remaining_batches": [path.name for path in active[index:]]}), flush=True)
+                break
             if run_isolated(batch):
                 failed.append(batch.name)
+        else:
+            # 登记阶段的 SQL 还没执行（或登记报错）时不开始新城市：同时登记会让两份 SQL 的快照互相过期
+            registration_waiting = any(stage_of(batch) == "registration" for batch in batches)
+            if not registration_waiting and city_check_due(batches, datetime.now().astimezone()):
+                if fits(BATCH_LIMIT_SECONDS):
+                    batch = ROOT / batch_name(datetime.now(timezone.utc))
+                    batch.mkdir()
+                    if run_isolated(batch):
+                        failed.append(batch.name)
+                else:
+                    print(json.dumps({"phase": "discovery_budget_exhausted", "remaining_batches": ["new_city"]}),
+                          flush=True)
         if failed:
             raise SystemExit(f"failed batches: {failed}")

@@ -210,6 +210,59 @@ def test_a_failing_batch_does_not_stop_the_batches_after_it(tmp_path: Path, monk
     assert scheduled_discovery.load(healthy)["stage"] == "done"
 
 
+def _discovery_root(tmp_path: Path, monkeypatch, names: list[str]) -> Path:
+    monkeypatch.setenv("COSTFINDER_CRAWL_STATE_DIR", str(tmp_path / "schedule"))
+    root = tmp_path / "scheduled_discovery"
+    for name in names:
+        (root / name).mkdir(parents=True)
+        scheduled_discovery.save(root / name, {"stage": "crawl", "business_ids": [1]})
+    monkeypatch.setattr(scheduled_discovery, "ROOT", root)
+    monkeypatch.setattr(scheduled_discovery, "city_check_due", lambda batches, now: False)
+    return root
+
+
+def _fake_batch_command(tmp_path: Path, monkeypatch) -> None:
+    """代替 promo_pipeline.py：名字含 slow 的批次睡眠，其余批次在批次目录写下 ran 标记。"""
+    script = tmp_path / "fake_command.py"
+    script.write_text("import sys, time\nfrom pathlib import Path\n"
+                      "if 'slow' in sys.argv[-1]:\n    time.sleep(60)\n"
+                      "Path(sys.argv[-1], 'ran').write_text('1')\n")
+    monkeypatch.setattr(scheduled_discovery, "COMMAND", script)
+
+
+def test_run_returns_when_the_previous_run_still_holds_the_lock(tmp_path: Path, monkeypatch, capsys):
+    import fcntl
+    root = _discovery_root(tmp_path, monkeypatch, ["20261111T000000000000Z"])
+    with (root / ".lock").open("w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        scheduled_discovery.run()
+    assert "scheduled_discovery_already_running" in capsys.readouterr().out
+
+
+def test_a_batch_over_its_limit_is_ended_and_the_next_batch_still_runs(tmp_path: Path, monkeypatch, capsys):
+    root = _discovery_root(tmp_path, monkeypatch, ["20261111T000000000000Z_slow", "20261111T000001000000Z"])
+    _fake_batch_command(tmp_path, monkeypatch)
+    monkeypatch.setattr(scheduled_discovery, "BATCH_LIMIT_SECONDS", 1)
+    monkeypatch.setattr(scheduled_discovery, "BATCH_KILL_GRACE_SECONDS", 1)
+    with pytest.raises(SystemExit, match="20261111T000000000000Z_slow"):
+        scheduled_discovery.run()
+    assert json.loads(capsys.readouterr().out.splitlines()[0]) == {"phase": "batch_timeout",
+                                                                  "batch": "20261111T000000000000Z_slow"}
+    assert (root / "20261111T000001000000Z" / "ran").exists()
+
+
+def test_no_batch_starts_when_the_remaining_time_is_below_the_batch_limit(tmp_path: Path, monkeypatch, capsys):
+    import time
+    root = _discovery_root(tmp_path, monkeypatch, ["20261111T000000000000Z", "20261111T000001000000Z"])
+    _fake_batch_command(tmp_path, monkeypatch)
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + 600))
+    scheduled_discovery.run()
+    assert json.loads(capsys.readouterr().out) == {
+        "phase": "discovery_budget_exhausted",
+        "remaining_batches": ["20261111T000000000000Z", "20261111T000001000000Z"]}
+    assert not list(root.glob("*/ran"))
+
+
 def test_city_check_waits_until_0430_and_limits_daily_batches():
     pacific = ZoneInfo("America/Los_Angeles")
     assert not city_check_due([], datetime(2026, 11, 11, 3, 30, tzinfo=pacific))

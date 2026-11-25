@@ -141,7 +141,7 @@ def test_a_change_stays_pending_when_its_event_cannot_be_written(tmp_path,monkey
 
 def test_overlapping_run_rejected(tmp_path):
     with run_lock(tmp_path):
-        with pytest.raises(RuntimeError,match="already_running"):
+        with pytest.raises(RuntimeError,match="lock_busy:monitor"):
             with run_lock(tmp_path): pass
 
 

@@ -5,6 +5,7 @@ import base64
 
 from utils.egress_proxy import PROXY_URL
 from utils.monitor_host import remote_powershell
+from utils.run_deadline import TASK_TIMEOUT_MINUTES, WINDOWS_LIMIT_MARGIN_MINUTES
 
 CONSOLE_SESSION_TASK = "CostFinderKeepConsoleSession"
 # 断开远程桌面后 Windows 不再绘制该会话的桌面：ego-lite 不出帧，同一页面只能截第一张图，requestAnimationFrame 不触发。
@@ -16,6 +17,21 @@ SERVICES_TASK = "CostFinderServices"
 OCR_TASK = "CostFinderOcrService"
 PORT_WATCH_TASK = "CostFinderPortWatch"
 PORT_WATCH_THRESHOLD = 8000
+DISCOVERY_TASK = "CostFinderScheduledDiscovery"
+MONITOR_TASK = "CostFinderFirecrawlMonitor"
+MONITOR_RETRY_TASK = "CostFinderFirecrawlMonitorRetry"
+DATA_QUALITY_TASK = "CostFinderDataQualityDaily"
+CRAWL_DUE_TASK = "CostFinderCrawlDue"
+# 一次性任务，运行上限分别为 7 和 12 小时，超过 2 小时的规则；由 remove_retired_tasks 手动执行一次删除
+RETIRED_TASKS = ("CostFinderBacklogRetry", "CostFinderGroup3Reprocess")
+
+
+def windows_limit(task: str) -> str:
+    """Windows 任务计划的时间上限（PowerShell 表达式）：run-task 上限加余量；常驻服务不设上限。"""
+    minutes = TASK_TIMEOUT_MINUTES[task]
+    if minutes is None:
+        return "([TimeSpan]::Zero)"
+    return f"(New-TimeSpan -Minutes {minutes + WINDOWS_LIMIT_MARGIN_MINUTES})"
 
 
 def port_watch_command(threshold: int = PORT_WATCH_THRESHOLD) -> str:
@@ -38,7 +54,7 @@ def ensure_services_task(host: str) -> str:
         "-Argument '-d Ubuntu -u root -- /home/loong/costfinder_monitor/run_services.sh'\n"
         "$trigger = New-ScheduledTaskTrigger -AtLogOn -User 'loong'\n"
         "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
-        "$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)\n"
+        f"$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit {windows_limit('services')}\n"
         f"Register-ScheduledTask -TaskName '{SERVICES_TASK}' -Action $action -Trigger $trigger "
         "-Principal $principal -Settings $settings -Force | Out-Null\n"
         f"(Get-ScheduledTask -TaskName '{SERVICES_TASK}').State\n")
@@ -72,7 +88,7 @@ def ensure_ocr_task(host: str) -> str:
         "$triggers = @((New-ScheduledTaskTrigger -AtLogOn -User 'loong'), "
         "(New-ScheduledTaskTrigger -Once -At (Get-Date '00:00') -RepetitionInterval (New-TimeSpan -Minutes 5)))\n"
         "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
-        "$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) "
+        f"$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit {windows_limit('ocr_service')} "
         "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable\n"
         f"Register-ScheduledTask -TaskName '{OCR_TASK}' -Action $action -Trigger $triggers "
         "-Principal $principal -Settings $settings -Force | Out-Null\n"
@@ -125,10 +141,68 @@ def ensure_discovery_task(host: str) -> str:
         "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date '04:30') "
         "-RepetitionInterval (New-TimeSpan -Minutes 5)\n"
         "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
-        "$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable\n"
-        "Register-ScheduledTask -TaskName 'CostFinderScheduledDiscovery' -Action $action "
+        f"$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit {windows_limit('scheduled_discovery')} "
+        "-StartWhenAvailable\n"
+        f"Register-ScheduledTask -TaskName '{DISCOVERY_TASK}' -Action $action "
         "-Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null\n"
-        "(Get-ScheduledTask -TaskName 'CostFinderScheduledDiscovery').State\n")
+        f"(Get-ScheduledTask -TaskName '{DISCOVERY_TASK}').State\n")
+    return remote_powershell(script, host=host)
+
+
+def _ensure_wsl_task(host: str, task_name: str, launcher: str, trigger: str, run_task: str, start_when_available: bool) -> str:
+    """注册在 WSL 中运行 launcher 的定时任务（loong，Interactive）。trigger 是 New-ScheduledTaskTrigger 的完整表达式。
+    时间上限为 run-task 上限加 10 分钟，是 run-task 之外的兜底：IgnoreNew 下，停住的任务会让 Windows 默认的 72 小时内不再启动。"""
+    settings = f"-MultipleInstances IgnoreNew -ExecutionTimeLimit {windows_limit(run_task)}"
+    if start_when_available:
+        settings += " -StartWhenAvailable"
+    script = (
+        "$action = New-ScheduledTaskAction -Execute 'C:\\Windows\\System32\\wsl.exe' "
+        f"-Argument '-d Ubuntu -- /home/loong/costfinder_monitor/{launcher}'\n"
+        f"$trigger = {trigger}\n"
+        "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
+        f"$settings = New-ScheduledTaskSettingsSet {settings}\n"
+        f"Register-ScheduledTask -TaskName '{task_name}' -Action $action -Trigger $trigger "
+        "-Principal $principal -Settings $settings -Force | Out-Null\n"
+        f"(Get-ScheduledTask -TaskName '{task_name}').State\n")
+    return remote_powershell(script, host=host)
+
+
+def _hourly_trigger(at: str) -> str:
+    return f"New-ScheduledTaskTrigger -Once -At (Get-Date '{at}') -RepetitionInterval (New-TimeSpan -Hours 1)"
+
+
+def ensure_monitor_task(host: str) -> str:
+    """完整监控：每天 00:30。"""
+    return _ensure_wsl_task(host, MONITOR_TASK, "run_monitor_validation.sh",
+                            "New-ScheduledTaskTrigger -Daily -At '00:30'", "full_monitor", True)
+
+
+def ensure_monitor_retry_task(host: str) -> str:
+    """失败重试：每小时 41 分。"""
+    return _ensure_wsl_task(host, MONITOR_RETRY_TASK, "run_monitor_retry.sh", _hourly_trigger("00:41"), "failure_retry", True)
+
+
+def ensure_data_quality_task(host: str) -> str:
+    """数据质量：每小时 05 分。"""
+    return _ensure_wsl_task(host, DATA_QUALITY_TASK, "run_data_quality_daily.sh", _hourly_trigger("00:05"), "data_quality", False)
+
+
+def ensure_crawl_due_task(host: str) -> str:
+    """到期抓取：每天 03:30。"""
+    return _ensure_wsl_task(host, CRAWL_DUE_TASK, "run_crawl_due.sh",
+                            "New-ScheduledTaskTrigger -Daily -At '03:30'", "crawl_due", False)
+
+
+def remove_retired_tasks(host: str) -> str:
+    """删除 RETIRED_TASKS 中存在的任务；删除前先导出 XML，返回导出的文本，由调用者保存。"""
+    names = ", ".join(f"'{name}'" for name in RETIRED_TASKS)
+    script = (
+        f"foreach ($name in @({names})) {{\n"
+        "  if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {\n"
+        "    Export-ScheduledTask -TaskName $name\n"
+        "    Unregister-ScheduledTask -TaskName $name -Confirm:$false\n"
+        "  }\n"
+        "}\n")
     return remote_powershell(script, host=host)
 
 
@@ -136,5 +210,7 @@ def ensure_host_tasks(host: str) -> dict[str, str]:
     """部署后注册（或覆盖）全部任务，返回每个任务的状态。"""
     steps = {"console_session_task": ensure_console_session_task, "scheduled_discovery_task": ensure_discovery_task,
              "services_task": ensure_services_task, "ocr_task": ensure_ocr_task, "port_watch_task": ensure_port_watch_task,
-             "ego_proxy_policy": ensure_ego_proxy_policy}
+             "ego_proxy_policy": ensure_ego_proxy_policy, "monitor_task": ensure_monitor_task,
+             "monitor_retry_task": ensure_monitor_retry_task, "data_quality_task": ensure_data_quality_task,
+             "crawl_due_task": ensure_crawl_due_task}
     return {name: step(host).strip().splitlines()[-1] for name, step in steps.items()}

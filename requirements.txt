@@ -50,6 +50,8 @@ psycopg[binary]>=3.2,<4
 
 # 本机经托管 Supabase MCP 执行待执行 SQL（pending-sql --apply）
 mcp>=2.3,<3
+# run-task 按会话结束任务派生的全部进程（utils/run_deadline.py）
+psutil>=7,<8
 # 测试用本机 PostgreSQL（tests/test_pending_sql_apply.py）
 pgserver>=0.1.4,<0.2
 

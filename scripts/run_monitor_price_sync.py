@@ -4,7 +4,6 @@ import copy
 import json
 import sys
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,8 +29,9 @@ from utils.monitor_price_retry import RetryLimits
 from utils.monitor_run_args import parse_args
 from utils.run_stages import Stages, event_steps, timed
 from utils.monitor_review_policy import (
-    content_digest, event_status, failure_item, gate_status, needs_review, rejection_repeated,
+    content_digest, event_status, failure_item, needs_review, rejection_repeated,
 )
+from utils.monitor_event_outcome import run_events
 from utils.monitor_price_visual_receipts import stored_browser
 from utils.monitor_event_queue import (
     data_quality_recheck_urls, enqueue_data_quality_rechecks, enqueue_expired_campaign_checks,
@@ -50,7 +50,11 @@ from utils.state_db import add_record
 MONITORED = tuple(BUCKET_PREFIX.values())
 
 
-def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> dict:
+EVENT_TARGET = "scripts.run_monitor_price_sync:prepare_event_isolated"
+
+
+def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cache_only: bool = False) -> dict | None:
+    # cache_only：需要渲染时在产生任何副作用之前返回 None，由独立进程组完成
     event = read_json(path)
     directory = root / "sync" / event["event_id"]
     plan_path = directory / "plan.json"
@@ -79,10 +83,14 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path) -> 
                 cached["image_policy"].get("image_write_enabled") != image_writes_enabled(root))
             if not stale and not legacy_image and not policy_changed and event.get("status") != "retryable":
                 return cached
+            if cache_only:
+                return None
             attempt = int(event.get("attempt", 0)) + 1
             atomic_json(directory / f"plan_attempt_{attempt}.json", cached)
             event["attempt"] = attempt
             archived = True
+        if cache_only:
+            return None
         step = "render"
         artifact = read_json(Path(event["artifact_path"]))
         graphs = [source_graph(snapshot_business_graph(snapshot, source["business_id"]), source) for source in sources]
@@ -157,75 +165,27 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
     atomic_json(protection_path, protections)
     pending, selected = select_events(root, limits, retryable_only=retryable_only,
                                       configured_urls=configured_urls, probes=probes)
-    final_rejections = []
     if event_limit:
         selected = selected[:event_limit]
-    plans, event_seconds = [], []
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = {}
-        for path in selected:
-            event = read_json(path)
-            canonical = normalize_source_url(event["url"])
-            if limits.paused("processing", event["url"]) and canonical not in probes:
-                # 暂停小时重试：每日任务抓到新正文后续跑，事件保持待重试
-                event.update(status="retryable")
-                atomic_json(path, event)
-                plans.append((path, {"status": "retryable", "review": [], "hourly_retry_paused": True}))
-            else:
-                if limits.paused("processing", event["url"]):
-                    # A weekly success permits a fresh evidence probe, never a
-                    # timestamp-only refresh of the old failed extraction.
-                    event.update(status="retryable", retry_reason="fresh_scrape_required",
-                                 fresh_evidence_after=limits.get("processing", event["url"])["last_failed_at"])
-                    atomic_json(path, event)
-                elif event.get("status") == "review" and canonical in probes:
-                    # 审查事件随来源按档期的抓取取得新证据，再由监控自身的规则重新判定
-                    event.update(status="retryable", retry_reason="fresh_scrape_required",
-                                 fresh_evidence_after=read_json(Path(event["plan_path"]))["prepared_at"])
-                    atomic_json(path, event)
-                futures[executor.submit(event_steps,prepare_event,path,snapshot,protections,root)] = path
-        for future in as_completed(futures):
-            path = futures[future]
-            plan, steps = future.result()
-            event = read_json(path)
-            event_seconds.append({"url":event["url"],**steps})
-            if event.get("status") == "retryable":
-                limits.failed("processing", event["url"], (plan.get("review") or [{}])[-1].get("reason"))
-            elif plan.get("rejection_repeated"):
-                # 同一页面内容上同一内容拒绝：终结，离开暂停清单
-                limits.succeeded("processing", event["url"])
-                final_rejections.append({"url": event["url"], "reasons": sorted({item["reason"] for item in plan["review"]})})
-            elif not plan.get("image_retry_reason"):
-                limits.succeeded("processing", event["url"])
-            plans.append((path,plan))
-            print(json.dumps({"phase":"freezing_plans","prepared_sources":len(plans),"total_sources":len(selected),
-                              "last_url":event["url"],"seconds":steps}), flush=True)
-    plans.sort(key=lambda row:read_json(row[0]).get("created_at", ""))
-    results = []
-    for path, plan in plans:
-        event = read_json(path)
-        if plan["status"] != "ready":
-            results.append({"url":event["url"],"status":event.get("status","review"), "review":plan.get("review",[]),
-                            "plan_path":event.get("plan_path")})
-            continue
-        receipt = render_pending(plan, protections, root)
-        event.update(status=receipt["status"], receipt=receipt)
-        if receipt["status"] == "review":
-            status, recapture = gate_status(receipt["category"])
-            event["status"] = status
-            if recapture:
-                event.update(retry_reason="fresh_scrape_required", fresh_evidence_after=now())
-                limits.failed("processing", event["url"], receipt["category"])
-        if receipt["status"] == "pending_sql" and plan.get("image_retry_reason"):
-            event.update(status="retryable",retry_reason=plan["image_retry_reason"],text_receipt=receipt)
-            limits.failed("processing",event["url"],plan["image_retry_reason"])
-        atomic_json(path,event)
-        results.append({"url":event["url"],**receipt,"status":event["status"]})
+    # 调度时才取 prepare_event、EVENT_TARGET 与 render_pending：测试与运行都按当前绑定调用
+    outcome = run_events(selected, root=root, snapshot=snapshot, protections=protections, limits=limits,
+                         probes=probes, prepare=prepare_event, target=EVENT_TARGET, render=render_pending)
+    results = outcome["results"]
     return {"generated_at":now(),"sources":results,
             "source_status_counts":dict(Counter(row["status"] for row in results)),
             "previously_verified":verified_batch_results(root, snapshot),
             "protection_count":len(protections["entries"]), "queued_events":len(pending),
-            "selected_events":len(plans), "event_seconds":event_seconds, "final_rejections":final_rejections}
+            "selected_events":outcome["processed"], "event_seconds":outcome["event_seconds"],
+            "final_rejections":outcome["final_rejections"], "budget_exhausted":outcome["budget_exhausted"],
+            "event_timeouts":outcome["event_timeouts"]}
+
+
+def prepare_event_isolated(path: str, root: str, snapshot_path: str) -> dict:
+    """独立进程组里的入口：参数与返回值都是 JSON。"""
+    snapshot = read_json(Path(snapshot_path))
+    protections = manual_protections(read_json(Path(root) / "manual_protections.json"))
+    plan, steps = event_steps(prepare_event, Path(path), snapshot, protections, Path(root))
+    return {"plan": plan, "steps": steps}
 
 
 def main() -> int:

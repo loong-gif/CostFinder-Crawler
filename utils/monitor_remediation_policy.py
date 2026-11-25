@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from utils.monitor_price_writer_plan import normalize_source_url
-from utils.monitor_review_policy import CONTENT_REJECTIONS
+from utils.monitor_review_policy import CONTENT_REJECTIONS, UNPROCESSED
 
 SITE_REASONS = frozenset({"ego_scrape_failed", "firecrawl_http_error", "firecrawl_empty_markdown",
                           "ego_output_incomplete", "page_not_accessible"})
@@ -153,6 +153,8 @@ def review_actions(sources: list[dict], outcomes: dict[str, dict], last: dict[st
         key = normalize_source_url(row["url"])
         outcome = outcomes.get(key)
         if outcome is None or outcome["stage"] != "processing":
+            continue
+        if {item.get("reason") for item in row.get("review", [])} & UNPROCESSED:
             continue
         reasons = {item.get("reason") for item in row.get("review", [])} if row["status"] == "review" else set()
         human = tuple(sorted(reasons & HUMAN_REVIEW))

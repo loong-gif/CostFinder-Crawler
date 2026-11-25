@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from utils.run_deadline import (  # noqa: E402
+    DEADLINE_ENV, MAX_TIMEOUT_MINUTES, TASK_TIMEOUT_MINUTES, TIMEOUT_EXIT, signal_session, stop_session,
+)
 from utils.run_records import add_output, finish_run, output_tail, start_run  # noqa: E402
 from utils.state_db import RUN_ID_ENV, RUN_STATE_ENV, now  # noqa: E402
 
@@ -23,19 +26,11 @@ FLUSH_SECONDS = 1.0
 FLUSH_LINES = 200
 PIPE_GRACE_SECONDS = 5.0
 NOTIFY_TAIL_LINES = 15
-# 每个定时任务的运行上限（分钟），依据 docs/monitor_run_records.md「运行上限」中的实测时长；None 为常驻服务。
 # 超时后整个进程组先收 SIGTERM，KILL_GRACE_SECONDS 秒后 SIGKILL，运行记为 TIMEOUT_EXIT。
-TASK_TIMEOUT_MINUTES = {
-    "full_monitor": 12 * 60,
-    "failure_retry": 55,
-    "data_quality": 120,
-    "scheduled_discovery": 120,
-    "crawl_due": 30,
-    "services": 20,
-    "ocr_service": None,
-}
 KILL_GRACE_SECONDS = 60.0
-TIMEOUT_EXIT = 124
+# 子进程看到的截止时间比强制结束早 SOFT_MARGIN：留给它停止开始新项后写报告、生成 SQL、释放锁
+SOFT_MARGIN_SECONDS = 300.0
+SOFT_MARGIN_SHARE = 0.1
 
 
 def _pump(stream, lines: queue.Queue) -> None:
@@ -47,21 +42,23 @@ def _pump(stream, lines: queue.Queue) -> None:
     lines.put(None)
 
 
-def _signal_group(child: subprocess.Popen, signum: int) -> None:
-    try:
-        os.killpg(child.pid, signum)
-    except ProcessLookupError:
-        pass
+def _child_env(run_id: int, state_dir: Path, timeout_minutes: float | None) -> dict:
+    env = {**os.environ, RUN_ID_ENV: str(run_id), RUN_STATE_ENV: str(Path(state_dir).resolve())}
+    env.pop(DEADLINE_ENV, None)
+    if timeout_minutes is not None:
+        limit = timeout_minutes * 60
+        env[DEADLINE_ENV] = repr(time.time() + limit - min(SOFT_MARGIN_SECONDS, limit * SOFT_MARGIN_SHARE))
+    return env
 
 
 def run(state_dir: Path, task: str, command: list[str], notify: bool, timeout_minutes: float | None) -> int:
     run_id = start_run(state_dir, task, shlex.join(command))
     started_at = now()
-    # 独立进程组：超时与转发的信号送到命令派生的全部进程（批次子进程、浏览器等）
+    # 独立会话：超时与转发的信号送到命令派生的全部进程，包括单项各自的进程组（事件、批次子进程、浏览器桥接等）
     child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-                             env={**os.environ, RUN_ID_ENV: str(run_id), RUN_STATE_ENV: str(Path(state_dir).resolve())})
+                             env=_child_env(run_id, state_dir, timeout_minutes))
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(signum, lambda number, _frame: _signal_group(child, number))
+        signal.signal(signum, lambda number, _frame: signal_session(child.pid, number))
     lines: queue.Queue = queue.Queue()
     threading.Thread(target=_pump, args=(child.stdout, lines), daemon=True).start()
     deadline = None if timeout_minutes is None else time.monotonic() + timeout_minutes * 60
@@ -72,10 +69,10 @@ def run(state_dir: Path, task: str, command: list[str], notify: bool, timeout_mi
             message = f"run_task_timeout: task {task} exceeded {timeout_minutes:g} minutes; terminating"
             print(message, flush=True)
             batch.append((now(), message))
-            _signal_group(child, signal.SIGTERM)
+            signal_session(child.pid, signal.SIGTERM)
             terminated_at = time.monotonic()
         if terminated_at is not None and time.monotonic() - terminated_at >= KILL_GRACE_SECONDS:
-            _signal_group(child, signal.SIGKILL)
+            signal_session(child.pid, signal.SIGKILL)
         try:
             item = lines.get(timeout=FLUSH_SECONDS)
         except queue.Empty:
@@ -93,10 +90,13 @@ def run(state_dir: Path, task: str, command: list[str], notify: bool, timeout_mi
             add_output(state_dir, run_id, batch)
             batch, flushed = [], time.monotonic()
     code = child.wait()
+    # 命令结束后会话里留下的进程（浏览器桥接、批次子进程等）一并结束，释放它们持有的锁、端口与浏览器空间
+    stop_session(child.pid, KILL_GRACE_SECONDS)
     if terminated_at is not None:
         code = TIMEOUT_EXIT
     finish_run(state_dir, run_id, code)
-    if notify:
+    # 超时一律通知，不带 --notify 的任务也通知
+    if notify or code == TIMEOUT_EXIT:
         from scripts.notify_monitor_run import notify as send_notice
         send_notice(state_dir, task, started_at, code, output_tail(state_dir, run_id, NOTIFY_TAIL_LINES))
     return code
@@ -120,6 +120,8 @@ def main() -> int:
         timeout = TASK_TIMEOUT_MINUTES[args.task]
     elif args.timeout_minutes is None:
         parser.error(f"task {args.task} has no run limit: add it to TASK_TIMEOUT_MINUTES or pass --timeout-minutes")
+    elif not 0 < args.timeout_minutes <= MAX_TIMEOUT_MINUTES:
+        parser.error(f"--timeout-minutes must be in (0, {MAX_TIMEOUT_MINUTES}]")
     else:
         timeout = args.timeout_minutes
     return run(args.state_dir, args.task, command, args.notify, timeout)

@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from utils import state_docs
+from utils.run_deadline import wait_flock
 
 
 def now() -> str:
@@ -79,10 +80,8 @@ def digest(value) -> str:
 def run_lock(root: Path):
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".monitor.lock").open("a") as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("monitor_already_running") from None
+        # 有截止时间时等到截止时间（完整监控等待每小时重试结束），没有截止时间时立即失败
+        wait_flock(stream, "monitor", wait_without_deadline=False)
         try:
             yield
         finally:

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
-import threading
-from typing import Any
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -15,6 +17,10 @@ from markdownify import markdownify
 
 from utils.firecrawl_client import GONE_STATUSES
 from utils.page_title import PAGE_TIMEOUT_MS, PageGone, TitleUnavailable, choose_title, is_block_page
+from utils.run_deadline import wait_flock
+from utils.state_db import RUN_STATE_ENV
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 EGO_TASK_SPACE = "costfinder page titles"
 
@@ -48,7 +54,22 @@ for (let i = 0; i < count; i++) {{
 """
 # 整页结果按块输出：ego-browser 的其他输出行可能插进单个超长行的中间，把结果拆断
 EGO_CHUNK_CHARS = 4000
-_EGO_LOCK = threading.Lock()
+
+
+def browser_lock_dir() -> Path:
+    """渲染槽位锁与 ego-lite 任务空间锁所在目录：run-task 运行时在状态目录下，否则在项目的 state 目录下。"""
+    state = Path(os.environ[RUN_STATE_ENV]) if RUN_STATE_ENV in os.environ else PROJECT_ROOT / "state"
+    directory = state / "render_locks"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+@contextmanager
+def _ego_space_lock() -> Iterator[None]:
+    """各次渲染共用同一个任务空间和页面，跨进程逐个执行；进程被结束时内核释放 flock。"""
+    with open(browser_lock_dir() / "ego_browser.lock", "a") as handle:
+        wait_flock(handle, "ego_browser")
+        yield
 
 
 class BrowserScrapeFailed(Exception):
@@ -107,8 +128,7 @@ def ego_scrape(url: str) -> dict[str, Any]:
                                chunk=EGO_CHUNK_CHARS)
     command = ego_command()
     try:
-        # 各次渲染共用同一个任务空间和页面，同一进程内只能逐个执行
-        with _EGO_LOCK:
+        with _ego_space_lock():
             done = subprocess.run([command, "nodejs", "-e", script], capture_output=True, text=True,
                                   encoding="utf-8", check=True, timeout=EGO_PROCESS_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -148,7 +168,7 @@ def fetch_page_title(url: str, business_name: str = "") -> str:
     command = ego_command()
     try:
         # 与 ego_scrape 共用同一个任务空间和页面
-        with _EGO_LOCK:
+        with _ego_space_lock():
             done = subprocess.run([command, "nodejs", "-e", script], capture_output=True, text=True,
                                   encoding="utf-8", check=True, timeout=EGO_PROCESS_TIMEOUT_S)
     except subprocess.TimeoutExpired:

@@ -19,7 +19,11 @@ EXCLUDED = {"membership_source_requires_review", "source_business_missing"}
 TRANSIENT = {"rendered_page_failed", "page_not_accessible", "rendered_page_timeout", "rendered_browser_unavailable",
              "TimeoutExpired", "TimeoutError", "HTTPError", "ConnectionError",
              "extraction_credentials_missing", "extraction_credentials_rejected", "extraction_rate_limited", "extraction_quota_exhausted", "JSONDecodeError",
-             "fresh_scrape_required", "image_stage_timeout", "image_tiles_missing", "image_capture_incomplete"}
+             "fresh_scrape_required", "image_stage_timeout", "image_tiles_missing", "image_capture_incomplete",
+             # 单个事件超过运行上限；本次运行的剩余时间不够处理这个事件
+             "event_timeout", "run_budget_exhausted"}
+# 本轮没有处理完的事件（剩余时间不够、单项超时、子进程异常退出）：没有新结论，审查记录保持原状
+UNPROCESSED = frozenset({"run_budget_exhausted", "event_timeout", "event_process_failed"})
 # 写入门禁拦下的证据问题：重新抓取渲染即可
 RECAPTURE_GATES = {"evidence_expired", "breakpoint_coverage_incomplete", "legacy_image_evidence_requires_refresh",
                    "human_capture_proof_mismatch", "image_capture_expired_requires_refresh",

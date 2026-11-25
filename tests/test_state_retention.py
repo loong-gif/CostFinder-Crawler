@@ -114,6 +114,23 @@ def test_retention_keeps_everything_still_read_and_lists_the_rest(tmp_path):
     assert "state/sync/cached" not in doomed and "state/sync/cached2" not in doomed
 
 
+def test_apply_stops_deleting_when_the_remaining_time_is_below_the_step_reserve(tmp_path, monkeypatch, capsys):
+    build(tmp_path)
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + state_retention.DELETE_STEP_RESERVE_SECONDS / 2))
+    monkeypatch.setattr("sys.argv", ["state-retention", "--base", str(tmp_path), "--apply"])
+    assert state_retention.main() == 0
+    assert (tmp_path / "logs").exists() and (tmp_path / "state" / "sync" / "older").exists()
+    record = latest_record(tmp_path / "state", "state_retention")
+    assert record["paths"] == 0 and record["bytes"] == 0 and record["deleted"] == []
+    output = capsys.readouterr().out
+    assert '"phase": "state_retention_budget_exhausted"' in output
+    assert '"phase": "state_retention_vacuum_skipped"' in output
+    # 没有截止时间之后，剩下的照常删除
+    monkeypatch.delenv("COSTFINDER_RUN_DEADLINE")
+    assert state_retention.main() == 0
+    assert not (tmp_path / "logs").exists()
+
+
 def test_apply_deletes_the_plan_and_records_it(tmp_path, monkeypatch, capsys):
     build(tmp_path)
     monkeypatch.setattr("sys.argv", ["state-retention", "--base", str(tmp_path), "--apply"])

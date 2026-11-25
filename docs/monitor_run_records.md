@@ -33,18 +33,47 @@ with transaction(Path('state')) as db:
 
 ## 运行上限
 
-`run-task` 按 `scripts/run_task.py` 的 `TASK_TIMEOUT_MINUTES` 限制每个任务的运行时间：命令在独立进程组中运行，超时后写入一行
-`run_task_timeout: ...`，整个进程组先收 SIGTERM，60 秒后 SIGKILL，运行的退出码记为 124；带 `--notify` 的任务把它发到飞书。
-Windows 任务自身的时间上限只结束 `wsl.exe`，不能可靠结束 WSL1 里的进程，所以上限放在 `run-task`。
-表里没有的任务必须带 `--timeout-minutes`，否则不运行。上限依据 2026-11-14 的实测（运行记录与每天证据、事件的写入时间）：
+定时任务最长运行 2 小时，一个任务停住不会拖住其他任务。时间限制分三层：
+
+1. **整个任务**：`run-task` 按 `utils/run_deadline.py` 的 `TASK_TIMEOUT_MINUTES` 限制运行时间，上限不超过 120 分钟；
+   表里没有的一次性命令必须带 `--timeout-minutes`（不超过 120），否则不运行。命令在独立会话中运行，超时后写入一行
+   `run_task_timeout: ...`，会话里的全部进程（包括各单项自己的进程组）先收 SIGTERM，60 秒后 SIGKILL，退出码记为 124。
+   超时一律发飞书通知，不带 `--notify` 的任务也发。命令正常结束后，会话里留下的进程同样被结束，释放它们持有的锁、端口与浏览器空间。
+2. **剩余时间**：`run-task` 把截止时间放进环境变量 `COSTFINDER_RUN_DEADLINE`，比强制结束早上限的 10%（最多 5 分钟），
+   留给任务写报告与生成 SQL。任务内部的循环在每项开始前比较剩余时间与这一项的预估用时，不够就不再开始新项：
+   - monitor 的事件：预估为该页面上一次实际处理的用时，没有记录时取 120 秒；没开始的事件记为 retryable，
+     原因 `run_budget_exhausted`，不计失败，由每小时重试接着处理。
+   - `scheduled_discovery` 的批次：剩余不足 40 分钟时不再开始批次。
+   - `data_quality`：先给 `state-retention` 留 10 分钟（实测 2.5–3.9 分钟）；重新抓取在截止时间前 30 分钟停止开始新页面，
+     把这 30 分钟留给随后处理这些页面事件的 monitor 子进程。
+   - `state-retention`：剩余不足 60 秒时停止删除并跳过 vacuum。
+3. **单项**：需要渲染的 monitor 事件、`scheduled_discovery` 的批次在独立进程组中运行，到上限整组结束。
+   - 事件上限为该页面上一次处理用时的 2 倍，限制在 10–40 分钟（没有记录时 10 分钟），且不超过剩余时间。
+     超时的事件记为 retryable，原因 `event_timeout`，计一次失败，连续 3 次后按现有规则暂停小时重试；
+     被运行截止时间截短的记为 `run_budget_exhausted`，不计失败。缓存命中的事件在父进程完成，不启动子进程。
+   - 批次上限 40 分钟，超时记为本次失败，下次从批次所在的阶段继续。
+
+每个事件准备完成即生成它的 pending SQL，运行被中途结束时已完成的事件不受影响。渲染槽位与 ego-lite 任务空间用
+`<状态目录>/render_locks/` 下的 flock 跨进程互斥，进程被结束时由内核释放。
+
+等锁也计入运行时间：`full_monitor`、`data_quality` 与 `state-retention` 在 `.monitor.lock` 被占用时等到截止时间，仍取不到即以
+`lock_wait_timeout:monitor` 失败；不经 `run-task` 运行时立即以 `lock_busy:monitor` 失败。每小时重试在锁被占用时直接以 0 退出。
+`scheduled_discovery` 发现上一轮仍在运行时打印 `scheduled_discovery_already_running` 并以 0 退出。抓取调度锁与
+`state-retention` 对 discovery 锁的等待同样以截止时间为限。
+
+Windows 任务计划（`utils/monitor_host_tasks.py`，部署时注册）的时间上限是 `run-task` 上限加 10 分钟。Windows 的上限只结束
+`wsl.exe`，不能可靠结束 WSL1 里的进程，所以主要限制在 `run-task`；它兜底 `run-task` 之外的环节停住的情形：任务都设为
+IgnoreNew，没有这个上限时停住的任务在 Windows 默认的 72 小时内不会再启动。
+
+上限依据 2026-11-25 读取的最近 14 天运行记录：
 
 | 任务 | 实测 | 上限 |
 | --- | --- | --- |
-| `full_monitor`（每天 UTC 08:30） | 按旧流程每天抓取约 240 页、处理 300–500 个事件，5.1–9.6 小时；现在只抓取 Firecrawl 判定有变化的页面 | 12 小时（UTC 20:30 前结束，不与次日运行和 UTC 01:00 的数据质量检查重叠） |
-| `failure_retry`（每小时） | 无记录 | 55 分钟 |
-| `data_quality`（每天 UTC 01:00） | 复查抓取每页约 0.3 秒；保留清理首次删除 112 GB 用时 3.9 分钟 | 2 小时 |
-| `scheduled_discovery`（每 5 分钟） | 无事可做时 0 分钟，推进批次时 2.6–32 分钟 | 2 小时（未完成的阶段下次运行重新执行） |
-| `crawl_due`（每天） | 旧流程自己抓取时 6–12.5 分钟；现在只做排期与 Firecrawl 接口调用 | 30 分钟 |
+| `full_monitor`（每天 00:30 太平洋时间） | 31–121 分钟；每个事件中位数 2 秒、95% 107 秒、99% 381 秒，最长 54 分钟（`/collections/` 页面逐个渲染商品链接） | 120 分钟 |
+| `failure_retry`（每小时 41 分） | 多数不到 3 分钟，单个停住的页面曾使一次运行达到 55 分钟 | 45 分钟（在下一个 30 分启动的 `full_monitor` 之前结束） |
+| `data_quality`（每天 UTC 01:05） | 26–100 分钟 | 120 分钟 |
+| `scheduled_discovery`（每 5 分钟） | 无事可做时 0 分钟，正常推进 54 分钟以内 | 120 分钟；单个批次 40 分钟 |
+| `crawl_due`（每天 03:30 太平洋时间） | 12.5 分钟以内 | 30 分钟 |
 | `services`（登录时） | 等待 dockerd 最多 3 分钟，再启动容器 | 20 分钟 |
 | `ocr_service` | 常驻服务 | 无 |
 

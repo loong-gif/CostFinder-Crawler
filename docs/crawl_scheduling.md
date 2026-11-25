@@ -91,7 +91,7 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
 每次运行与输出记入同一个库（任务 `scheduled_discovery`）。
 - 登记、页面抽取、offer 抽取和服务关联生成的 SQL 经 `state/pending_sql/` 交给本机每 5 分钟执行；服务器确认 `applied/` 后才进入下一阶段。被拒的 SQL 基于新快照重新规划，待核验页面留在批次中继续处理。
 - 页面标题与路径共同明确指向其他城市时，审核和抽取都会排除该页面；每次重新抓取使用新的原始数据目录，抽取只读取本次抓取结果。
-- 任务使用 `state/scheduled_discovery/.lock` 避免重复运行，城市调度状态与到期抓取共用 `state/crawl_schedule/.lock`。中断后重新启动同一任务即可恢复；不得手动移动待执行 SQL 充当执行确认。
+- 任务使用 `state/scheduled_discovery/.lock` 避免重复运行（上一轮仍在运行时以 0 退出），城市调度状态与到期抓取共用 `state/crawl_schedule/.lock`。每个批次一次推进最多 40 分钟，超时的批次记为本次失败，下次从它所在的阶段继续；剩余时间不足 40 分钟时本轮不再开始批次（`docs/monitor_run_records.md`「运行上限」）。中断后重新启动同一任务即可恢复；不得手动移动待执行 SQL 充当执行确认。
 - 主题搜索批次：本机运行一条命令，在服务器上建立批次并立即启动 `CostFinderScheduledDiscovery`，之后与城市批次一样由定时任务推进到完成：
 
   ```bash

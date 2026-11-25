@@ -35,10 +35,50 @@ def test_the_child_sees_its_run_id(tmp_path):
 
 
 def test_a_background_process_holding_the_output_pipe_does_not_keep_the_run_open(tmp_path):
+    pid_file = tmp_path / "background.pid"
     started = time.monotonic()
-    code = run(tmp_path, "services", ["sh", "-c", "sleep 60 & echo started"], False, None)
+    code = run(tmp_path, "services", ["sh", "-c", f"sleep 60 & echo $! > {pid_file}; echo started"], False, None)
     assert code == 0 and time.monotonic() - started < 15
     assert _runs(tmp_path)[0]["exit_code"] == 0
+    # 命令结束时组里留下的进程一并结束；setsid 启动的常驻进程不在组里，不受影响
+    time.sleep(0.5)
+    assert not _alive(int(pid_file.read_text()))
+
+
+def test_the_child_sees_a_deadline_before_the_hard_limit(tmp_path):
+    started = time.time()
+    run(tmp_path, "crawl_due", ["sh", "-c", 'echo "$COSTFINDER_RUN_DEADLINE"'], False, 30)
+    [row] = _runs(tmp_path)
+    deadline = float(output_tail(tmp_path, row["id"], 1)[0])
+    # 30 分钟上限，子进程看到的截止时间提前 3 分钟（上限的 10%，不超过 5 分钟）
+    assert started + 27 * 60 - 5 < deadline < time.time() + 27 * 60
+
+
+def test_a_resident_service_gets_no_deadline(tmp_path, monkeypatch):
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", "1")
+    run(tmp_path, "ocr_service", ["sh", "-c", 'echo "deadline=${COSTFINDER_RUN_DEADLINE:-none}"'], False, None)
+    assert output_tail(tmp_path, 1, 1) == ["deadline=none"]
+
+
+def test_a_one_off_limit_above_two_hours_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["run-task", "--state-dir", str(tmp_path), "--task", "backlog",
+                                     "--timeout-minutes", "121", "--", "true"])
+    with pytest.raises(SystemExit) as stopped:
+        run_task.main()
+    assert stopped.value.code == 2 and _runs(tmp_path) == []
+
+
+def test_every_scheduled_limit_is_at_most_two_hours():
+    assert all(limit is None or limit <= 120 for limit in run_task.TASK_TIMEOUT_MINUTES.values())
+    assert [task for task, limit in run_task.TASK_TIMEOUT_MINUTES.items() if limit is None] == ["ocr_service"]
+
+
+def test_a_timeout_is_reported_even_without_notify(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify_monitor_run, "send_text", lambda text: sent.append(text) or "message")
+    monkeypatch.setattr(run_task, "KILL_GRACE_SECONDS", 1.0)
+    code = run(tmp_path, "scheduled_discovery", ["sh", "-c", "sleep 300"], False, 0.02)
+    assert code == TIMEOUT_EXIT and len(sent) == 1 and "run_task_timeout" in sent[0]
 
 
 def test_a_failed_data_quality_run_sends_the_output_tail(tmp_path, monkeypatch):
@@ -88,7 +128,22 @@ def test_a_run_past_its_limit_is_stopped_with_everything_it_started_and_reported
     assert len(sent) == 1 and "run_task_timeout" in sent[0]
 
 
+def test_a_timeout_also_stops_items_running_in_their_own_process_groups(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify_monitor_run, "send_text", lambda text: "message")
+    monkeypatch.setattr(run_task, "KILL_GRACE_SECONDS", 1.0)
+    pid_file = tmp_path / "item.pid"
+    # 命令用 run_group 启动单项（自己的进程组），单项再派生孙进程；整个任务超时后它们都要结束
+    item = f"sleep 300 & echo $! > {pid_file}; sleep 300"
+    script = (f"import sys; sys.path.insert(0, {str(ROOT)!r}); from utils.run_deadline import run_group; "
+              f"run_group(['sh', '-c', {item!r}], 600, 1)")
+    code = run(tmp_path, "crawl_due", [sys.executable, "-c", script], False, 0.02)
+    assert code == TIMEOUT_EXIT
+    time.sleep(0.5)
+    assert not _alive(int(pid_file.read_text()))
+
+
 def test_a_command_ignoring_sigterm_is_killed_after_the_grace_period(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify_monitor_run, "send_text", lambda text: "message")
     monkeypatch.setattr(run_task, "KILL_GRACE_SECONDS", 1.0)
     started = time.monotonic()
     code = run(tmp_path, "crawl_due", ["sh", "-c", "trap '' TERM; while :; do sleep 1; done"], False, 0.02)

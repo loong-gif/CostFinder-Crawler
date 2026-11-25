@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from utils.run_deadline import TIMEOUT_EXIT  # noqa: E402
 from utils.run_notification import crash_message, report_message, run_has_work, send_text  # noqa: E402
 from utils.run_records import output_tail, run_row  # noqa: E402
 from utils.state_db import latest_record  # noqa: E402
@@ -23,6 +24,9 @@ RUN_TYPES = ("full_monitor", "failure_retry", "data_quality")
 
 def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_tail: list[str]) -> str | None:
     """Text of the notice, or None when the run sends nothing."""
+    # 任何任务超时都通知
+    if exit_code == TIMEOUT_EXIT:
+        return crash_message(run_type=run_type, started_at=started_at, exit_code=exit_code, log_tail=log_tail)
     if run_type not in RUN_TYPES:
         raise ValueError(f"unknown run type: {run_type}")
     if run_type == "data_quality":

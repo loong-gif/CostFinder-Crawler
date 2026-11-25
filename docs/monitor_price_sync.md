@@ -8,8 +8,9 @@
 项目位于 `72.52.161.65` 的 `/home/loong/costfinder_monitor`，沿用 Windows 任务
 `CostFinderFirecrawlMonitor` 及其启动文件 `run_monitor_validation.sh`。
 主任务每天服务器当地时间 00:30 执行一次，时区为 Windows `Pacific Standard Time`
-（自动处理夏令时）。触发器为 Daily；错过执行时间后允许补跑。2026-11-06 已用 `Get-ScheduledTask` 核实：
-Daily、00:30，下次运行 2026-11-07 00:30。
+（自动处理夏令时）。触发器为 Daily；错过执行时间后允许补跑。四个定时任务 `CostFinderFirecrawlMonitor`、
+`CostFinderFirecrawlMonitorRetry`、`CostFinderDataQualityDaily`、`CostFinderCrawlDue` 由部署时的
+`utils/monitor_host_tasks.ensure_host_tasks` 注册，时间上限见 [`monitor_run_records.md`](monitor_run_records.md)「运行上限」。
 
 ### OCR 服务
 
@@ -68,8 +69,8 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
 另设每小时的 `CostFinderFirecrawlMonitorRetry`，运行 `run_monitor_retry.sh`；它只重试最新的
 transient 事件和最近一次失败晚于成功抓取的页面。两个入口共享 `.monitor.lock`，业务审查事件
 不会被每小时重新打开。
-数据质量审计入口为 `run_data_quality_daily.sh`，需另建每小时触发的 Windows 任务
-`CostFinderDataQualityDaily`；脚本只在上海时间 **09** 点执行，其余小时直接退出，因此不受太平洋
+数据质量审计入口为 `run_data_quality_daily.sh`，由每小时 05 分触发的 Windows 任务
+`CostFinderDataQualityDaily` 运行；脚本只在上海时间 **09** 点执行，其余小时直接退出，因此不受太平洋
 夏令时影响。它依次运行 `deactivate-expired`、`quality --management-api --recheck` 与 `state-retention --apply`，
 任一步失败即停止，并由 `run-task --notify` 发送失败通知（成功不通知；其他小时的空运行以 0 退出并覆盖任务的上次结果，
 失败只能靠通知被看见）。监控主机没有 Supabase CLI，同一条只读快照查询 `read.sql` 经 Supabase Management API 的
@@ -145,7 +146,8 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 | `pending_sql/applied/` | 已经 MCP 执行并标记的文件 |
 
 先把原始证据和事件可靠落盘，才推进快照。文件写入使用临时文件、原子替换和
-文件/目录同步。整个任务和重试任务共用 `.monitor.lock`；运行重叠会退出。
+文件/目录同步。整个任务和重试任务共用 `.monitor.lock`：重试任务在锁被占用时以 0 退出，完整任务等到运行截止时间
+（[`monitor_run_records.md`](monitor_run_records.md)「运行上限」）。
 同 URL 仅处理最新事件，价格反复变化不会被永久去重。
 
 空正文、HTTP/浏览器失败、未加载的可见图片、无法核验的背景资源、未检查的

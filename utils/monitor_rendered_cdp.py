@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import queue
 import socket
@@ -8,19 +9,42 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import requests
 
-from utils.ego_browser import DENY_PERMISSIONS_JS, ego_command
+from utils.ego_browser import DENY_PERMISSIONS_JS, browser_lock_dir, ego_command
 
 ROOT = Path(__file__).resolve().parents[1]
 EGO_RENDER_SPACE = "costfinder monitor render"
 BRIDGE_START_TIMEOUT_S = 90
 # 同时渲染的页面数；每个槽位独占一个任务空间（名称后缀为槽位号），空间里只有一个反复使用的页面
 RENDER_SLOT_COUNT = 2
-_RENDER_SLOTS: queue.Queue = queue.Queue()
-for _slot in range(RENDER_SLOT_COUNT):
-    _RENDER_SLOTS.put(_slot)
+RENDER_SLOT_POLL_S = 0.5
+
+
+@contextmanager
+def _render_slot(deadline: float) -> Iterator[int]:
+    """对 render_slot_{n}.lock 逐个尝试非阻塞 flock，取到即占用该槽位；全部被占用时每 0.5 秒重试，到 deadline 仍未取得即抛出。
+    每次打开新的文件描述符，同一进程内的多个线程也互斥；进程被结束时内核释放 flock。"""
+    directory = browser_lock_dir()
+    while True:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("rendered_browser_unavailable: render slots busy")
+        for slot in range(RENDER_SLOT_COUNT):
+            handle = open(directory / f"render_slot_{slot}.lock", "a")
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                handle.close()
+                continue
+            try:
+                yield slot
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                handle.close()
+            return
+        time.sleep(RENDER_SLOT_POLL_S)
 
 
 FRAME_VISIBILITY = """function() {
@@ -139,8 +163,7 @@ def ego_cdp_page(deadline: float):
 
     ego-browser 的 console 输出要到脚本结束才送出，所以端口由这里选定后传给桥接，再轮询 ping 直到桥接应答。
     """
-    slot = _RENDER_SLOTS.get()
-    try:
+    with _render_slot(deadline) as slot:
         port = _free_port()
         script = ((ROOT / "scripts/monitor_ego_bridge.js").read_text(encoding="utf-8")
                   .replace("__DENY_PERMISSIONS__", DENY_PERMISSIONS_JS)
@@ -165,5 +188,3 @@ def ego_cdp_page(deadline: float):
         finally:
             page.close()
             process.wait(timeout=60)
-    finally:
-        _RENDER_SLOTS.put(slot)

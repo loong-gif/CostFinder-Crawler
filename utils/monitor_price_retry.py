@@ -23,6 +23,16 @@ class RetryLimits:
             # 早于记录首次失败时间的条目：已知最早的失败就是最后一次失败
             for value in self.state.setdefault(stage, {}).values():
                 value.setdefault("first_failed_at", value["last_failed_at"])
+        # 每个来源上次事件处理的用时（秒），预估下一次是否来得及、并设定单项上限
+        self.state.setdefault("event_seconds", {})
+
+    def last_seconds(self, url) -> float | None:
+        row = self.state["event_seconds"].get(normalize_source_url(url))
+        return None if row is None else row["seconds"]
+
+    def record_seconds(self, url, seconds):
+        self.state["event_seconds"][normalize_source_url(url)] = {"url": url, "seconds": seconds, "at": now()}
+        self.save()
 
     def save(self):
         atomic_json(self.path, self.state)
@@ -88,6 +98,8 @@ class RetryLimits:
         for stage in STAGES:
             self.state[stage] = {key: value for key, value in self.state[stage].items()
                                  if normalize_source_url(value["url"]) in keep}
+        self.state["event_seconds"] = {key: value for key, value in self.state["event_seconds"].items()
+                                       if normalize_source_url(value["url"]) in keep}
         self.save()
 
     def paused_sources(self):
