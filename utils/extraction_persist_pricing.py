@@ -134,9 +134,10 @@ def build_master_from_offer(
             for item in items_in
             if item.get("unit_price") is not None
         ]
+        # 与原价相同的单价是原价（「normally $1200/session」），不是优惠价
         if item_prices and len(item_prices) == len(items_in) and all(
             abs(price - item_prices[0]) <= 0.011 for price in item_prices
-        ):
+        ) and (master.get("regular_price") is None or abs(item_prices[0] - master["regular_price"]) > 0.011):
             master["discount_price"] = item_prices[0]
     if offer.get("discount_percent") is not None:
         master["discount_percent"] = float(offer["discount_percent"])

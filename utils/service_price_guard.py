@@ -12,6 +12,8 @@ _UNIT_COUNT_RE = re.compile(
     r"(?:up\s+to\s+)?(\d+)\s*(?:u\b|units?\b)",
     re.IGNORECASE,
 )
+# 「20, 40 or 60 Units」：单位只写在最后一个数字后面，几个数字是可选的购买数量，最后一个不是交付数量
+_COUNT_CHOICES_BEFORE = re.compile(r"\d+\s*(?:,|/|\bor\b|\band\b)\s*$", re.IGNORECASE)
 _PER_UNIT_SIGNAL = re.compile(
     r"\$\s*\d+(?:\.\d+)?\s*(?:(?:/|per)\s*|a\s+)(?:u(?:nit)?s?)\b",
     re.IGNORECASE,
@@ -172,6 +174,7 @@ def derive_offer_item_pricing(
         for match in _UNIT_COUNT_RE.finditer(blob)
         if int(match.group(1)) > 0
         and not quantity_has_bound(blob[max(0, match.start(1) - 35):match.start(1)], blob[match.end():])
+        and not _COUNT_CHOICES_BEFORE.search(blob[max(0, match.start(1) - 20):match.start(1)])
     }
     count = next(iter(counts)) if len(counts) == 1 else None
     if count is not None and len(items) == 1:

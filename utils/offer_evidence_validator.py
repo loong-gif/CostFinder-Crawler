@@ -39,7 +39,7 @@ _STRUCK_PRICE = re.compile(
 )
 # 「$N Value」里的 Value 跟在金额之后，说明该金额是原价；其后的金额不是原价
 _REGULAR_PREFIX = re.compile(
-    r"\b(?:was|reg(?:ular(?:ly)?)?\.?(?:\s+retail)?|retail|original|list\s+price|compare\s+at"
+    r"\b(?:was|reg(?:ular(?:ly)?)?\.?(?:\s+retail)?|retail|original(?:ly)?|normally|usually|list\s+price|compare\s+at"
     r"|(?<!\d\s)(?<!\d)value|valued\s+at)(?:\s+price)?(?:\s+of)?\s*[:=]?\s*$",
     re.I,
 )

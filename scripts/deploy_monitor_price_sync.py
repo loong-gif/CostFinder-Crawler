@@ -67,7 +67,8 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/run_deadline.py", "utils/service_mapping_confirmations.py", "utils/llm_quota_fallback.py",
     "utils/offer_stage_extract.py", "utils/page_extraction_snapshot.py", "utils/page_extraction_memberships.py",
     "utils/page_extraction_promotions.py", "utils/page_extraction_source_review.py", "utils/promo_extraction.py",
-    "utils/scrape_markdown.py", "utils/offer_extraction_llm.py",
+    "utils/scrape_markdown.py", "utils/offer_extraction_llm.py", "utils/offer_evidence_validator.py",
+    "utils/service_price_guard.py", "utils/extraction_persist_pricing.py",
 })
 
 
