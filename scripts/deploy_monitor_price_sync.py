@@ -62,7 +62,7 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/topic_search.py", "utils/discovery_logic.py", "config/discovery_filters.py",
     "utils/service_recognition.py", "utils/service_linking.py", "scripts/render_review_deep.js",
     "utils/offer_stage_reconcile.py", "utils/monitor_pending_sql.py", "scripts/discover_new_promo_pages.py",
-    "utils/area_discovery.py",
+    "utils/area_discovery.py", "utils/discovery_snapshot.py",
 })
 
 

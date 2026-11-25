@@ -42,6 +42,12 @@ def test_discovery_reads_the_database_through_an_automatic_read_only_snapshot(tm
     assert not contexts[3].never_processed  # 已有服务记录
 
 
+def test_a_website_stored_as_a_bare_domain_gets_a_scheme():
+    snapshot = {"businesses": [{"business_id": 1, "website": " opalmdaesthetics.com "},
+                               {"business_id": 2, "website": "http://b.com/"}]}
+    assert [row["website"] for row in business_rows(snapshot)] == ["https://opalmdaesthetics.com", "http://b.com/"]
+
+
 def test_a_truncated_snapshot_stops_the_command(tmp_path, monkeypatch):
     broken = {name: rows for name, rows in TABLES.items() if name != "offers"}
     monkeypatch.setattr(pipeline_db, "read_snapshot", _reader(broken))

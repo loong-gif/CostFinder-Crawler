@@ -22,8 +22,13 @@ def read_discovery_snapshot(batch: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def business_rows(snapshot: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """有网站的商家，按 business_id 排序。"""
-    rows = [row for row in snapshot["businesses"] if str(row.get("website") or "").strip()]
+    """有网站的商家，按 business_id 排序。库里部分网站只存了域名（opalmdaesthetics.com）：补上 https://，
+    否则 Firecrawl 与 ego-lite 都打不开，商家每轮都按出错重跑。"""
+    rows = []
+    for row in snapshot["businesses"]:
+        website = str(row.get("website") or "").strip()
+        if website:
+            rows.append({**row, "website": website if "://" in website else "https://" + website})
     return sorted(rows, key=lambda row: row["business_id"])
 
 
