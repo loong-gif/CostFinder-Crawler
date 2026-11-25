@@ -7,6 +7,8 @@ import fcntl
 import os
 import signal
 import subprocess
+import sys
+import threading
 import time
 from typing import IO
 
@@ -143,11 +145,35 @@ def stop_session(sid: int, grace_seconds: float) -> None:
     signal_session(sid, signal.SIGKILL)
 
 
-def run_group(command: list[str], limit_seconds: float, grace_seconds: float, **popen_kwargs) -> tuple[int, bool]:
+def _copy_lines(stream: IO[bytes], prefix: str) -> None:
+    for line in iter(stream.readline, b""):
+        sys.stdout.write(prefix + line.decode(errors="replace"))
+        sys.stdout.flush()
+
+
+def run_group(command: list[str], limit_seconds: float, grace_seconds: float, *, line_prefix: str | None = None,
+              **popen_kwargs) -> tuple[int, bool]:
     """在独立进程组中运行 command，最多 limit_seconds 秒；返回 (退出码, 是否超时)。
     进程组留在 run-task 建立的会话里：整个任务超时时 run-task 按会话结束，单项的进程组一并结束。
-    结束后（正常退出或超时）组里留下的进程一并结束，不占用浏览器、锁与端口。"""
+    结束后（正常退出或超时）组里留下的进程一并结束，不占用浏览器、锁与端口。
+    line_prefix：输出的每行加上前缀再写到本进程的标准输出（几项同时运行时区分各项的输出）。"""
+    if line_prefix is not None:
+        popen_kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     child = subprocess.Popen(command, process_group=0, **popen_kwargs)
+    copier = None
+    if line_prefix is not None:
+        copier = threading.Thread(target=_copy_lines, args=(child.stdout, line_prefix), daemon=True)
+        copier.start()
+    try:
+        return _wait_group(child, limit_seconds, grace_seconds)
+    finally:
+        if copier is not None:
+            # 组里的进程都已结束，管道随之关闭，复制线程读完剩余输出后退出
+            copier.join(timeout=grace_seconds)
+            child.stdout.close()
+
+
+def _wait_group(child: subprocess.Popen, limit_seconds: float, grace_seconds: float) -> tuple[int, bool]:
     try:
         code = child.wait(timeout=limit_seconds)
         timed_out = False

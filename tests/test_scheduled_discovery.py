@@ -274,6 +274,66 @@ def test_no_batch_starts_when_the_remaining_time_is_below_the_batch_limit(tmp_pa
     assert not list(root.glob("*/ran"))
 
 
+def _recording_runner(seconds: float = 0.3):
+    """记录每个批次开始与结束时间的批次执行函数；名字含 fail 的批次返回非零退出码。"""
+    import threading
+    import time
+    spans, lock = {}, threading.Lock()
+
+    def run_one(batch: Path) -> int:
+        start = time.monotonic()
+        time.sleep(seconds)
+        with lock:
+            spans[batch.name] = (start, time.monotonic())
+        return 1 if "fail" in batch.name else 0
+    return run_one, spans
+
+
+def _overlap(spans, a, b) -> bool:
+    return spans[a][0] < spans[b][1] and spans[b][0] < spans[a][1]
+
+
+def test_batches_with_separate_businesses_run_at_the_same_time_up_to_the_limit():
+    claimed = {"a": {"business:1"}, "b_fail": {"business:2"}, "c": {"business:3"}}
+    run_one, spans = _recording_runner()
+    failed, not_started = scheduled_discovery.run_parallel(
+        [Path(name) for name in claimed], lambda batch: frozenset(claimed[batch.name]), run_one, 2, lambda: True)
+    assert failed == ["b_fail"] and not_started == []
+    assert _overlap(spans, "a", "b_fail")
+    # 同时最多 2 个：c 在 a 或 b_fail 结束之后才开始
+    assert spans["c"][0] >= min(spans["a"][1], spans["b_fail"][1])
+
+
+def test_batches_sharing_a_business_or_registration_wait_for_each_other():
+    claimed = {"a": {"business:1", "business:2"}, "b": {"business:2"}, "c": {"business:9"},
+               "r1": {"registration"}, "r2": {"registration"}}
+    run_one, spans = _recording_runner()
+    failed, not_started = scheduled_discovery.run_parallel(
+        [Path(name) for name in claimed], lambda batch: frozenset(claimed[batch.name]), run_one, 5, lambda: True)
+    assert failed == [] and not_started == []
+    assert not _overlap(spans, "a", "b") and not _overlap(spans, "r1", "r2")
+    assert _overlap(spans, "a", "c") and _overlap(spans, "a", "r1")
+
+
+def test_no_new_batch_starts_once_the_time_budget_is_used():
+    starts = iter([True, False])
+    run_one, spans = _recording_runner(0.05)
+    failed, not_started = scheduled_discovery.run_parallel(
+        [Path("a"), Path("b")], lambda batch: frozenset({batch.name}), run_one, 1, lambda: next(starts, False))
+    assert list(spans) == ["a"] and not_started == ["b"]
+
+
+def test_a_batch_claims_the_master_table_while_registering_and_its_businesses_after(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("COSTFINDER_CRAWL_STATE_DIR", str(tmp_path / "schedule"))
+    batch = tmp_path / "20261111T000000000000Z"
+    batch.mkdir()
+    assert scheduled_discovery.claims(batch) == {"registration"}
+    monkeypatch.setattr(scheduled_discovery, "run_registration", lambda path: {"status": "ready", "business_ids": [4, 7]})
+    # 登记完成后交回调度：按商家判定能否与其他批次同时推进
+    assert run_batch(batch) == "registered"
+    assert scheduled_discovery.claims(batch) == {"business:4", "business:7"}
+
+
 def test_city_check_waits_until_0430_and_limits_daily_batches():
     pacific = ZoneInfo("America/Los_Angeles")
     assert not city_check_due([], datetime(2026, 11, 11, 3, 30, tzinfo=pacific))

@@ -7,8 +7,10 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, time, timezone
 from pathlib import Path
+from typing import Callable
 
 from utils.crawl_schedule_state import load_state, save_state
 from utils.discovery_scrapes import scrapes_dir
@@ -30,6 +32,9 @@ NEXT = {"pages": "offers", "offers": "link", "link": "activate", "activate": "fi
 MAX_CITIES_PER_DAY = 5
 # 一个批次一次推进的上限；正常整轮运行最长 54 分钟且包含多个批次
 BATCH_LIMIT_SECONDS = 40 * 60
+# 同时推进的批次数。主机 12 核、60 GB 内存；每个批次渲染时开 4 个 ego-lite 分片，3 个批次同时渲染即 12 个页面
+MAX_PARALLEL_BATCHES = 3
+REGISTRATION_CLAIM = "registration"
 BATCH_KILL_GRACE_SECONDS = 60
 
 
@@ -169,6 +174,8 @@ def run_batch(batch: Path) -> str:
                 return result["status"]
             state.update(stage="discover", business_ids=result["business_ids"], attempt=0)
             save(batch, state)
+            # 登记完成才知道批次涉及哪些商家：交回调度，按商家判定与其他批次能否同时推进（run）
+            return "registered"
         elif stage == "discover":
             if not state["business_ids"]:
                 state["stage"] = "done"
@@ -308,7 +315,8 @@ def run_isolated(batch: Path) -> int:
     """批次在独立进程组中推进：报错只终止这个批次的进程（完整报错写入日志），其余批次照常推进。
     超过 BATCH_LIMIT_SECONDS 即结束整组（含批次派生的子进程）并记为失败，阶段已写在 state.json，下次从该阶段继续。"""
     code, timed_out = run_group([sys.executable, str(COMMAND), "scheduled-discovery", "batch", str(batch)],
-                                item_limit(BATCH_LIMIT_SECONDS), BATCH_KILL_GRACE_SECONDS, cwd=PROJECT_ROOT)
+                                item_limit(BATCH_LIMIT_SECONDS), BATCH_KILL_GRACE_SECONDS, cwd=PROJECT_ROOT,
+                                line_prefix=f"[{batch.name}] ")
     if timed_out:
         print(json.dumps({"phase": "batch_timeout", "batch": batch.name}), flush=True)
         return code or TIMEOUT_EXIT
@@ -325,26 +333,52 @@ def run() -> None:
             print("scheduled_discovery_already_running", flush=True)
             return
         batches = sorted(path for path in ROOT.iterdir() if path.is_dir())
-        failed = []
         active = [batch for batch in batches if stage_of(batch) not in ("done", "idle")]
-        for index, batch in enumerate(active):
-            if not fits(BATCH_LIMIT_SECONDS):
-                print(json.dumps({"phase": "discovery_budget_exhausted",
-                                  "remaining_batches": [path.name for path in active[index:]]}), flush=True)
-                break
-            if run_isolated(batch):
-                failed.append(batch.name)
-        else:
-            # 登记阶段的 SQL 还没执行（或登记报错）时不开始新城市：同时登记会让两份 SQL 的快照互相过期
-            registration_waiting = any(stage_of(batch) == "registration" for batch in batches)
-            if not registration_waiting and city_check_due(batches, datetime.now().astimezone()):
-                if fits(BATCH_LIMIT_SECONDS):
-                    batch = ROOT / batch_name(datetime.now(timezone.utc))
-                    batch.mkdir()
-                    if run_isolated(batch):
-                        failed.append(batch.name)
-                else:
-                    print(json.dumps({"phase": "discovery_budget_exhausted", "remaining_batches": ["new_city"]}),
-                          flush=True)
+        # 登记阶段的批次还没完成（SQL 未执行或登记报错）时不开始新城市：同时登记会让两份 SQL 的快照互相过期
+        if (not any(stage_of(batch) == "registration" for batch in active)
+                and city_check_due(batches, datetime.now().astimezone())):
+            batch = ROOT / batch_name(datetime.now(timezone.utc))
+            batch.mkdir()
+            active.append(batch)
+        failed, not_started = run_parallel(active, claims, run_isolated, MAX_PARALLEL_BATCHES,
+                                           lambda: fits(BATCH_LIMIT_SECONDS))
+        if not_started:
+            print(json.dumps({"phase": "discovery_budget_exhausted", "remaining_batches": not_started}), flush=True)
         if failed:
             raise SystemExit(f"failed batches: {failed}")
+
+
+def claims(batch: Path) -> frozenset[str]:
+    """批次推进时改动的对象。登记阶段改动商家主表：同时登记会让两份 SQL 的快照互相过期；
+    之后各阶段的 SQL 只改动批次的商家，执行时核对规划时的行，两个批次同时改同一家商家会让对方的 SQL 过时被拒。"""
+    state = load(batch) or {"stage": "registration"}
+    if state["stage"] == "registration":
+        return frozenset({REGISTRATION_CLAIM})
+    return frozenset(f"business:{business_id}" for business_id in state.get("business_ids", []))
+
+
+def run_parallel(batches: list[Path], claims_of: Callable[[Path], frozenset[str]], run_one: Callable[[Path], int],
+                 max_parallel: int, can_start: Callable[[], bool]) -> tuple[list[str], list[str]]:
+    """按顺序推进批次，最多 max_parallel 个同时进行；与进行中的批次改动对象有交集的批次等它们结束再开始。
+    can_start 为假时不再开始新的批次。返回 (失败的批次, 没有开始的批次)。"""
+    queue, failed, running = list(batches), [], {}
+    with ThreadPoolExecutor(max_workers=max_parallel) as pool:
+        while queue or running:
+            held = frozenset().union(*(claimed for _, claimed in running.values()))
+            for batch in list(queue):
+                if len(running) >= max_parallel or not can_start():
+                    break
+                claimed = claims_of(batch)
+                if claimed & held:
+                    continue
+                queue.remove(batch)
+                running[pool.submit(run_one, batch)] = (batch, claimed)
+                held |= claimed
+            if not running:
+                break
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in finished:
+                batch, _ = running.pop(future)
+                if future.result():
+                    failed.append(batch.name)
+    return failed, [batch.name for batch in queue]

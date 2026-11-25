@@ -49,6 +49,14 @@ def test_processes_left_behind_by_a_finished_item_are_stopped(tmp_path):
     assert not _alive(int(pid_file.read_text()))
 
 
+def test_an_item_output_is_prefixed_line_by_line(capsys):
+    started = time.monotonic()
+    # 留在后台的进程也持有输出管道：组结束后管道关闭，不会一直等下去
+    code, timed_out = run_group(["sh", "-c", "echo one; echo two >&2; sleep 300 &"], 30.0, 1.0, line_prefix="[b1] ")
+    assert (code, timed_out) == (0, False) and time.monotonic() - started < 10
+    assert capsys.readouterr().out.splitlines() == ["[b1] one", "[b1] two"]
+
+
 def test_a_busy_lock_is_waited_for_until_the_deadline(tmp_path, monkeypatch):
     monkeypatch.setattr(run_deadline, "LOCK_POLL_SECONDS", 0.1)
     with (tmp_path / ".lock").open("a") as holder, (tmp_path / ".lock").open("a") as waiter:
