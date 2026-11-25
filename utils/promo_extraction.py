@@ -28,7 +28,12 @@ promotion_content item is one fact that can be traced on the page: rephrasing is
 allowed, but every service, price, original price, discount, quantity, date and
 condition must appear on the page for this offer. Never infer a date or offer,
 compute a value, add commentary, join text from different places on the page, or
-include links, image markup or URLs. Use null when a campaign date is not explicit.
+include links, image markup or URLs. When the page states when the offer ends or is
+valid, including wording like "valid through/until <date>", "before <date>", "ends
+<date>" or booking windows "<date>-<date>", return that stated date as
+campaign_end_date exactly as written, without computing the day before. When several
+windows are stated, return the latest stated end date and the earliest stated start
+date. Never infer a date: use null when no campaign date is written.
 Each promotion must be one complete offer card: retain its name, price, original
 price, discount, quantity, eligibility and restrictions together. Exclude ordinary
 price lists, membership plans, articles, navigation and checkout UI. Never borrow
@@ -161,7 +166,24 @@ def _date_is_supported_by_evidence(value: Optional[str], evidence: str) -> bool:
         f"{parsed.month:02d}-{parsed.day:02d}-{parsed.year}",
     }
     normalized_evidence = _normalized_evidence_text(evidence)
-    return any(_normalized_evidence_text(variant) in normalized_evidence for variant in variants)
+    if any(_normalized_evidence_text(variant) in normalized_evidence for variant in variants):
+        return True
+    year2 = f"{parsed.year % 100:02d}"
+    short_year_patterns = [
+        rf"(?<![\d/]){parsed.month:0{pad}d}{sep}{parsed.day:0{pad}d}{sep}{year2}(?![\d/])"
+        for sep in ("/", "-")
+        for pad in (1, 2)
+    ]
+    day_ordinal = rf"{parsed.day}(?:st|nd|rd|th)?"
+    other_day = r"\d{1,2}(?:st|nd|rd|th)?"
+    months = rf"(?:{re.escape(month_long.casefold())}|{re.escape(month_short.casefold())})\.?"
+    year = rf",? {parsed.year}(?!\d)"
+    # 同一个月内的日期范围「Nov 1–30, 2026」：该日期是范围的起点或终点
+    range_patterns = [
+        rf"(?<![a-z]){months} {day_ordinal} ?- ?{other_day}{year}",
+        rf"(?<![a-z]){months} {other_day} ?- ?{day_ordinal}{year}",
+    ]
+    return any(re.search(pattern, normalized_evidence) for pattern in short_year_patterns + range_patterns)
 
 def _validated_schema_date(value: Any, field_name: str) -> Optional[str]:
     if value is None:

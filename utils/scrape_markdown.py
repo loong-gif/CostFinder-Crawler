@@ -25,8 +25,12 @@ def _normalize_blank_lines(text: str) -> str:
     return text.strip()
 
 
+# 正文的一级标题：ATX「# 标题」，或 setext（一行文字紧跟一行三个以上的 =）。标题之前是导航、通知卡片等页头区域
+_PAGE_TITLE = re.compile(r"(?m)^(?:#\s+\S|[^\s=#][^\n]*\n={3,}[ \t]*$)")
+
+
 def _trim_leading_chrome(text: str) -> str:
-    match = re.search(r"(?m)^#\s+\S", text)
+    match = _PAGE_TITLE.search(text)
     if not match or match.start() == 0:
         return text
     prefix = text[: match.start()]
@@ -52,7 +56,7 @@ def banner_offer_line(line: str) -> bool:
 def site_banner_blocks(raw_markdown: str) -> list[str]:
     """正文第一个一级标题之前（导航、通知卡片等页头区域）带折扣措辞的横幅块：以小标题开头，到下一个标题为止，
     原样保留其中的文字与条款链接；同一横幅重复出现时只保留一次。促销中心页用它补回被 _trim_leading_chrome 删掉的全站横幅。"""
-    match = re.search(r"(?m)^#\s+\S", raw_markdown)
+    match = _PAGE_TITLE.search(raw_markdown)
     prefix = raw_markdown[: match.start()] if match else ""
     blocks: list[str] = []
     seen: set[str] = set()

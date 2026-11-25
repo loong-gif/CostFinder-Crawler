@@ -76,6 +76,31 @@ def test_truncate_adds_marker() -> None:
     assert "truncated" in out
 
 
+def test_prepare_trims_site_banner_above_a_setext_title() -> None:
+    raw = (
+        "[Skip to content](#main)\n\n[Spring Sale 20% off](/sale)\n\n"
+        "Membership Credit Sharing\n=========================\n\n"
+        "Members may share credits with family."
+    )
+
+    out = prepare_scrape_markdown(raw)
+
+    assert out.startswith("Membership Credit Sharing")
+    assert "Spring Sale" not in out
+    assert "Members may share credits" in out
+
+
+def test_site_banners_come_only_from_above_a_setext_title() -> None:
+    from utils.scrape_markdown import site_banner_blocks
+    raw = (
+        "### Holiday Sale\n\n20% off all facials\n\n"
+        "Specials\n========\n\n"
+        "### Botox Special\n\nSave $50 on Botox"
+    )
+    blocks = site_banner_blocks(raw)
+    assert blocks == ["### Holiday Sale\n\n20% off all facials"]
+
+
 def test_denoise_removes_cookie_and_subscribe_noise_without_removing_price() -> None:
     raw = (
         "# Summer Special\n\nBotox $10/unit through August 31.\n\n"
