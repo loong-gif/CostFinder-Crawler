@@ -64,7 +64,7 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/offer_stage_reconcile.py", "utils/monitor_pending_sql.py", "scripts/discover_new_promo_pages.py",
     "utils/area_discovery.py", "utils/discovery_snapshot.py", "utils/discovery_scrapes.py",
     "utils/page_discovery_run.py", "utils/firecrawl_scrape_raw_db.py", "scripts/scrape_urls_to_raw.py",
-    "utils/run_deadline.py",
+    "utils/run_deadline.py", "utils/service_mapping_confirmations.py",
 })
 
 
