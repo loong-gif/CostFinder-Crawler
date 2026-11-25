@@ -1,11 +1,13 @@
-# Gemini 额度用尽（429 重试用尽）时，抽取请求改由 CPA 上的 claude-haiku-5-5 完成
+# Gemini 额度用尽（429 重试用尽）时，抽取请求改由 CPA 上的 claude-sonnet-5-5 完成。
+# 抽取要求 offer 原文逐字取自页面：claude-haiku-5-5 会改写或合并原文，Woodland Hills 区域批次 45 条促销里 38 条 offer 因此被拒
 from __future__ import annotations
 
 import os
+import threading
 
 from utils.service_endpoints import CPA_URL
 
-FALLBACK_MODEL = "claude-haiku-5-5"
+FALLBACK_MODEL = "claude-sonnet-5-5"
 
 
 class LLMQuotaExceeded(RuntimeError):
@@ -17,21 +19,42 @@ class QuotaFallbackClient:
         self.primary = primary
         self.fallback = fallback
         self.monthly_cap_exhausted = False
+        self._answered = threading.local()
+
+    @property
+    def model(self) -> str:
+        """接下来回答的模型：额度用尽后是备用模型。缓存按它查找，备用模型的回答不会冒充主模型的回答。"""
+        return str(self.fallback.model if self.monthly_cap_exhausted else self.primary.model)
+
+    @property
+    def answered_model(self) -> str:
+        """本线程最近一次回答的模型。"""
+        return self._answered.model
 
     def create_json_response(self, messages, *, json_schema=None):
         if self.monthly_cap_exhausted:
-            return self.fallback.create_json_response(messages, json_schema=json_schema)
+            return self._from(self.fallback, messages, json_schema)
         try:
-            return self.primary.create_json_response(messages, json_schema=json_schema)
+            return self._from(self.primary, messages, json_schema)
         except LLMQuotaExceeded as exc:
             if "monthly spending cap" in str(exc).lower():
                 self.monthly_cap_exhausted = True
                 print("Gemini monthly spending cap reached; using CPA for this run", flush=True)
-            return self.fallback.create_json_response(messages, json_schema=json_schema)
+            return self._from(self.fallback, messages, json_schema)
+
+    def _from(self, client, messages, json_schema):
+        payload = client.create_json_response(messages, json_schema=json_schema)
+        self._answered.model = str(client.model)
+        return payload
 
     def __getattr__(self, name):
         # 图片等其余方法只由主客户端提供，不走备用模型
         return getattr(self.primary, name)
+
+
+def answering_model(client) -> str:
+    """刚才回答的模型：配了备用模型的客户端按实际回答的一方，其余客户端就是它自己的模型。缓存按它存放。"""
+    return client.answered_model if isinstance(client, QuotaFallbackClient) else str(client.model)
 
 
 def with_cpa_fallback(primary, client_class):

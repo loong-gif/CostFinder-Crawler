@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from utils.llm_quota_fallback import answering_model
 from utils.pipeline_db import literal
 from utils.promo_value_review import different_page_cities
 from utils.source_url import source_url_key
@@ -71,14 +72,15 @@ def latest_scrapes(rows: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     return newest
 
 
-def _cached(cache_dir: Path, name: str, produce: Callable[[], Any]) -> Any:
-    """缓存 LLM 原始回答；回答是否可用由调用方每次按确定性规则判定，判定结果不写入缓存。"""
-    path = cache_dir / f"{name}.json"
+def _cached(cache_dir: Path, name_for: Callable[[str], str], llm: Any, produce: Callable[[], Any]) -> Any:
+    """缓存 LLM 原始回答；回答是否可用由调用方每次按确定性规则判定，判定结果不写入缓存。
+    按模型查找与存放：主模型额度用尽时由备用模型回答，回答存在备用模型名下，额度恢复后主模型重新抽取。"""
+    path = cache_dir / f"{name_for(str(llm.model))}.json"
     if path.exists():
         return json.loads(path.read_text())
     value = produce()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False))
+    (cache_dir / f"{name_for(answering_model(llm))}.json").write_text(json.dumps(value, ensure_ascii=False))
     return value
 
 
@@ -88,12 +90,14 @@ def _page_evidence(row: Mapping[str, Any]) -> str:
                        (str(row.get("markdown") or "").strip(), str(row.get("markdown_ocr") or "").strip()) if value)
 
 
-def _cache_name(kind: str, row: Mapping[str, Any], evidence: str, *, llm: Any, schema: Mapping[str, Any],
-                prompt: str) -> str:
-    """缓存键覆盖证据、schema、提示词与模型，任一变化都重新调用 LLM。"""
-    digest = hashlib.sha256("\n\x00".join(
-        [evidence, json.dumps(schema, sort_keys=True), prompt, str(llm.model)]).encode()).hexdigest()[:16]
-    return f"{kind}-{row['request_fingerprint']}-{digest}"
+def _cache_name(kind: str, row: Mapping[str, Any], evidence: str, *, schema: Mapping[str, Any],
+                prompt: str) -> Callable[[str], str]:
+    """缓存键覆盖证据、schema、提示词与模型，任一变化都重新调用 LLM；返回按模型名生成键的函数。"""
+    def name_for(model: str) -> str:
+        digest = hashlib.sha256("\n\x00".join(
+            [evidence, json.dumps(schema, sort_keys=True), prompt, model]).encode()).hexdigest()[:16]
+        return f"{kind}-{row['request_fingerprint']}-{digest}"
+    return name_for
 
 
 def database_state(snapshot: Mapping[str, list[dict[str, Any]]], business_ids: list[int]) -> dict[str, Any]:

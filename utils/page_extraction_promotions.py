@@ -33,8 +33,8 @@ def _extract_promotion_page(page: Mapping[str, Any], row: Mapping[str, Any], *, 
         reason = "promotion_source_quote_not_verbatim" if review["unverified_quotes"] else "source_page_not_promotion"
         return {"reject": reason, "source_review": review}
     note = _hub_note(page["url"])
-    name = _cache_name("promotion", row, evidence, llm=llm, schema=schema, prompt=PROMOTION_SYSTEM_PROMPT + note)
-    payload = _cached(cache_dir, name, lambda: llm_extract_promotions(
+    name_for = _cache_name("promotion", row, evidence, schema=schema, prompt=PROMOTION_SYSTEM_PROMPT + note)
+    payload = _cached(cache_dir, name_for, llm, lambda: llm_extract_promotions(
         llm, source_url=page["url"], evidence=evidence, schema=schema, extra_instruction=note.strip()))
     items = payload.get("promotions") or []
     if not items:

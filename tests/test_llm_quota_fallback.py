@@ -74,7 +74,26 @@ def test_other_errors_do_not_use_the_fallback_model():
     fallback.create_json_response.assert_not_called()
 
 
-def test_build_client_wires_claude_haiku_through_cpa(monkeypatch):
+def test_fallback_answers_are_cached_under_the_fallback_model(tmp_path):
+    from utils.llm_quota_fallback import answering_model
+    from utils.offer_stage_extract import extract_source
+    primary, fallback = MagicMock(model="gemini-2.5-flash-lite"), MagicMock(model=FALLBACK_MODEL)
+    primary.create_json_response.side_effect = LLMQuotaExceeded("monthly spending cap exceeded")
+    fallback.create_json_response.return_value = {"offers": []}
+    client = QuotaFallbackClient(primary, fallback)
+    row = {"promotion_id": 1, "promotion_title": "Specials", "source_url": "https://a.test/specials"}
+    assert extract_source(client, {"type": "object"}, "clinic_promotions", row, "Botox $10/unit", tmp_path) == {"offers": []}
+    assert answering_model(client) == FALLBACK_MODEL and client.model == FALLBACK_MODEL
+    # 新进程里主模型额度已恢复：备用模型的回答不在主模型名下，主模型重新抽取
+    primary.create_json_response.side_effect = None
+    primary.create_json_response.return_value = {"offers": [{"offer_raw_text": "Botox $10/unit"}]}
+    renewed = QuotaFallbackClient(primary, fallback)
+    assert extract_source(renewed, {"type": "object"}, "clinic_promotions", row, "Botox $10/unit", tmp_path) == {
+        "offers": [{"offer_raw_text": "Botox $10/unit"}]}
+    assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_build_client_wires_claude_sonnet_through_cpa(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash-lite")
     monkeypatch.setenv("LLM_API_KEY", "gemini-key")
     monkeypatch.setenv("CPA_API_KEY", "cpa-key")
@@ -83,7 +102,7 @@ def test_build_client_wires_claude_haiku_through_cpa(monkeypatch):
     assert isinstance(client, QuotaFallbackClient)
     assert isinstance(client.primary, GeminiNativeClient)
     assert isinstance(client.fallback, OpenAICompatibleClient)
-    assert client.fallback.model == FALLBACK_MODEL == "claude-haiku-5-5"
+    assert client.fallback.model == FALLBACK_MODEL == "claude-sonnet-5-5"
     assert client.fallback.api_url == f"{CPA_URL}/v1/chat/completions"
     assert client.fallback.api_key == "cpa-key"
     assert client.fallback.session.trust_env is False

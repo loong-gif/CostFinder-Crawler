@@ -63,8 +63,8 @@ def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, sc
             entries.append(_rejection("membership", page["business_id"], page["url"], "source_page_not_membership",
                                       source_review=review))
             continue
-        name = _cache_name("membership", row, evidence, llm=llm, schema=schema, prompt=MEMBERSHIP_TASK)
-        payload = _cached(cache_dir, name, lambda: llm_extract(
+        name_for = _cache_name("membership", row, evidence, schema=schema, prompt=MEMBERSHIP_TASK)
+        payload = _cached(cache_dir, name_for, llm, lambda: llm_extract(
             llm, schema, task=MEMBERSHIP_TASK, source_url=page["url"], markdown=evidence))
         items = payload.get("memberships") or []
         if not items:

@@ -12,6 +12,7 @@ from utils.db_write_rules import offer_text_problem, stored_item_name_problem
 from utils.decision_questions import (
     MEMBER_BENEFITS, answers, new_customer_question, offer_kind, requires_new_customer, terms_paragraphs)
 from utils.extraction_persist_pricing import build_master_from_offer, route_offer
+from utils.llm_quota_fallback import answering_model
 from utils.offer_conditions import card_condition_questions, card_conditions, section_context
 from utils.offer_evidence_validator import validate_offer_evidence
 from utils.offer_purchase_semantics import normalize_purchase_offers
@@ -38,16 +39,20 @@ def extract_source(client: Any, schema: dict[str, Any], table: str, row: dict[st
     """LLM 结果按 (表, 发给 LLM 的消息、schema、模型的哈希) 缓存，不含来源 id：
     连锁分店内容相同的促销共用同一份回答，同一次运行中各分店的 offer 一致。"""
     messages = build_messages(table, row, evidence)
-    digest = hashlib.sha256("\n\x00".join([table, json.dumps(messages, ensure_ascii=False),
-                                           json.dumps(schema, sort_keys=True), str(client.model)]).encode()).hexdigest()
-    path = cache_dir / f"{table}_{digest[:24]}.json"
+
+    def path_for(model: str) -> Path:
+        digest = hashlib.sha256("\n\x00".join([table, json.dumps(messages, ensure_ascii=False),
+                                               json.dumps(schema, sort_keys=True), model]).encode()).hexdigest()
+        return cache_dir / f"{table}_{digest[:24]}.json"
+    path = path_for(str(client.model))
     if path.exists():
         return json.loads(path.read_text())
     payload = client.create_json_response(messages, json_schema=schema)
     if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
         raise RuntimeError(f"llm_payload_invalid:{table}:{row[SOURCE_SPEC[table]['id']]}")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    # 存在实际回答的模型名下：主模型额度用尽时由备用模型回答，额度恢复后主模型重新抽取
+    path_for(answering_model(client)).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     return payload
 
 
