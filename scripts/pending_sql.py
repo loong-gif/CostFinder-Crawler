@@ -75,6 +75,12 @@ def main() -> int:
         unknown = [name for name in args.apply_reviewed if not is_discovery_sql(Path(name))]
         if unknown:
             raise SystemExit(f"not discovery batch SQL files: {unknown}")
+        # 审阅的文件可能已被重新规划替换或已执行：指定的文件必须都还在待执行，否则什么也不执行
+        pull_pending(pulled_dir, base=args.remote_base, host=args.host)
+        waiting = {path.name for path, _ in list_pending(pulled_dir)}
+        missing = [name for name in args.apply_reviewed if name not in waiting]
+        if missing:
+            raise SystemExit(f"reviewed files are not waiting: {missing}")
         return _apply(pulled_dir, args.remote_base, args.host, select=reviewed(args.apply_reviewed))
     if args.reject_reviewed:
         if not args.reason:

@@ -12,7 +12,7 @@ from utils.db_write_rules import offer_text_problem, stored_item_name_problem
 from utils.decision_questions import (
     MEMBER_BENEFITS, answers, new_customer_question, offer_kind, requires_new_customer, terms_paragraphs)
 from utils.extraction_persist_pricing import build_master_from_offer, route_offer
-from utils.llm_quota_fallback import answering_model
+from utils.llm_quota_fallback import ANSWER_CACHE_VERSION, answering_model
 from utils.offer_conditions import card_condition_questions, card_conditions, section_context
 from utils.offer_evidence_validator import validate_offer_evidence
 from utils.offer_purchase_semantics import normalize_purchase_offers
@@ -42,7 +42,8 @@ def extract_source(client: Any, schema: dict[str, Any], table: str, row: dict[st
 
     def path_for(model: str) -> Path:
         digest = hashlib.sha256("\n\x00".join([table, json.dumps(messages, ensure_ascii=False),
-                                               json.dumps(schema, sort_keys=True), model]).encode()).hexdigest()
+                                               json.dumps(schema, sort_keys=True), model,
+                                               ANSWER_CACHE_VERSION]).encode()).hexdigest()
         return cache_dir / f"{table}_{digest[:24]}.json"
     path = path_for(str(client.model))
     if path.exists():

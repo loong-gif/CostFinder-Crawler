@@ -242,6 +242,16 @@ def test_a_discovery_file_failing_review_moves_to_rejected_with_the_reason(tmp_p
     assert "review_rejected: offers of a deactivated promotion" in (rejected / (batch.name + ".error.txt")).read_text()
 
 
+def test_applying_a_reviewed_file_that_is_no_longer_waiting_fails(tmp_path, host, monkeypatch):
+    from scripts import pending_sql
+    (host / "state" / "pending_sql").mkdir(parents=True)
+    local = tmp_path / "pending_sql"
+    monkeypatch.setattr(sys, "argv", ["pending-sql", "--dir", str(local), "--remote-base", str(host),
+                                      "--apply-reviewed", "20261125T051748469003Z_offers_0_0.sql"])
+    with pytest.raises(SystemExit, match="reviewed files are not waiting"):
+        pending_sql.main()
+
+
 def test_file_rejected_by_its_own_guard_moves_to_rejected_and_the_batch_continues(tmp_path, host, supabase, database):
     ok = remote_file(host, "evt1", guarded(1, 100, 90))
     stale = remote_file(host, "evt2", guarded(2, 999, 1))

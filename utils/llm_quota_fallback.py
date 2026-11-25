@@ -52,6 +52,10 @@ class QuotaFallbackClient:
         return getattr(self.primary, name)
 
 
+# 抽取缓存键的一部分。此前的缓存把备用模型的回答存在主模型名下，无法分辨回答来自哪个模型：换用这个版本后旧缓存一律不再命中
+ANSWER_CACHE_VERSION = "answered-model-v1"
+
+
 def answering_model(client) -> str:
     """刚才回答的模型：配了备用模型的客户端按实际回答的一方，其余客户端就是它自己的模型。缓存按它存放。"""
     return client.answered_model if isinstance(client, QuotaFallbackClient) else str(client.model)

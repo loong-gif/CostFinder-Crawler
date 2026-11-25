@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from utils.llm_quota_fallback import answering_model
+from utils.llm_quota_fallback import ANSWER_CACHE_VERSION, answering_model
 from utils.pipeline_db import literal
 from utils.promo_value_review import different_page_cities
 from utils.source_url import source_url_key
@@ -95,7 +95,7 @@ def _cache_name(kind: str, row: Mapping[str, Any], evidence: str, *, schema: Map
     """缓存键覆盖证据、schema、提示词与模型，任一变化都重新调用 LLM；返回按模型名生成键的函数。"""
     def name_for(model: str) -> str:
         digest = hashlib.sha256("\n\x00".join(
-            [evidence, json.dumps(schema, sort_keys=True), prompt, model]).encode()).hexdigest()[:16]
+            [evidence, json.dumps(schema, sort_keys=True), prompt, model, ANSWER_CACHE_VERSION]).encode()).hexdigest()[:16]
         return f"{kind}-{row['request_fingerprint']}-{digest}"
     return name_for
 
