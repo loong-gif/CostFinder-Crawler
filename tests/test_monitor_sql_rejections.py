@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from monitor_price_writer_support import insert_plan, plan_for
 from scripts import run_monitor_price_sync as runner
+from scripts import state_retention
+from utils import state_retention as retention_rules
 from utils.monitor_event_selection import select_events
 from utils.monitor_pending_sql import recorded_rejections, render_pending
 from utils.monitor_price_retry import RetryLimits
@@ -116,6 +120,21 @@ def test_records_survive_when_the_rejected_event_is_superseded(tmp_path):
     assert read_json(path)["status"] == "superseded" and "receipt" not in read_json(path)
     assert [entry["offer_id"] for entry in recorded_rejections(tmp_path, URL)] == [20]
     assert failures(tmp_path) == 0
+
+
+def test_retention_keeps_the_plan_of_a_superseded_event_still_holding_its_receipt(tmp_path, monkeypatch):
+    # 生产上的顺序：事件被取代时回执未结算，8 天后保留清理照常运行，下一轮按回执结算仍要读取 plan.json
+    root = tmp_path / "state"
+    path, sql = submitted(root)
+    atomic_json(path, {**read_json(path), "status": "superseded"})
+    mark_rejected(sql, EXISTING_OFFER)
+    later = time.time() + 8 * 86400
+    monkeypatch.setattr(retention_rules, "time", SimpleNamespace(time=lambda: later))
+    monkeypatch.setattr("sys.argv", ["state-retention", "--base", str(tmp_path), "--apply"])
+    assert state_retention.main() == 0
+    select(root)
+    assert "receipt" not in read_json(path)
+    assert [entry["offer_id"] for entry in recorded_rejections(root, URL)] == [20]
 
 
 def test_expired_evidence_is_replanned_without_a_record(tmp_path):

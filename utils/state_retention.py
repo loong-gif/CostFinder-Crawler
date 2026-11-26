@@ -1,5 +1,6 @@
 # 规则来自各路径的读写方（docs/monitor_state_retention.md）：
 # - 任何代码都不再读取的路径整体删除（RETIRED）；
+# - 未结束或回执未结算（monitor_sql_rejections.unsettled）的事件连同其 sync/<id> 与回执里的 SQL 文件保留；
 # - 事件工作目录 sync/<id> 与数据质量复查目录：未结束事件的、每个 URL 最新一次抓取的、近 7 天的、
 #   图片读取缓存引用的保留；
 # - 渲染目录 rendered/<hex>：近 3 天的与被保留内容引用的保留；
@@ -17,6 +18,7 @@ from typing import Iterable, Iterator
 from utils import state_docs
 from utils.data_quality_audit import source_key
 from utils.monitor_price_store import read_json
+from utils.monitor_sql_rejections import unsettled
 
 DAY = 86400
 TERMINAL_EVENTS = frozenset({"completed", "superseded", "excluded"})
@@ -98,7 +100,9 @@ def plan(base: Path, now: float | None = None) -> list[Path]:
 
     events = state_docs.items(state / "events") if (state / "costfinder.db").is_file() else []
     updated = dict(state_docs.listing(state / "events"))
-    live = {path.stem: event for path, event in events if event.get("status") not in TERMINAL_EVENTS}
+    # 回执未结算的事件（含已被取代的）下次运行要按 plan.json 结算，连同计划与 SQL 文件一起保留
+    live = {path.stem: event for path, event in events
+            if event.get("status") not in TERMINAL_EVENTS or unsettled(event)}
     doomed += [path for path, _ in events if path.stem not in live and now - _seconds(updated[path]) > 30 * DAY]
 
     cache_strings = [text for path in (state / "visual_cache").glob("*.json") for text in _strings(read_json(path))]
@@ -148,8 +152,7 @@ def plan(base: Path, now: float | None = None) -> list[Path]:
         # 完成的批次连同它的阶段记录一起删除
         if path.name not in open_batches and now - _seconds(state_docs.updated_at(path / "state.json")) > 30 * DAY:
             doomed += [path, path / "state.json"]
-    waiting_sql = {Path(text).name for event in live.values() if event.get("status") == "pending_sql"
-                   for text in _strings(event.get("receipt", {}))}
+    waiting_sql = {Path(text).name for event in live.values() for text in _strings(event.get("receipt", {}))}
     for name in ("applied", "rejected"):
         for path in sorted((state / "pending_sql" / name).glob("*")):
             stem = path.name.removesuffix(".error.txt")

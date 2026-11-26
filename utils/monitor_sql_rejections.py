@@ -63,15 +63,21 @@ def record_rejections(root: Path, url: str, entries: list[dict]) -> None:
         add_record(root, REJECTION_KIND, known + added, subject=normalize_source_url(url))
 
 
+def unsettled(event: dict) -> bool:
+    """事件带着尚未结算的 SQL 回执：结算时要读取 plan.json 与回执里的 SQL 文件（保留清理据此保留它们）。"""
+    receipt = event.get("receipt", {})
+    return event.get("status") != "completed" and bool(receipt.get("sql_paths") or receipt.get("sql_path"))
+
+
 def settle_event(root: Path, path: Path, event: dict, limits: RetryLimits) -> bool:
     """结算带 SQL 回执的未完成事件，返回回执里是否仍有文件在队列（仍有时不结算）。
 
     内容类拒绝记录下来，事件回到 retryable、删除回执并计一次失败；全部执行成功的 pending_sql 事件为 completed；
     其余 pending_sql 事件回到 retryable。已被取代的事件只记录拒绝，状态与失败计数不变。
     """
-    receipt = event.get("receipt", {})
-    if event.get("status") == "completed" or not (receipt.get("sql_paths") or receipt.get("sql_path")):
+    if not unsettled(event):
         return False
+    receipt = event["receipt"]
     state = settle(receipt, root)
     if state == "pending_sql":
         return True

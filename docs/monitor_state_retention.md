@@ -16,13 +16,13 @@
 | `logs/`、`state/runs/`、`sync_report.json`、`review_queue.json`、`sync_progress.json`、`monitor_run_report.json`、`data_quality/runs/`、`data_quality/report.json` | 已迁入 `costfinder.db` | 删除 |
 | `state/journals/`、`visual_archive/`、`discovery_validation/`、`data_quality.json`、`nullable_policy_*`、`sync_report_before_*.json`、`due_monitor/{sync,runs,control.json}` | 没有代码读写 | 删除 |
 | `state/due_monitor/`、`poll_schedule.json`、`daily_NN.json`、`membership_NN.json`、`crawl_schedule/due_monitor.json` | 页面变化改由 Firecrawl 监控判定后不再使用 | 删除 |
-| `state/sync/<事件ID>/` | 处理中的事件；数据质量审计取每个 URL 最新的抓取；图片读取缓存 `visual_cache` 引用的区域图 | 未结束事件的、每个 URL 最新的、缓存引用的、7 天内的保留 |
+| `state/sync/<事件ID>/` | 处理中的事件；带 SQL 回执的事件结算时读 `plan.json`；数据质量审计取每个 URL 最新的抓取；图片读取缓存 `visual_cache` 引用的区域图 | 未结束或带回执事件的、每个 URL 最新的、缓存引用的、7 天内的保留 |
 | `state/data_quality/captures/*/` | 数据质量审计取每个 URL 最新的复查 | 每个 URL 最新的、7 天内的保留 |
 | `state/rendered/<hex>/` | 保留的事件目录、证据与缓存里的截图和区域图路径 | 被引用的与 3 天内的保留 |
 | `state/evidence/*.json` | 未结束事件的 `artifact_path`；重试上限按最近成功抓取计算 | 被引用的、每个 URL 最新的与 30 天内的保留 |
-| `state/events/*.json` | 未结束的事件每次运行都处理 | 已结束（completed、superseded、excluded）且超过 30 天的删除 |
+| `state/events/*.json` | 未结束的事件每次运行都处理；带 SQL 回执的事件（含已被取代的）按回执结算 | 已结束（completed、superseded、excluded）、不带回执且超过 30 天的删除 |
 | `state/failed_evidence/`、`state/visibility_ocr_images/` | 重试历史、OCR 缓存 | 30 天 |
-| `state/pending_sql/{applied,rejected}/` | `pending_sql` 状态事件按文件名核对；未完成批次按批次名前缀核对 | 被引用的与 30 天内的保留 |
+| `state/pending_sql/{applied,rejected}/` | 带 SQL 回执的事件按文件名核对；未完成批次按批次名前缀核对 | 被引用的与 30 天内的保留 |
 | `state/scheduled_discovery/<批次>/` | 每 5 分钟读取每个批次的 `state.json` | 未完成的保留；完成且超过 30 天的删除 |
 | `price_sync_backups/` | 部署前的旧文件 | 最近 5 次 |
 | `output/pipeline/crawl_schedule/` | 当次 `crawl-schedule plan` 的快照 | 14 天 |

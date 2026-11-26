@@ -46,6 +46,9 @@ def build(base):
                                      "receipt": {"sql_paths": [str(s / "pending_sql" / "kept.sql")]}})
     put(s / "events" / "old-done.json", {"status": "completed", "url": "https://a.test/x"})
     put(s / "events" / "new-done.json", {"status": "completed", "url": "https://a.test/x"}, at=NOW)
+    # 旧版直写的回执没有 SQL 文件，不再结算，按已结束事件删除
+    put(s / "events" / "old-direct.json", {"status": "superseded", "url": "https://a.test/x",
+                                           "receipt": {"allocated_ids": {"clinic_promotions": {"-1": 1}}}})
     # sync：同一 URL 的旧抓取删除，最新抓取引用 rendered/r-new-ref（绝对路径）与 rendered/r-rel（相对路径）
     folder(s / "sync" / "live")
     put(s / "sync" / "newest" / "browser.json", {"url": "https://b.test/p", "captured_at": "2026-10-02T00:00:00+00:00",
@@ -97,7 +100,7 @@ def test_retention_keeps_everything_still_read_and_lists_the_rest(tmp_path):
     doomed = {str(path.relative_to(tmp_path)) for path in plan(tmp_path, NOW)}
     assert doomed == {
         "logs", "state/runs", "state/sync_report.json",
-        "state/events/old-done.json",
+        "state/events/old-done.json", "state/events/old-direct.json",
         "state/sync/older",
         "state/rendered/r-old",
         "state/evidence/d-old.json",
@@ -145,6 +148,6 @@ def test_apply_deletes_the_plan_and_records_it(tmp_path, monkeypatch, capsys):
     assert not (s / "due_monitor").exists() and (s / "retry_limits.json").exists()
     assert (s / "firecrawl_monitors.json").exists()
     record = latest_record(s, "state_retention")
-    assert record["paths"] == 20 and "state/sync/older" in record["deleted"]
+    assert record["paths"] == 21 and "state/sync/older" in record["deleted"]
     # 再运行一次没有可删的
     assert plan(tmp_path) == []
