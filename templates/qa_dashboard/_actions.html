@@ -6,13 +6,13 @@
 
   <form hx-post="/offers/{{ offer.id }}/review" hx-target="#actions" hx-swap="outerHTML">
     <input type="hidden" name="status" value="retained">
-    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <input type="hidden" name="version" value="{{ version }}">
     <button type="submit" {% if disabled %}disabled{% endif %}>标记通过</button>
   </form>
 
   <form hx-post="/offers/{{ offer.id }}/review" hx-target="#actions" hx-swap="outerHTML">
     <input type="hidden" name="status" value="pending">
-    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <input type="hidden" name="version" value="{{ version }}">
     <label>问题说明
       <textarea name="note" rows="2" maxlength="2000" required></textarea>
     </label>
@@ -20,7 +20,7 @@
   </form>
 
   <form>
-    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <input type="hidden" name="version" value="{{ version }}">
     <label>停用范围
       <select name="scope">
         <option value="offer">这个 offer</option>
@@ -36,11 +36,15 @@
             hx-confirm="确认提交停用？停用整个 promotion 会影响它下面的全部 offer。">停用</button>
   </form>
 
+  {% if recheck_allowed %}
   <form hx-post="/offers/{{ offer.id }}/recheck" hx-target="#actions" hx-swap="outerHTML">
-    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <input type="hidden" name="version" value="{{ version }}">
     <label>复查说明（可选）
       <textarea name="note" rows="2" maxlength="2000"></textarea>
     </label>
     <button type="submit" {% if disabled %}disabled{% endif %}>加入复查</button>
   </form>
+  {% else %}
+  <p class="notice">会员页面的 offer 不能加入复查：monitor 处理会员页面时只交给人工审阅。</p>
+  {% endif %}
 </section>

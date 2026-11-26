@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scripts import qa_dashboard
+from utils.qa_dashboard_actions import form_version
 
 # 路由测试替身：手写的 offer 行只用于替换 OfferStore 的网络读取
 OFFER = {
@@ -68,7 +69,9 @@ DETAIL = {
     },
     "membership": None,
     "promotion_active_offers": [{"id": 101, "updated_at": "2026-11-20T10:00:00+00:00"}],
+    "membership_source_urls": [],
 }
+SHOWN_VERSION = form_version({**OFFER, **DETAIL})
 
 
 @pytest.fixture
@@ -97,8 +100,8 @@ def _pending_files(state_dir) -> list:
     return list((state_dir / "pending_sql").glob("*.sql"))
 
 
-def _review(client: TestClient, updated_at: str = OFFER["updated_at"]):
-    return client.post("/offers/101/review", data={"status": "retained", "note": "", "updated_at": updated_at})
+def _review(client: TestClient, version: str = SHOWN_VERSION):
+    return client.post("/offers/101/review", data={"status": "retained", "note": "", "version": version})
 
 
 def test_list_renders_offers(client, store_calls):
@@ -175,7 +178,18 @@ def test_screenshot_without_capture_returns_404(client):
 
 
 def test_changed_offer_returns_409(client, tmp_path):
-    response = _review(client, updated_at="2026-11-19T10:00:00+00:00")
+    response = _review(client, version=SHOWN_VERSION.replace("2026-11-20", "2026-11-19", 1))
+
+    assert response.status_code == 409
+    assert "offer 已变化，请刷新页面" in response.text
+    assert _pending_files(tmp_path) == []
+
+
+def test_item_changed_after_display_returns_409(client, tmp_path):
+    # 主表 updated_at 没变、item 在页面展示之后被改动：审核人没有看到新内容，不能记为通过
+    shown = copy.deepcopy({**OFFER, **DETAIL})
+    shown["items"][0]["updated_at"] = "2026-11-19T08:00:00+00:00"
+    response = _review(client, version=form_version(shown))
 
     assert response.status_code == 409
     assert "offer 已变化，请刷新页面" in response.text
@@ -206,7 +220,7 @@ def test_second_submission_returns_409_while_pending(client, tmp_path):
 
 def test_problem_review_requires_note(client, tmp_path):
     response = client.post(
-        "/offers/101/review", data={"status": "pending", "note": " ", "updated_at": OFFER["updated_at"]}
+        "/offers/101/review", data={"status": "pending", "note": " ", "version": SHOWN_VERSION}
     )
 
     assert response.status_code == 422

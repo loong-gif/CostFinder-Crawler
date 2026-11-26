@@ -24,6 +24,8 @@ from fastapi.templating import Jinja2Templates
 from utils.qa_dashboard_actions import (
     TEXT_LIMIT,
     action_status,
+    form_version,
+    recheck_allowed,
     has_pending,
     identity,
     submit_deactivate_offer,
@@ -146,6 +148,8 @@ def create_app(state_dir: Path) -> FastAPI:
     def actions_context(offer: dict, entries: list[dict], message: str = "", changed: bool = False) -> dict:
         return {
             "offer": offer,
+            "version": form_version(offer),
+            "recheck_allowed": recheck_allowed(offer),
             "entries": entries,
             "pending": has_pending(entries),
             "message": message,
@@ -153,7 +157,7 @@ def create_app(state_dir: Path) -> FastAPI:
         }
 
     def submit(
-        request: Request, offer_id: int, updated_at: str, problem: str, action: Callable[[dict, str], Path]
+        request: Request, offer_id: int, version: str, problem: str, action: Callable[[dict, str], Path]
     ) -> HTMLResponse:
         operator = identity(request.client.host)
 
@@ -163,7 +167,8 @@ def create_app(state_dir: Path) -> FastAPI:
 
         with submit_lock:
             offer = live_offer(offer_id)
-            if updated_at != str(offer["updated_at"]):
+            # 页面展示之后 offer、item 或 promotion 有任何改动，审核人看到的内容已经过期
+            if version != form_version(offer):
                 return respond(offer, 409, CHANGED_MESSAGE, changed=True)
             if has_pending(action_status(state_dir).get(offer_id, [])):
                 return respond(offer, 409)
@@ -209,40 +214,40 @@ def create_app(state_dir: Path) -> FastAPI:
         request: Request,
         offer_id: int,
         status: Annotated[Literal["retained", "pending"], Form()],
-        updated_at: Annotated[str, Form()],
+        version: Annotated[str, Form()],
         note: Annotated[str, Form()] = "",
     ):
         def action(offer: dict, operator: str) -> Path:
             return submit_review(state_dir, offer, status, note, operator)
 
         problem = text_problem(note, "问题说明", required=status == "pending")
-        return submit(request, offer_id, updated_at, problem, action)
+        return submit(request, offer_id, version, problem, action)
 
     @app.post("/offers/{offer_id}/deactivate", response_class=HTMLResponse)
     def deactivate(
         request: Request,
         offer_id: int,
         scope: Annotated[Literal["offer", "promotion"], Form()],
-        updated_at: Annotated[str, Form()],
+        version: Annotated[str, Form()],
         reason: Annotated[str, Form()] = "",
     ):
         def action(offer: dict, operator: str) -> Path:
             writer = {"offer": submit_deactivate_offer, "promotion": submit_deactivate_promotion}[scope]
             return writer(state_dir, offer, reason, operator)
 
-        return submit(request, offer_id, updated_at, text_problem(reason, "停用原因", required=True), action)
+        return submit(request, offer_id, version, text_problem(reason, "停用原因", required=True), action)
 
     @app.post("/offers/{offer_id}/recheck", response_class=HTMLResponse)
     def recheck(
         request: Request,
         offer_id: int,
-        updated_at: Annotated[str, Form()],
+        version: Annotated[str, Form()],
         note: Annotated[str, Form()] = "",
     ):
         def action(offer: dict, operator: str) -> Path:
             return submit_recheck(state_dir, offer, note, operator)
 
-        return submit(request, offer_id, updated_at, text_problem(note, "复查说明", required=False), action)
+        return submit(request, offer_id, version, text_problem(note, "复查说明", required=False), action)
 
     return app
 

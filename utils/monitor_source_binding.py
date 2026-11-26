@@ -7,10 +7,11 @@ from utils.monitor_price_writer_plan import _protect, normalize_source_url
 from utils.promo_paths import normalized_host
 
 
-def check_promotion_source(url: str, snapshot: dict) -> None:
+def is_membership_source(url: str, snapshot: dict) -> bool:
+    """页面是会员页：路径带 membership，或与某个会员计划的来源页相同。"""
     canonical = normalize_source_url(url)
     if re.search(r"(?:^|[-_/])memberships?(?:[-_/]|$)", urlsplit(url).path, re.I):
-        raise RuntimeError("membership_source_requires_review")
+        return True
     for row in snapshot.get("memberships", []):
         source = row.get("source_url")
         if source:
@@ -19,7 +20,13 @@ def check_promotion_source(url: str, snapshot: dict) -> None:
             except ValueError:
                 continue
             if matches:
-                raise RuntimeError("membership_source_requires_review")
+                return True
+    return False
+
+
+def check_promotion_source(url: str, snapshot: dict) -> None:
+    if is_membership_source(url, snapshot):
+        raise RuntimeError("membership_source_requires_review")
 
 
 def address_key(address) -> str:

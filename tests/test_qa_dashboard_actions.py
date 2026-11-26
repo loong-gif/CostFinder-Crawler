@@ -28,7 +28,7 @@ def offer(offer_id=18775):
         "promotion": {"promotion_id": 3651, "is_active": True, "updated_at": "2026-11-19T11:00:00+00:00"},
         "promotion_active_offers": [{"id": 18776, "updated_at": "2026-11-18T09:00:00+00:00"},
                                     {"id": offer_id, "updated_at": "2026-11-19T11:10:00.123456+00:00"}],
-        "review": {"status": "pending"}, "issues": ["price_missing"],
+        "review": {"status": "pending"}, "issues": ["price_missing"], "membership_source_urls": [],
     }
 
 
@@ -178,6 +178,17 @@ def test_recheck_request_is_written_as_a_complete_file(tmp_path):
     assert request.pop("requested_at")
     assert request == {"offer_id": 18775, "source_url": URL, "business_id": 7, "promotion_id": 3651,
                        "membership_plan_id": None, "note": NOTE, "operator": OPERATOR}
+
+
+@pytest.mark.parametrize("changed", [{"promotion": None}, {"source_url": "https://glow.example.com/membership"},
+                                     {"membership_source_urls": [URL]}])
+def test_membership_sources_cannot_be_rechecked(tmp_path, changed):
+    # monitor 的促销事件处理把会员页交给人工审阅，请求进不了复查流程
+    page = {**offer(), **changed}
+    assert not actions.recheck_allowed(page)
+    with pytest.raises(ValueError, match="recheck_not_supported_for_membership_source"):
+        actions.submit_recheck(tmp_path, page, None, OPERATOR)
+    assert not (tmp_path / "data_quality").exists()
 
 
 @pytest.mark.parametrize("changed, note", [({"source_url": None}, None), ({}, "x" * 2001)])

@@ -56,7 +56,11 @@ DETAIL_COLUMNS = """
     coalesce((
         select json_agg(json_build_object('id', a.id, 'updated_at', a.updated_at) order by a.id)
         from public.promo_offer_master a
-        where a.promotion_id = o.promotion_id and a.is_active), '[]'::json) as promotion_active_offers"""
+        where a.promotion_id = o.promotion_id and a.is_active), '[]'::json) as promotion_active_offers,
+    coalesce((
+        select json_agg(c.source_url order by c.plan_id)
+        from public.clinic_memberships c
+        where c.business_id = o.business_id and c.source_url is not null), '[]'::json) as membership_source_urls"""
 
 
 def _offer_query(columns: str, condition: str) -> str:
@@ -95,9 +99,13 @@ def qa_status(offer: dict) -> str:
     review = offer["review"]
     if review is None:
         return "unreviewed"
-    # 看板停用的 offer：停用本身改了 updated_at，仍是 inactive 即“已停用”；之后被重新启用即需要重新核对
+    # 看板停用的 offer：停用与结论记录在同一事务里，updated_at 与记录时间都是该事务的 now()；
+    # 之后 offer 或任一 item 再有改动（含重新启用）即需要重新核对
     if review["status"] == "inactive":
-        return "deactivated" if not offer["is_active"] else "stale"
+        recorded = parse_timestamp(review["resolved_at"])
+        changed = offer["is_active"] or parse_timestamp(offer["updated_at"]) > recorded or any(
+            stamp > recorded for stamp in _item_versions(offer["items"]).values())
+        return "stale" if changed else "deactivated"
     reviewed = review["snapshot"]
     if (parse_timestamp(reviewed["offer"]["updated_at"]) != parse_timestamp(offer["updated_at"])
             or _item_versions(reviewed["items"]) != _item_versions(offer["items"])):

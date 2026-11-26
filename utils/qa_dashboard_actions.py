@@ -14,6 +14,7 @@ from utils import row_corrections
 from utils.monitor_event_queue import RECHECK_REQUEST_DIR, manual_recheck_requests
 from utils.monitor_price_store import atomic_json, json_default
 from utils.monitor_price_writer_plan import normalize_source_url
+from utils.monitor_source_binding import is_membership_source
 from utils.pending_sql import APPLIED_DIR_NAME, REJECTED_DIR_NAME, pending_dir, read_header, write_pending
 from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
 
@@ -26,7 +27,7 @@ ADMIN_ID = "qa_dashboard"
 REVIEW_STATUSES = ("retained", "pending")
 # offer dict 里不属于 promo_offer_master 列的嵌套内容
 NESTED_KEYS = frozenset({"items", "promotion", "membership", "promotion_active_offers", "review", "issues",
-                         "qa_status"})
+                         "qa_status", "membership_source_urls"})
 STAMP_FORMAT = "%Y%m%dT%H%M%S%fZ"
 # IP -> (读取时的 monotonic 时间, 登录名)
 _identities: dict[str, tuple[float, str]] = {}
@@ -151,8 +152,25 @@ def submit_deactivate_promotion(state_dir: Path, offer: dict, reason: str, opera
     return _write_action(state_dir, f"qa_deactivate_promotion_{promotion_id}", summary, statements)
 
 
+def form_version(offer: Mapping[str, Any]) -> str:
+    """详情页展示时的版本：offer、全部 item 与所属 promotion 的 updated_at。提交时与实时读取的版本不同即拒绝，
+    审核人确认的内容与写入快照的内容一致。"""
+    items = ",".join(f"{item['offer_item_id']}@{item['updated_at']}" for item in offer["items"])
+    promotion = offer["promotion"]["updated_at"] if offer["promotion"] else ""
+    return f"{offer['updated_at']}|{items}|{promotion}"
+
+
+def recheck_allowed(offer: Mapping[str, Any]) -> bool:
+    """复查请求走促销页面的事件处理；会员页面在那里只会被交给人工审阅（membership_source_requires_review）。"""
+    memberships = [{"source_url": url} for url in offer["membership_source_urls"]]
+    return (offer["promotion"] is not None and bool(offer["source_url"])
+            and not is_membership_source(offer["source_url"], {"memberships": memberships}))
+
+
 def submit_recheck(state_dir: Path, offer: dict, note: str | None, operator: str) -> Path:
     """写入一个复查请求；监控任务重新抓取来源页面并建复查事件后删除它。"""
+    if not recheck_allowed(offer):
+        raise ValueError(f"recheck_not_supported_for_membership_source: offer {offer['id']}")
     note = _optional_text(note, "note")
     # 无法归一化的来源地址会让监控每次运行都在读取该请求时终止，提交时即拒绝
     normalize_source_url(offer["source_url"])

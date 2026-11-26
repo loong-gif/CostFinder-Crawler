@@ -12,7 +12,8 @@ URL = "https://clinic.example/specials"
 
 
 def request(root, offer_id=1, url=URL, note="price changed"):
-    offer = {"id": offer_id, "source_url": url, "business_id": 7, "promotion_id": 3, "membership_plan_id": None}
+    offer = {"id": offer_id, "source_url": url, "business_id": 7, "promotion_id": 3, "membership_plan_id": None,
+             "promotion": {"promotion_id": 3}, "membership_source_urls": []}
     return submit_recheck(root, offer, note, "reviewer@example.com")
 
 

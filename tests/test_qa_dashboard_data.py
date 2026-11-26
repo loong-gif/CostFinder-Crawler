@@ -46,11 +46,17 @@ def test_current_review_maps_its_status(status, expected):
     assert qa_status(_reviewed(status)) == expected
 
 
-def test_dashboard_deactivation_stays_deactivated_until_reactivated():
-    # 停用本身改了 updated_at：仍是 inactive 时显示已停用，被重新启用后需要重新核对
-    deactivated = _reviewed("inactive", offer_stamp="2026-11-01T00:00:00+00:00")
-    assert qa_status({**deactivated, "is_active": False}) == "deactivated"
+def test_dashboard_deactivation_is_current_until_the_offer_changes_again():
+    # 停用与结论记录同一事务：offer 与 item 的 updated_at 不晚于记录时间即为已停用
+    recorded = "2026-11-21T08:00:00+00:00"
+    deactivated = _reviewed("inactive")
+    deactivated = {**deactivated, "is_active": False, "updated_at": recorded,
+                   "review": {**deactivated["review"], "resolved_at": recorded}}
+    assert qa_status(deactivated) == "deactivated"
     assert qa_status({**deactivated, "is_active": True}) == "stale"
+    assert qa_status({**deactivated, "updated_at": "2026-11-22T08:00:00+00:00"}) == "stale"
+    changed_item = [{**deactivated["items"][0], "updated_at": "2026-11-22T08:00:00+00:00"}]
+    assert qa_status({**deactivated, "items": changed_item}) == "stale"
 
 
 def test_the_same_instant_written_in_another_zone_is_current():
