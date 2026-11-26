@@ -17,9 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from utils.monitor_host import BASE, remote_python  # noqa: E402
-from utils.monitor_host_tasks import ensure_host_tasks  # noqa: E402
+from utils.monitor_host_tasks import ensure_host_tasks, restart_qa_dashboard  # noqa: E402
 from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, discovery_launcher,  # noqa: E402
-                                     monitor_launcher, ocr_service_launcher, services_launcher)
+                                     monitor_launcher, ocr_service_launcher, qa_dashboard_launcher,
+                                     services_launcher)
 
 
 # 主机 .env 由部署整体替换：只读令牌必须存在，其余凭据存在才写入
@@ -140,8 +141,11 @@ def require_deployable_commit(root: Path) -> str:
 
 def code_files() -> list[Path]:
     files = (list((ROOT / "utils").glob("*.py")) + list((ROOT / "schema").glob("*.json"))
-             + list((ROOT / "config").glob("*.py")))
+             + list((ROOT / "config").glob("*.py")) + list((ROOT / "templates" / "qa_dashboard").glob("*.html"))
+             # [!.]* 排除 .DS_Store 等隐藏文件
+             + list((ROOT / "static" / "qa_dashboard").glob("[!.]*")))
     return files + [ROOT / relative for relative in (
+        "scripts/qa_dashboard.py",
         "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py",
         "scripts/notify_monitor_run.py","scripts/run_task.py","scripts/state_retention.py",
         "scripts/state_docs_import.py",
@@ -159,7 +163,7 @@ def code_files() -> list[Path]:
 
 
 # 部署后这些目录与本次部署的文件完全一致：仓库里删除的代码在服务器上也删除（先备份），各目录的 __pycache__ 清空
-MIRRORED_DIRS = ("utils", "scripts", "config", "schema")
+MIRRORED_DIRS = ("utils", "scripts", "config", "schema", "templates", "static")
 MANIFEST = "DEPLOYED_FILES.json"
 
 
@@ -176,6 +180,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
     payload["run_monitor_retry.sh"] = monitor_launcher("failure_retry", " --retry-transient-only", yield_to_running=True)
     payload["run_data_quality_daily.sh"] = data_quality_launcher()
     payload["run_ocr_service.sh"] = ocr_service_launcher()
+    payload["run_qa_dashboard.sh"] = qa_dashboard_launcher()
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream,mode="w:gz") as archive:
         for name,content in payload.items():
@@ -220,6 +225,7 @@ for folder in MIRRORED_DIRS:
 (base/"run_crawl_due.sh").chmod(0o755)
 (base/"run_scheduled_discovery.sh").chmod(0o755)
 (base/"run_ocr_service.sh").chmod(0o755)
+(base/"run_qa_dashboard.sh").chmod(0o755)
 (base/"run_services.sh").chmod(0o755)
 print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
 '''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
@@ -244,6 +250,7 @@ def main():
     commit = require_deployable_commit(ROOT)
     deploy(args.host,args.include_credentials,commit)
     print(json.dumps(ensure_host_tasks(args.host)))
+    print(json.dumps({"qa_dashboard_restart": restart_qa_dashboard(args.host)}))
 
 
 if __name__ == "__main__":

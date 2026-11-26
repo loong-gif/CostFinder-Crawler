@@ -20,6 +20,7 @@ CostFinder collects med-spa promotions, offers, memberships and service prices f
 * **Egress**: monitor host tasks connect directly and set no `HTTP(S)_PROXY` (mihomo on that host hangs until timeout on request bodies of about 250KB or more). Only domains on the blocked list go through mihomo to the residential proxy: Firecrawl via `PROXY_SERVER`, ego-lite via PAC, Python clinic fetches via `egress_proxy.clinic_proxies` (`docs/egress_proxy.md`). Do not hard-code per-site proxies or retry blocked sites from other hosts.
 * **Failed runs**: launchd on this machine runs `failure-dispatch` every 5 minutes; a scheduled monitor host task that exits abnormally is handed to a `claude -p` session in its own jj workspace, with Feishu notices (`docs/monitor_failure_dispatch.md`).
 * **Run records**: monitor host tasks run through `run-task` and record into `state/costfinder.db`, never new log, report or record files. Open it only through `utils/state_db` (WSL1 corrupts SQLite's own locks). It is not the production database, so the no-new-tables rule does not apply to it (`docs/monitor_run_records.md`, `docs/monitor_state_retention.md`).
+* **QA dashboard**: the monitor host serves the offer QA dashboard (`qa-dashboard`, Tailscale only, port 8390). Its actions write only `state/pending_sql/` files and recheck requests; it never edits offer fields (`docs/qa_dashboard.md`).
 
 ## 3. Database Rules
 

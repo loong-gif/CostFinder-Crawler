@@ -27,4 +27,7 @@
 | `price_sync_backups/` | 部署前的旧文件 | 最近 5 次 |
 | `output/pipeline/crawl_schedule/` | 当次 `crawl-schedule plan` 的快照 | 14 天 |
 
+`state/data_quality/recheck_requests/` 里的 QA 看板复查请求由 monitor 处理后记为 `costfinder.db` 的
+`qa_recheck_request` 记录并删除文件（[`qa_dashboard.md`](qa_dashboard.md)），不需要保留期。
+
 路径引用按 JSON 内所有字符串值查找；相对路径按部署目录解析（任务在部署目录下运行，相对的 `--state-dir` 会原样记录）。`visual_verifications.json`、`retry_limits.json` 等未列入删除规则的工作状态文件一直保留。

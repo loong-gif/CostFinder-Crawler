@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+
+{% block title %}Offer {{ offer.id }} · Offer QA 看板{% endblock %}
+
+{% macro show(value) %}{{ value if value is not none else "—" }}{% endmacro %}
+
+{% macro external(url) -%}
+{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}</a>{% else %}—{% endif %}
+{%- endmacro %}
+
+{% block content %}
+<h1>
+  Offer {{ offer.id }}
+  <span class="tag qa-{{ offer.qa_status }}">{{ qa_labels[offer.qa_status] }}</span>
+</h1>
+
+<div class="detail">
+  <div class="record">
+    {% include "_actions.html" %}
+
+    <section>
+      <h2>Offer 字段</h2>
+      <table class="fields">
+        {% for key in ["id", "business_id", "business_name", "city", "promotion_id", "promotion_title",
+                       "membership_plan_id", "membership_name", "source_url", "offer_raw_text", "regular_price",
+                       "discount_price", "discount_percent", "discount_amount", "price_model", "is_active",
+                       "is_membership_required", "is_new_customer_required", "conditions", "created_at",
+                       "updated_at"] %}
+        <tr>
+          <th>{{ key }}</th>
+          <td class="value">{% if key == "source_url" %}{{ external(offer[key]) }}{% else %}{{ show(offer[key]) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </section>
+
+    <section>
+      <h2>Items</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>offer_item_id</th><th>item_name</th><th>service_id</th><th>service_name</th>
+            <th>service_category</th><th>delivered_units</th><th>unit_price</th><th>updated_at</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in offer["items"] %}
+          <tr>
+            <td>{{ show(item.offer_item_id) }}</td>
+            <td>{{ show(item.item_name) }}</td>
+            <td>{{ show(item.service_id) }}</td>
+            <td>{{ show(item.service_name) }}</td>
+            <td>{{ show(item.service_category) }}</td>
+            <td>{{ show(item.delivered_units) }}</td>
+            <td>{{ show(item.unit_price) }}</td>
+            <td>{{ show(item.updated_at) }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8">没有 item</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Promotion</h2>
+      {% set promotion = offer.promotion %}
+      {% if promotion %}
+      <table class="fields">
+        <tr><th>promotion_id</th><td>{{ promotion.promotion_id }}</td></tr>
+        <tr><th>promotion_title</th><td class="value">{{ show(promotion.promotion_title) }}</td></tr>
+        <tr><th>source_url</th><td class="value">{{ external(promotion.source_url) }}</td></tr>
+        <tr><th>campaign_start_date</th><td>{{ show(promotion.campaign_start_date) }}</td></tr>
+        <tr><th>campaign_end_date</th><td>{{ show(promotion.campaign_end_date) }}</td></tr>
+        <tr><th>is_active</th><td>{{ show(promotion.is_active) }}</td></tr>
+        <tr><th>updated_at</th><td>{{ show(promotion.updated_at) }}</td></tr>
+        <tr><th>promotion_content</th><td class="value">{{ show(promotion.promotion_content) }}</td></tr>
+        <tr>
+          <th>active offers</th>
+          <td>
+            {% for sibling in offer.promotion_active_offers %}
+            <a href="/offers/{{ sibling.id }}">{{ sibling.id }}</a>
+            {% else %}—{% endfor %}
+          </td>
+        </tr>
+      </table>
+      {% else %}
+      <p>无</p>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>Membership</h2>
+      {% if offer.membership %}
+      <table class="fields">
+        {% for key, value in offer.membership.items() %}
+        <tr><th>{{ key }}</th><td class="value">{{ show(value) }}</td></tr>
+        {% endfor %}
+      </table>
+      {% else %}
+      <p>无</p>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>数据质量问题</h2>
+      {% if offer.issues %}
+      <table>
+        <thead><tr><th>rule</th><th>table</th><th>id</th><th>reason</th><th>status</th></tr></thead>
+        <tbody>
+          {% for issue in offer.issues %}
+          <tr>
+            <td>{{ issue.rule }}</td>
+            <td>{{ issue.table }}</td>
+            <td>{{ issue.id }}</td>
+            <td class="value">{{ show(issue.reason) }}</td>
+            <td>{{ show(issue.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>无</p>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>现有 Review</h2>
+      {% if offer.review %}
+      <table class="fields">
+        <tr><th>status</th><td>{{ show(offer.review.status) }}</td></tr>
+        <tr><th>resolution_note</th><td class="value">{{ show(offer.review.resolution_note) }}</td></tr>
+        <tr><th>resolved_at</th><td>{{ show(offer.review.resolved_at) }}</td></tr>
+      </table>
+      {% else %}
+      <p>无</p>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>操作记录</h2>
+      {% if entries %}
+      <table>
+        <thead><tr><th>时间</th><th>类型</th><th>状态</th><th>文件</th><th>错误</th></tr></thead>
+        <tbody>
+          {% for entry in entries %}
+          <tr>
+            <td>{{ show(entry.at) }}</td>
+            <td>{{ entry.kind }}</td>
+            <td><span class="op-{{ entry.state }}">{{ action_state_labels[entry.state] }}</span></td>
+            <td class="value">{{ show(entry.file) }}</td>
+            <td class="value">{% if entry.state == "rejected" %}<span class="error">{{ show(entry.error) }}</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>无</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="evidence">
+    <h2>页面证据</h2>
+    {% if capture %}
+    <p>抓取时间：{{ capture.captured_at }}</p>
+    {% if stale %}<p class="stale-banner">证据过期</p>{% endif %}
+
+    <h3>金额</h3>
+    <ul class="amounts">
+      {% for amount in marked.amounts %}
+      <li class="{{ 'found' if amount.found else 'missing' }}">
+        {{ amount.value }}：{{ "找到" if amount.found else "未找到" }}
+      </li>
+      {% else %}
+      <li>offer 没有金额</li>
+      {% endfor %}
+    </ul>
+
+    <h3>文本行</h3>
+    <ul class="lines">
+      {% for line in marked.lines %}
+      <li class="{{ 'found' if line.traceable else 'missing' }}">
+        <strong>{{ "可追溯" if line.traceable else "不可追溯" }}</strong> {{ line.line }}
+      </li>
+      {% else %}
+      <li>无</li>
+      {% endfor %}
+    </ul>
+
+    <h3>页面截图</h3>
+    {% if capture.screenshot_path %}
+    <div class="screenshot">
+      <img src="/offers/{{ offer.id }}/screenshot?v={{ capture.captured_at | string | urlencode }}" alt="来源页面整页截图">
+    </div>
+    {% else %}
+    <p>本次抓取没有截图</p>
+    {% endif %}
+
+    <h3>页面文字</h3>
+    <div class="page-text">{{ marked.html }}</div>
+    {% else %}
+    <p>没有找到这个来源页面的抓取证据</p>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

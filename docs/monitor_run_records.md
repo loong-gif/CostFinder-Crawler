@@ -5,9 +5,9 @@
 
 | 表 | 内容 |
 | --- | --- |
-| `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`services`）、命令、起止时间、退出码；永久保留 |
+| `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`qa_dashboard`、`services`）、命令、起止时间、退出码；永久保留 |
 | `run_output` | 运行输出逐行（标准输出与标准错误合并），保留 90 天 |
-| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`firecrawl_change`（`subject` 为页面地址，Firecrawl 判定的有意义变化）、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention`、`failure_dispatch`（`subject` 为任务名，失败运行交给 Claude 处理的记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)） |
+| `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`firecrawl_change`（`subject` 为页面地址，Firecrawl 判定的有意义变化）、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention`、`failure_dispatch`（`subject` 为任务名，失败运行交给 Claude 处理的记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）、`qa_recheck_request`（monitor 处理过的 QA 看板复查请求，见 [`qa_dashboard.md`](qa_dashboard.md)） |
 | `documents` | 监控的记录，键为相对状态目录的路径（`utils/state_docs.locate`）：`events/<ID>.json`（事件与状态）、`evidence/<ID>.json`（每次抓取的原始响应、原文与可见性证据）、`failed_evidence/<ID>.json`、`sync/<事件ID>/*.json`（冻结计划、提取、OCR、可见性门禁、图片双读，`browser.json` 除外）、`data_quality/captures/<目录>/*.json`、`scheduled_discovery/<批次>/state.json` |
 
 命令自己的 `--state-dir` 不同时，`runs`、`run_output` 与 `records` 仍写入启动它的那次运行所在的库
@@ -77,5 +77,6 @@ IgnoreNew，没有这个上限时停住的任务在 Windows 默认的 72 小时�
 | `crawl_due`（每天 03:30 太平洋时间） | 12.5 分钟以内 | 30 分钟 |
 | `services`（登录时） | 等待 dockerd 最多 3 分钟，再启动容器 | 20 分钟 |
 | `ocr_service` | 常驻服务 | 无 |
+| `qa_dashboard` | 常驻服务 | 无 |
 
 历史文件的保留规则见 [`monitor_state_retention.md`](monitor_state_retention.md)。

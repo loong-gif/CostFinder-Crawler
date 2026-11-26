@@ -1,0 +1,59 @@
+<p class="summary">
+  <strong>共 {{ total }} 条</strong>
+  {% for value, label in qa_labels.items() %}
+  <span class="tag qa-{{ value }}">{{ label }} {{ counts[value] }}</span>
+  {% endfor %}
+</p>
+
+<table class="offers">
+  <thead>
+    <tr>
+      <th>Offer</th>
+      <th>商家</th>
+      <th>城市</th>
+      <th>offer_raw_text</th>
+      <th>价格</th>
+      <th>Item 数</th>
+      <th>问题数</th>
+      <th>QA 状态</th>
+      <th>操作状态</th>
+      <th>updated_at</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    {% set offer = row.offer %}
+    <tr>
+      <td><a href="/offers/{{ offer.id }}">{{ offer.id }}</a></td>
+      <td><a href="/offers/{{ offer.id }}">{{ offer.business_name or "—" }}</a></td>
+      <td>{{ offer.city or "—" }}</td>
+      <td class="raw-text"><a href="/offers/{{ offer.id }}">{{ (offer.offer_raw_text or "—") | truncate(120) }}</a></td>
+      <td>
+        {{ offer.regular_price if offer.regular_price is not none else "—" }}
+        → {{ offer.discount_price if offer.discount_price is not none else "—" }}
+        <small>{{ offer.price_model or "" }}</small>
+      </td>
+      <td>{{ offer["items"] | length }}</td>
+      <td>{{ offer.issues | length }}</td>
+      <td><span class="tag qa-{{ offer.qa_status }}">{{ qa_labels[offer.qa_status] }}</span></td>
+      <td>
+        {% if row.operation == "pending" %}<span class="op-pending">已提交待执行</span>{% endif %}
+        {% if row.operation == "rejected" %}<span class="op-rejected">被拒绝</span>{% endif %}
+      </td>
+      <td>{{ offer.updated_at }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="10">没有符合条件的 offer</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<nav class="pagination">
+  {% if previous_query %}
+  <a href="/?{{ previous_query }}" hx-get="/rows?{{ previous_query }}" hx-target="#results" hx-push-url="true">上一页</a>
+  {% endif %}
+  <span>第 {{ page }} / {{ pages }} 页</span>
+  {% if next_query %}
+  <a href="/?{{ next_query }}" hx-get="/rows?{{ next_query }}" hx-target="#results" hx-push-url="true">下一页</a>
+  {% endif %}
+</nav>

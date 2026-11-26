@@ -48,7 +48,11 @@ def load_captures(root):
                 Path(v.get("screenshot_path") or "__missing__").is_file() for v in coverage.values()))
             image_done = not browser.get("image_review_required") or evidence.get("image_review_complete") is True
             url = browser.get("url") or evidence.get("url")
+            # 与 monitor_rendered_browser 写出的 browser.json 一致：整页截图路径在顶层或桌面宽度的覆盖记录里
+            shot = browser.get("screenshot_path") or (coverage.get("desktop") or {}).get("screenshot_path")
             capture = {"url": url, "captured_at": browser.get("captured_at"),
+                       "directory": str(path.parent),
+                       "screenshot_path": shot if shot and Path(shot).is_file() else None,
                        "verified": browser.get("accessible") is True and screens_exist,
                        "complete": browser.get("complete") is True and evidence.get("complete", True) is True,
                        "coverage_complete": coverage_complete(browser),

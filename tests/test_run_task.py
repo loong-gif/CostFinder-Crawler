@@ -70,7 +70,7 @@ def test_a_one_off_limit_above_two_hours_is_refused(tmp_path, monkeypatch):
 
 def test_every_scheduled_limit_is_at_most_two_hours():
     assert all(limit is None or limit <= 120 for limit in run_task.TASK_TIMEOUT_MINUTES.values())
-    assert [task for task, limit in run_task.TASK_TIMEOUT_MINUTES.items() if limit is None] == ["ocr_service"]
+    assert [task for task, limit in run_task.TASK_TIMEOUT_MINUTES.items() if limit is None] == ["ocr_service", "qa_dashboard"]
 
 
 def test_a_timeout_is_reported_even_without_notify(tmp_path, monkeypatch):
@@ -155,7 +155,7 @@ def test_every_scheduled_task_has_a_run_limit(tmp_path, monkeypatch):
                  monitor_launchers.monitor_launcher("failure_retry", " --retry-transient-only", yield_to_running=True),
                  monitor_launchers.data_quality_launcher(), monitor_launchers.discovery_launcher(),
                  monitor_launchers.crawl_due_launcher(), monitor_launchers.services_launcher(),
-                 monitor_launchers.ocr_service_launcher()]
+                 monitor_launchers.ocr_service_launcher(), monitor_launchers.qa_dashboard_launcher()]
     tasks = {re.search(r"--task (\w+)", launcher.decode())[1] for launcher in launchers}
     assert tasks == set(run_task.TASK_TIMEOUT_MINUTES)
     # 不在表里的任务必须给出上限，否则不运行

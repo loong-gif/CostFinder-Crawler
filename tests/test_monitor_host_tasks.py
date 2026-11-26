@@ -51,7 +51,7 @@ def test_windows_limit_values():
 
 
 def test_every_run_task_has_a_registration_function():
-    registered = {run_task for _, run_task, _, _ in SCHEDULED.values()} | {"services", "ocr_service"}
+    registered = {run_task for _, run_task, _, _ in SCHEDULED.values()} | {"services", "ocr_service", "qa_dashboard"}
     assert set(TASK_TIMEOUT_MINUTES) == registered
 
 

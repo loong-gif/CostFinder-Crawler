@@ -90,3 +90,9 @@ def ocr_service_launcher() -> bytes:
     """PaddleOCR 服务：独立的 Python 3.12 环境（/home/loong/ocr_service），只监听本机 127.0.0.1:8082。"""
     return (_HEADER + 'OCR=/home/loong/ocr_service\nexport LD_LIBRARY_PATH="$OCR/lib_root/usr/lib/x86_64-linux-gnu"\n'
             'cd "$BASE"\n' + run_task("ocr_service", '"$OCR/venv/bin/python" -m utils.ocr_service')).encode()
+
+
+def qa_dashboard_launcher() -> bytes:
+    """offer QA 看板常驻服务（docs/qa_dashboard.md），监听主机的 Tailscale 地址。"""
+    return (_HEADER + 'cd "$BASE"\n' + run_task(
+        "qa_dashboard", '"$PY" "$BASE/scripts/promo_pipeline.py" qa-dashboard --state-dir "$BASE/state"')).encode()

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
+  <title>{% block title %}Offer QA 看板{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js"></script>
+  <script>
+    // 409 与 422 的响应是带提示信息的操作区，照常替换；其余错误弹出状态码
+    document.addEventListener("htmx:beforeSwap", function (event) {
+      const status = event.detail.xhr.status;
+      if ((status === 409 || status === 422) && event.detail.requestConfig.verb === "post") {
+        event.detail.shouldSwap = true;
+        event.detail.isError = false;
+      }
+    });
+    document.addEventListener("htmx:responseError", function (event) {
+      alert("请求失败：HTTP " + event.detail.xhr.status);
+    });
+  </script>
+</head>
+<body>
+  <header><a href="/">Offer QA 看板</a></header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

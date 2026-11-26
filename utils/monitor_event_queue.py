@@ -11,9 +11,12 @@ from utils.pipeline_db import EVIDENCE_MAX_AGE
 from utils.monitor_price_store import atomic_json, digest, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
 from utils import state_docs
+from utils.state_db import add_record
 
 # 处理阶段暂停的来源由小时重试每 24 小时重新抓取一次，每轮最多这么多个（最久未抓的优先）
 PAUSED_RETRY_LIMIT = 12
+# QA 看板写入的人工复查请求（utils/qa_dashboard_actions.submit_recheck），相对状态目录
+RECHECK_REQUEST_DIR = Path("data_quality") / "recheck_requests"
 
 
 def fresh_evidence(root: Path, url: str, after: str) -> Path:
@@ -174,21 +177,40 @@ def data_quality_recheck_urls(root: Path, at: datetime | None = None) -> set[str
     return due_again(root, urls, last_attempt, at)
 
 
-def enqueue_data_quality_rechecks(root: Path) -> int:
-    """The shared queue owns status; Monitor adds durable evidence events only."""
-    queue = read_json(root / "data_quality" / "recheck_queue.json", {})
-    entries = queue.get("entries", []) if isinstance(queue, dict) else queue
+def newest_evidence(root: Path, day: date | None = None) -> dict[str, tuple[datetime, Path]]:
+    """归一化地址 -> 该来源最新一份抓取证据的 (抓取时间, 路径)；给出 day 时只看本地时区当天抓取的。"""
     newest = {}
     for path, artifact in state_docs.items(root / "evidence"):
         try:
             captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
-            if captured.astimezone().date() != datetime.now().astimezone().date():
+            if day is not None and captured.astimezone().date() != day:
                 continue
             canonical = normalize_source_url(artifact["url"])
             if canonical not in newest or captured > newest[canonical][0]:
                 newest[canonical] = (captured, path)
         except (KeyError, TypeError, ValueError):
             continue
+    return newest
+
+
+def _enqueue_quality_event(root: Path, event_id: str, url: str, artifact_path: Path, reasons: list,
+                           requested_at: str | None) -> bool:
+    """建一个数据质量复查事件；同一 event_id 已存在时不改动并返回 False。"""
+    event_path = root / "events" / (event_id + ".json")
+    if state_docs.exists(event_path):
+        return False
+    atomic_json(event_path, {"event_id":event_id,"url":url,"status":"pending",
+                "change_type":"data_quality_recheck","created_at":now(),
+                "artifact_id":artifact_path.stem,"artifact_path":str(artifact_path),
+                "quality_reasons":reasons,"quality_requested_at":requested_at})
+    return True
+
+
+def enqueue_data_quality_rechecks(root: Path) -> int:
+    """The shared queue owns status; Monitor adds durable evidence events only."""
+    queue = read_json(root / "data_quality" / "recheck_queue.json", {})
+    entries = queue.get("entries", []) if isinstance(queue, dict) else queue
+    newest = newest_evidence(root, datetime.now().astimezone().date())
     queued = 0
     for row in entries:
         if row.get("source_kind") != "promotion" or row.get("status") not in {"pending", "review"}:
@@ -198,12 +220,38 @@ def enqueue_data_quality_rechecks(root: Path) -> int:
             continue
         artifact_path = newest[key][1]
         event_id = digest(["data-quality-recheck", key, row.get("requested_at"), artifact_path.stem])
-        event_path = root / "events" / (event_id + ".json")
-        if state_docs.exists(event_path):
+        queued += _enqueue_quality_event(root, event_id, row["source_url"], artifact_path,
+                                         row.get("reasons", []), row.get("requested_at"))
+    return queued
+
+
+def manual_recheck_requests(root: Path) -> list[tuple[Path, dict]]:
+    """待处理的人工复查请求 [(请求文件, 内容)]，按文件名开头的 UTC 时间从旧到新。"""
+    return [(path, read_json(path)) for path in sorted((Path(root) / RECHECK_REQUEST_DIR).glob("*.json"))]
+
+
+def manual_recheck_urls(root: Path) -> set[str]:
+    return {request["source_url"] for _, request in manual_recheck_requests(root)}
+
+
+def enqueue_manual_rechecks(root: Path) -> int:
+    """请求时间之后有该来源的抓取证据时建复查事件，请求连同事件 ID 存为 qa_recheck_request 记录后删除请求文件；
+    没有新证据的请求保留到下次运行。返回新建的事件数。"""
+    requests = manual_recheck_requests(root)
+    if not requests:
+        return 0
+    newest = newest_evidence(root)
+    queued = 0
+    # 从旧到新建事件：同一来源有多个请求时，事件选择保留最新请求的事件
+    for path, request in requests:
+        key = normalize_source_url(request["source_url"])
+        if key not in newest or newest[key][0] <= _parse_time(request["requested_at"]):
             continue
-        atomic_json(event_path, {"event_id":event_id,"url":row["source_url"],"status":"pending",
-                    "change_type":"data_quality_recheck","created_at":now(),
-                    "artifact_id":artifact_path.stem,"artifact_path":str(artifact_path),
-                    "quality_reasons":row.get("reasons", []),"quality_requested_at":row.get("requested_at")})
-        queued += 1
+        artifact_path = newest[key][1]
+        event_id = digest(["manual-qa-recheck", key, request["requested_at"], artifact_path.stem])
+        reasons = ["manual_qa"] + ([request["note"]] if request["note"] else [])
+        queued += _enqueue_quality_event(root, event_id, request["source_url"], artifact_path, reasons,
+                                         request["requested_at"])
+        add_record(root, "qa_recheck_request", {**request, "event_id": event_id}, subject=path.name)
+        path.unlink()
     return queued

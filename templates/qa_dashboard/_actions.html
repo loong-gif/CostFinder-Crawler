@@ -1,0 +1,46 @@
+{% set disabled = pending or changed %}
+<section id="actions" class="actions">
+  <h2>操作</h2>
+  {% if message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+  {% if pending %}<p class="notice">已提交，等待执行</p>{% endif %}
+
+  <form hx-post="/offers/{{ offer.id }}/review" hx-target="#actions" hx-swap="outerHTML">
+    <input type="hidden" name="status" value="retained">
+    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <button type="submit" {% if disabled %}disabled{% endif %}>标记通过</button>
+  </form>
+
+  <form hx-post="/offers/{{ offer.id }}/review" hx-target="#actions" hx-swap="outerHTML">
+    <input type="hidden" name="status" value="pending">
+    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <label>问题说明
+      <textarea name="note" rows="2" maxlength="2000" required></textarea>
+    </label>
+    <button type="submit" {% if disabled %}disabled{% endif %}>标记有问题</button>
+  </form>
+
+  <form>
+    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <label>停用范围
+      <select name="scope">
+        <option value="offer">这个 offer</option>
+        {% if offer.promotion_id %}<option value="promotion">整个 promotion</option>{% endif %}
+      </select>
+    </label>
+    <label>停用原因
+      <textarea name="reason" rows="2" maxlength="2000" required></textarea>
+    </label>
+    <button type="submit" class="danger" {% if disabled %}disabled{% endif %}
+            hx-post="/offers/{{ offer.id }}/deactivate" hx-include="closest form" hx-validate="true"
+            hx-target="#actions" hx-swap="outerHTML"
+            hx-confirm="确认提交停用？停用整个 promotion 会影响它下面的全部 offer。">停用</button>
+  </form>
+
+  <form hx-post="/offers/{{ offer.id }}/recheck" hx-target="#actions" hx-swap="outerHTML">
+    <input type="hidden" name="updated_at" value="{{ offer.updated_at }}">
+    <label>复查说明（可选）
+      <textarea name="note" rows="2" maxlength="2000"></textarea>
+    </label>
+    <button type="submit" {% if disabled %}disabled{% endif %}>加入复查</button>
+  </form>
+</section>

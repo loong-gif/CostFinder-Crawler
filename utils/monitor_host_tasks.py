@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 
 from utils.egress_proxy import PROXY_URL
-from utils.monitor_host import remote_powershell
+from utils.monitor_host import remote_powershell, remote_python
 from utils.run_deadline import TASK_TIMEOUT_MINUTES, WINDOWS_LIMIT_MARGIN_MINUTES
 
 CONSOLE_SESSION_TASK = "CostFinderKeepConsoleSession"
@@ -15,6 +15,23 @@ KEEP_CONSOLE_COMMAND = ("$line = query session loong | Select-Object -Skip 1 -Fi
                         "exit 0")
 SERVICES_TASK = "CostFinderServices"
 OCR_TASK = "CostFinderOcrService"
+QA_DASHBOARD_TASK = "CostFinderQaDashboard"
+# 只匹配看板服务进程；run-task 进程的命令行在 promo_pipeline.py 之后是 run-task，随服务进程退出并记录退出码
+QA_DASHBOARD_SERVICE_PATTERN = r"^[^ ]+ [^ ]*promo_pipeline\.py qa-dashboard"
+# 匹配看板服务进程与启动它的 run-task 进程
+QA_DASHBOARD_PROCESS_PATTERN = r"promo_pipeline\.py qa-dashboard"
+# 发送 SIGINT：uvicorn 正常关闭并以 0 退出。SIGTERM 的退出码是 -15，failure-dispatch 会把它当作失败运行
+_STOP_QA_DASHBOARD = f'''import subprocess,time
+def matched(*command):
+    code=subprocess.run(command,capture_output=True).returncode
+    if code not in (0,1): raise SystemExit(command[0]+" exit code "+str(code))
+    return code==0
+matched("pkill","-INT","-f",{QA_DASHBOARD_SERVICE_PATTERN!r})
+ends=time.monotonic()+60
+while matched("pgrep","-f",{QA_DASHBOARD_PROCESS_PATTERN!r}):
+    if time.monotonic()>=ends: raise SystemExit("qa_dashboard_still_running")
+    time.sleep(1)
+'''
 PORT_WATCH_TASK = "CostFinderPortWatch"
 PORT_WATCH_THRESHOLD = 8000
 DISCOVERY_TASK = "CostFinderScheduledDiscovery"
@@ -94,6 +111,36 @@ def ensure_ocr_task(host: str) -> str:
         "-Principal $principal -Settings $settings -Force | Out-Null\n"
         f"(Get-ScheduledTask -TaskName '{OCR_TASK}').State\n")
     return remote_powershell(script, host=host)
+
+
+def ensure_qa_dashboard_task(host: str) -> str:
+    """QA 看板服务：与 OCR 服务相同，登录时启动，之后每 5 分钟检查一次，进程不在就重新启动，不设运行时长上限。"""
+    script = (
+        "$action = New-ScheduledTaskAction -Execute 'C:\\Windows\\System32\\wsl.exe' "
+        "-Argument '-d Ubuntu -- /home/loong/costfinder_monitor/run_qa_dashboard.sh'\n"
+        "$triggers = @((New-ScheduledTaskTrigger -AtLogOn -User 'loong'), "
+        "(New-ScheduledTaskTrigger -Once -At (Get-Date '00:00') -RepetitionInterval (New-TimeSpan -Minutes 5)))\n"
+        "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
+        f"$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit {windows_limit('qa_dashboard')} "
+        "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable\n"
+        f"Register-ScheduledTask -TaskName '{QA_DASHBOARD_TASK}' -Action $action -Trigger $triggers "
+        "-Principal $principal -Settings $settings -Force | Out-Null\n"
+        f"(Get-ScheduledTask -TaskName '{QA_DASHBOARD_TASK}').State\n")
+    return remote_powershell(script, host=host)
+
+
+def restart_qa_dashboard(host: str) -> str:
+    """结束正在运行的看板服务后启动任务，使新部署的代码与模板生效；返回任务状态。
+    Linux 进程退出后 wsl.exe 稍后才结束，任务仍是 Running 时启动请求被 IgnoreNew 忽略，所以先等任务离开 Running。"""
+    remote_python(_STOP_QA_DASHBOARD, timeout=120, host=host)
+    state = f"(Get-ScheduledTask -TaskName '{QA_DASHBOARD_TASK}').State"
+    script = (
+        "$ends = (Get-Date).AddSeconds(30)\n"
+        f"while ({state} -eq 'Running' -and (Get-Date) -lt $ends) {{ Start-Sleep -Seconds 1 }}\n"
+        f"Start-ScheduledTask -TaskName '{QA_DASHBOARD_TASK}'\n"
+        "Start-Sleep -Seconds 5\n"
+        f"{state}\n")
+    return remote_powershell(script, host=host).strip().splitlines()[-1]
 
 
 def ensure_port_watch_task(host: str) -> str:
@@ -212,5 +259,5 @@ def ensure_host_tasks(host: str) -> dict[str, str]:
              "services_task": ensure_services_task, "ocr_task": ensure_ocr_task, "port_watch_task": ensure_port_watch_task,
              "ego_proxy_policy": ensure_ego_proxy_policy, "monitor_task": ensure_monitor_task,
              "monitor_retry_task": ensure_monitor_retry_task, "data_quality_task": ensure_data_quality_task,
-             "crawl_due_task": ensure_crawl_due_task}
+             "crawl_due_task": ensure_crawl_due_task, "qa_dashboard_task": ensure_qa_dashboard_task}
     return {name: step(host).strip().splitlines()[-1] for name, step in steps.items()}

@@ -31,6 +31,7 @@ TASK_TIMEOUT_MINUTES = {
     "crawl_due": 30,
     "services": 20,
     "ocr_service": None,
+    "qa_dashboard": None,
 }
 MAX_TIMEOUT_MINUTES = 120
 assert all(limit is None or limit <= MAX_TIMEOUT_MINUTES for limit in TASK_TIMEOUT_MINUTES.values())

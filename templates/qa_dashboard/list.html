@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% macro options(name, label, values) %}
+<label>{{ label }}
+  <select name="{{ name }}">
+    <option value="">全部</option>
+    {% for value in values %}
+    <option value="{{ value }}" {% if filters[name] == value %}selected{% endif %}>{{ value }}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endmacro %}
+
+{% block content %}
+<form class="filters" action="/" method="get"
+      hx-get="/rows" hx-trigger="change, submit" hx-target="#results" hx-push-url="true" hx-sync="this:replace">
+  <label>商家
+    <input type="search" name="business" value="{{ filters.business }}">
+  </label>
+  {{ options("city", "城市", facets.cities) }}
+  {{ options("category", "服务类别", facets.categories) }}
+  {{ options("price_model", "价格模型", facets.price_models) }}
+  <label>QA 状态
+    <select name="qa_status">
+      <option value="">全部</option>
+      {% for value, label in qa_labels.items() %}
+      <option value="{{ value }}" {% if filters.qa_status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>数据质量问题
+    <select name="has_issue">
+      <option value="">全部</option>
+      <option value="1" {% if filters.has_issue == "1" %}selected{% endif %}>有问题</option>
+      <option value="0" {% if filters.has_issue == "0" %}selected{% endif %}>无问题</option>
+    </select>
+  </label>
+  <label>更新日期起
+    <input type="date" name="updated_since" value="{{ filters.updated_since }}">
+  </label>
+  <label class="checkbox">
+    <input type="checkbox" name="include_inactive" value="1" {% if filters.include_inactive == "1" %}checked{% endif %}>
+    包含已停用
+  </label>
+  <button type="submit">筛选</button>
+  <a href="/">清除</a>
+</form>
+
+<div id="results">
+  {% include "_rows.html" %}
+</div>
+{% endblock %}

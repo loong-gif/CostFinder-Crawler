@@ -36,7 +36,8 @@ from utils.monitor_event_outcome import run_events
 from utils.monitor_price_visual_receipts import stored_browser
 from utils.monitor_event_queue import (
     data_quality_recheck_urls, enqueue_data_quality_rechecks, enqueue_expired_campaign_checks,
-    expired_active_promotion_urls, fresh_evidence, verified_batch_results,
+    enqueue_manual_rechecks, expired_active_promotion_urls, fresh_evidence, manual_recheck_urls,
+    verified_batch_results,
 )
 from utils.monitor_health import service_failures
 from utils.monitor_remediation import remediate
@@ -201,6 +202,8 @@ def main() -> int:
             )
             config = load_config(args.config) if args.config else build_config(snapshot_for_scrape, root)
             quality_urls = data_quality_recheck_urls(root)
+            # 看板的人工复查请求不受 due_again 限制
+            quality_urls.update(manual_recheck_urls(root))
             quality_urls.update(expired_active_promotion_urls(snapshot_for_scrape))
             stages.mark("queue")
             if not (args.config or args.recheck_data_quality_only or args.retry_transient_only):
@@ -234,6 +237,7 @@ def main() -> int:
         if reports and not args.retry_transient_only:
             expiry_checks = enqueue_expired_campaign_checks(root,snapshot,config)
             quality_checks = enqueue_data_quality_rechecks(root)
+            quality_checks += enqueue_manual_rechecks(root)
         else:
             expiry_checks = 0
             quality_checks = 0
