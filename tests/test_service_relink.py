@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from scripts import link_services
-from utils import offer_extraction_llm, service_mapping_confirmations
+from utils import offer_extraction_llm, service_linking, service_mapping_confirmations
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES
 from utils.data_quality_audit import audit_snapshot
 from utils.service_linking_sql import render_apply
@@ -16,23 +16,11 @@ URL = "https://clinic.example/specials"
 SERVICES = {12: "Neurotoxin", 13: "Facial", 14: "Chemical Peel", 15: "Botox"}
 
 
-class FakeClient:
-    """代替 LLM 客户端：按 item 名称回答，记录被问到的 item。"""
-    answers = {"Bunny Lines": "Neurotoxin", "Glow Ritual": "Chemical Peel", "Mystery Day": "NONE"}
-
-    def __init__(self):
-        self.asked = []
-
-    def create_json_response(self, messages, *, json_schema=None):
-        batch = json.loads(messages[-1]["content"])
-        self.asked.extend(entry["item_name"] for entry in batch)
-        return {str(e["index"]): self.answers[e["item_name"]] for e in batch}
-
-
 def graph():
     """quality 快照：4 个 offer，各 1 个已关联服务的 item。"""
     rows = [(1, "Bunny Lines $99 (regular $135)", "Bunny Lines", 12, False),
-            (2, "Glow Ritual $150", "Glow Ritual", 13, False),
+            (2, "Glow Ritual: a glycolic acid solution applied to resurface and exfoliate the skin $150",
+             "Glow Ritual", 13, False),
             (3, "Mystery Day $50", "Mystery Day", 13, False),
             (4, "Iconique Lip Reset $1,200", "Botox", 15, True)]
     offers = [{"id": i, "business_id": 7, "promotion_id": 1, "membership_plan_id": None, "is_active": True,
@@ -65,18 +53,24 @@ def confirmations(tmp_path, monkeypatch):
 
 
 def run_link_services_plan(tmp_path, monkeypatch, g, report):
-    """按调用方方式运行 link-services plan：快照文件、quality 状态目录、替换后的 LLM 客户端。
-    返回计划、LLM 客户端与写入后的确认文件。"""
+    """按调用方方式运行 link-services plan：快照文件、quality 状态目录，服务选择由决策模型回答。
+    返回计划、交给决策模型的 item 名称与写入后的确认文件。"""
     confirmations = service_mapping_confirmations.CONFIRMATIONS_PATH
-    client = FakeClient()
-    monkeypatch.setattr(link_services, "build_client_from_env", lambda: client)
+    asked = []
+    resolve = service_linking.resolve_services
+
+    def recording(requests, enum_values):
+        asked.extend(request["item_name"] for request in requests)
+        return resolve(requests, enum_values)
+
+    monkeypatch.setattr(service_linking, "resolve_services", recording)
     state = tmp_path / "state"
     add_record(state, "data_quality_report", report)
     snapshot = tmp_path / "run" / "snapshot.json"
     snapshot.parent.mkdir()
     snapshot.write_text(json.dumps(link_snapshot(g), default=str))
     assert link_services.main(["plan", "--snapshot", str(snapshot), "--state-dir", str(state)]) == 0
-    return json.loads((snapshot.parent / "plan.json").read_text()), client, json.loads(confirmations.read_text())
+    return json.loads((snapshot.parent / "plan.json").read_text()), asked, json.loads(confirmations.read_text())
 
 
 def test_quality_relink_items_are_redecided_by_link_services(tmp_path, monkeypatch):
@@ -85,8 +79,8 @@ def test_quality_relink_items_are_redecided_by_link_services(tmp_path, monkeypat
     relinked = sorted(i["id"] for i in report["issues"] if i["status"] == "relink")
     assert relinked == [101, 102, 103]
     dictionary = offer_extraction_llm.SERVICE_NAME_DICT_PATH.read_text()
-    plan, client, confirmations = run_link_services_plan(tmp_path, monkeypatch, g, report)
-    assert sorted(client.asked) == ["Bunny Lines", "Glow Ritual", "Mystery Day"]
+    plan, asked, confirmations = run_link_services_plan(tmp_path, monkeypatch, g, report)
+    assert sorted(asked) == ["Bunny Lines", "Glow Ritual", "Mystery Day"]
     outcome = {e["offer_item_id"]: (e["action"], e["service_id"], e["current_service_id"]) for e in plan["items"]}
     # 判定一致保留，判出另一服务改映射，判不出置 NULL
     assert outcome == {101: ("keep", 12, 12), 102: ("link", 14, 13), 103: ("unlink", None, 13)}
@@ -122,7 +116,6 @@ def test_relink_keeps_the_generic_service_when_the_page_does_not_name_the_brand(
     g = graph()
     g["offers"][0]["offer_raw_text"] = "Crows Feet $12/unit"
     g["items"][0]["item_name"] = "Crows Feet"
-    monkeypatch.setattr(FakeClient, "answers", {**FakeClient.answers, "Crows Feet": "Botox"})
     report = {"issues": [{"rule": "service_scope_evidence", "table": "promo_offer_items", "id": 101,
                           "status": "relink"}]}
     plan, _, _ = run_link_services_plan(tmp_path, monkeypatch, g, report)
@@ -141,6 +134,6 @@ def test_blanket_item_reported_for_relink_stays_unlinked(tmp_path, monkeypatch):
     g["offers"][2]["offer_raw_text"] = "Mystery Day: 20% off all services"
     report = {"issues": [{"rule": "service_scope_evidence", "table": "promo_offer_items", "id": 103,
                           "status": "relink"}]}
-    plan, client, _ = run_link_services_plan(tmp_path, monkeypatch, g, report)
+    plan, asked, _ = run_link_services_plan(tmp_path, monkeypatch, g, report)
     (entry,) = plan["items"]
-    assert (entry["action"], entry["reason"], client.asked) == ("unlink", "blanket_offer", [])
+    assert (entry["action"], entry["reason"], asked) == ("unlink", "blanket_offer", [])

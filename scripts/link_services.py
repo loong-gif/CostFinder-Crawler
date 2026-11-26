@@ -1,6 +1,6 @@
 # plan 还会重新判定 D/costfinder.db 最新 quality 报告记录中去向为 relink 的已关联 item：
 # 一致保留（keep），判出另一服务改关联，判不出置 NULL（unlink）；
-# LLM 确认保留的映射按"offer 原文 + item 名称"写入 service_mapping_confirmations.json，quality 不再报出。
+# 决策模型确认保留的映射按"offer 原文 + item 名称"写入 service_mapping_confirmations.json，quality 不再报出。
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,6 @@ from dotenv import load_dotenv
 
 from utils import pipeline_db
 from utils.data_quality_queue import relink_items
-from utils.offer_extraction_llm import build_client_from_env
 from utils.pipeline_db import load_snapshot, write_text
 from utils.pipeline_run import PROJECT_ROOT
 from utils.service_mapping_confirmations import record_confirmations
@@ -38,14 +37,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.step == "plan":
         load_dotenv(PROJECT_ROOT / ".env")
-        client = build_client_from_env()
-        if client is None:
-            raise RuntimeError("LLM client is not configured (LLM_API_KEY / LLM_MODEL / LLM_API_URL)")
         # quality 交来重新判定的 item（service_scope_evidence 规则，去向 relink）
         relink = frozenset(relink_items(latest_record(args.state_dir, "data_quality_report") or {}))
         snapshot = args.snapshot or pipeline_db.fresh_snapshot(pipeline_db.run_dir(OUTPUT_DIR),
                                                                snapshot_tables(args.business_id))
-        plan = build_plan(load_snapshot(snapshot, SNAPSHOT_TABLES), client, relink)
+        plan = build_plan(load_snapshot(snapshot, SNAPSHOT_TABLES), relink)
         out = write_text(snapshot.parent / "plan.json", dump_plan(plan))
         record_confirmations(plan["confirmed_mappings"])
         print(f"{out}\n{json.dumps(plan['counts'])} services_to_create={len(plan['services_to_create'])} "

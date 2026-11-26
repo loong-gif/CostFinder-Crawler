@@ -30,12 +30,12 @@ def load_confirmations() -> dict[tuple[str, str], str]:
 
 def confirmed_mappings(entries: list[dict[str, Any]], items: Mapping[int, dict[str, Any]],
                        offers: Mapping[int, dict[str, Any]]) -> list[dict[str, Any]]:
-    """LLM 判定与现有映射一致（keep）的 item；同一原文与名称在本计划中被判给不同服务时不记录。
+    """决策模型判定与现有映射一致（keep）的 item；同一原文与名称在本计划中被判给不同服务时不记录。
     确定性规则得出的保留不需要记录：quality 直接调用同一规则。"""
     names: dict[tuple[str, str], set[str]] = defaultdict(set)
     kept: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in entries:
-        if entry["basis"] != "llm":
+        if entry["basis"] != "decision":
             continue
         item = items[entry["offer_item_id"]]
         raw = offers[item["offer_id"]]["offer_raw_text"]

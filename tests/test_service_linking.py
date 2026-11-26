@@ -6,7 +6,7 @@ from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES
 from utils.pipeline_db import snapshot_query, validate_do_block
 from utils.service_linking import SNAPSHOT_TABLES, build_plan, build_plan_from_rows, dump_plan
 from utils.service_linking_sql import render_apply
-from utils.service_recognition import LlmServiceResolver, item_unit_type, recognize_deterministic, scan_services
+from utils.service_recognition import item_unit_type, recognize_deterministic, scan_services
 
 ENUMS = list(SERVICE_NAME_ENUM_VALUES)
 
@@ -29,23 +29,11 @@ def service(service_id, name, unit_type=None, area=None):
 PROMOTION = {"promotion_id": 10, "source_url": "https://clinic.test/specials/"}
 
 
-def plan(items, offers=None, services=None, promotions=None, memberships=None, resolver=None):
+def plan(items, offers=None, services=None, promotions=None, memberships=None):
     return build_plan_from_rows(
         items=items, offers=offers or [offer()], services=services or [],
         promotions=[PROMOTION] if promotions is None else promotions, memberships=memberships or [],
-        enum_values=ENUMS, resolver=resolver)
-
-
-class FakeClient:
-    def __init__(self, answers):
-        self.answers = answers
-        self.calls = 0
-
-    def create_json_response(self, messages, *, json_schema=None):
-        """按 item 名称回答，index 原样取自请求。"""
-        self.calls += 1
-        self.batches = getattr(self, "batches", []) + [json.loads(messages[-1]["content"])]
-        return {str(e["index"]): self.answers[e["item_name"]] for e in self.batches[-1]}
+        enum_values=ENUMS)
 
 
 def test_deterministic_recognition_from_item_name_and_alias():
@@ -72,12 +60,12 @@ def test_unbranded_unit_quantity_is_a_neurotoxin():
     assert (result["service_name"], result["reason"]) == ("Neurotoxin", "item_quantity")
 
 
-def test_listed_service_in_other_words_goes_to_the_llm():
-    # 措辞不同但属于枚举内服务（填充剂、肉毒素）的 item 交给 LLM 在枚举内选择，不判为枚举外服务
+def test_listed_service_in_other_words_goes_to_the_decision_model():
+    # 措辞不同但属于枚举内服务（填充剂、肉毒素）的 item 交给决策模型在枚举内选择，不判为枚举外服务
     for name, text in (("Lip enhancement", "Lip enhancement $499"), ("Wrinkle relaxer", "Wrinkle relaxer $10/unit")):
         result = recognize_deterministic(item_name=name, offer_raw_text=text, quantity=None,
                                          sibling_count=1, is_package=False)
-        assert (result["basis"], result["reason"]) == ("needs_llm", "no_match"), name
+        assert (result["basis"], result["reason"]) == ("needs_decision", "no_match"), name
 
 
 def test_multiple_services_in_item_is_unresolved_without_llm():
@@ -138,38 +126,17 @@ def test_membership_service_takes_the_membership_source_url():
     assert result["services_to_create"][0]["source_url"] == "https://clinic.test/membership"
 
 
-def test_llm_resolves_only_when_deterministic_fails():
-    client = FakeClient({"Mystery vial": "Weight Loss"})
-    resolver = LlmServiceResolver(client, ENUMS)
-    result = plan([item(1, name="Mystery vial")], offers=[offer(text="Spring offer")], resolver=resolver)
-    assert result["items"][0]["basis"] == "llm" and result["items"][0]["recognized"] == "Weight Loss"
-    assert client.calls == 1
-    deterministic = plan([item(1)], resolver=resolver)
-    assert deterministic["items"][0]["basis"] == "deterministic" and client.calls == 1
+def test_decision_model_picks_the_generic_service_when_no_brand_is_named():
+    result = plan([item(1, name="Wrinkle relaxer")], offers=[offer(text="Wrinkle relaxer $9/unit for new patients")])
+    assert (result["items"][0]["basis"], result["items"][0]["recognized"]) == ("decision", "Neurotoxin")
 
 
-def test_llm_none_and_multiple_are_unresolved():
-    client = FakeClient({"Mystery": "NONE", "Another mystery": "MULTIPLE"})
-    offers = [offer(1, "Spring offer"), offer(2, "Summer offer")]
-    result = plan([item(6020, 1, "Mystery"), item(6071, 2, "Another mystery")], offers=offers,
-                  resolver=LlmServiceResolver(client, ENUMS))
-    assert [e["reason"] for e in result["items"]] == ["llm_none", "llm_multiple_services"]
-    # LLM 只看到批内序号，答案按序号映射回 item id
-    assert [e["index"] for e in client.batches[0]] == [0, 1]
-
-
-def test_llm_answer_outside_the_enum_leaves_the_item_unlinked_and_the_batch_running():
-    client = FakeClient({"Mystery": "Skincare", "Another mystery": "NONE"})
-    offers = [offer(1, "Spring offer"), offer(2, "Summer offer")]
-    result = plan([item(6020, 1, "Mystery"), item(6071, 2, "Another mystery")], offers=offers,
-                  resolver=LlmServiceResolver(client, ENUMS))
-    assert [e["reason"] for e in result["items"]] == ["llm_outside_enum:Skincare", "llm_none"]
-    assert all(e.get("service_name") is None and e.get("service_id") is None for e in result["items"])
-
-
-def test_llm_needed_without_resolver_fails_fast():
-    with pytest.raises(RuntimeError, match="llm_required"):
-        plan([item(1, name="Mystery")], offers=[offer(text="Spring offer")])
+def test_decision_model_none_and_multiple_leave_items_unlinked():
+    offers = [offer(1, "Spring offer"),
+              offer(2, "Glow package: a hydrating skin treatment plus wrinkle relaxer injections for $299")]
+    result = plan([item(6020, 1, "Mystery"), item(6071, 2, "Glow package")], offers=offers)
+    assert [e["reason"] for e in result["items"]] == ["decision_none", "decision_multiple_services"]
+    assert all(e.get("service_id") is None for e in result["items"])
 
 
 def test_price_invariant_violation_is_unresolved():
@@ -244,11 +211,11 @@ def test_build_plan_from_snapshot_orders_enum_values():
     snapshot = {"items": [item(1)], "offers": [offer()], "services": [service(100, "Botox")],
                 "promotions": [PROMOTION], "memberships": [],
                 "enums": [{"enumlabel": name, "enumsortorder": index} for index, name in reversed(list(enumerate(ENUMS)))]}
-    result = build_plan(snapshot, None)
+    result = build_plan(snapshot)
     assert result["items"][0]["service_id"] == 100
     snapshot["enums"] = snapshot["enums"][1:]
     with pytest.raises(RuntimeError, match="enum_mismatch"):
-        build_plan(snapshot, None)
+        build_plan(snapshot)
 
 
 def test_snapshot_query_reads_all_tables_and_enum():

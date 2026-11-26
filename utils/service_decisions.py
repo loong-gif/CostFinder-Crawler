@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from utils.decision_questions import answers, chosen, holds
 
@@ -132,6 +132,28 @@ def unlisted_service_question(item_name: Any, offer_text: Any, services: Sequenc
 
 def unlisted_services(entries: Sequence[tuple[Any, Any]], services: Sequence[str]) -> list[bool]:
     return holds([unlisted_service_question(item, text, services) for item, text in entries])
+
+
+# offer item 是服务枚举（clinic_service_name_enum）里的哪一个；通用名称只在原文没写出同族具体名称时成立
+SERVICE_NONE = "none"
+SERVICE_MULTIPLE = "multiple"
+
+
+def service_choice_question(item_name: Any, offer_text: Any, services: Sequence[str],
+                            specific: Mapping[str, Collection[str]]) -> dict[str, Any]:
+    criteria = {name: (f"{name}, when the text names none of the more specific options "
+                       f"{', '.join(sorted(specific[name]))}." if name in specific else f"{name}.")
+                for name in services}
+    criteria[SERVICE_MULTIPLE] = "The item bundles several different services from the options."
+    criteria[SERVICE_NONE] = "The item and its offer text clearly identify no option."
+    return {"type": "choice", "criteria": criteria, "instructions": (
+        "Which one service from the options does this promotion item refer to? Use only the given text.\n"
+        + _quoted("Item", item_name) + "\n" + _quoted("Offer text", offer_text))}
+
+
+def service_choices(entries: Sequence[tuple[Any, Any]], services: Sequence[str],
+                    specific: Mapping[str, Collection[str]]) -> list[str]:
+    return chosen([service_choice_question(item, text, services, specific) for item, text in entries])
 
 
 def package_price_question(text: Any) -> dict[str, Any]:

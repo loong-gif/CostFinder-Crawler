@@ -14,15 +14,13 @@ from utils.pipeline_db import SERVICE_NAME_ENUM_SNAPSHOT, literal
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.service_mapping_confirmations import confirmed_mappings
 from utils.service_price_guard import normalize_source_url
+from utils.service_decisions import SERVICE_MULTIPLE, SERVICE_NONE
 from utils.service_recognition import (
-    LLM_MULTIPLE,
-    LLM_NONE,
     SUBSUMED_BY,
-    LlmServiceResolver,
-    StructuredClient,
     item_unit_type,
     prefetch_recognition,
     recognize_deterministic,
+    resolve_services,
 )
 
 def snapshot_tables(business_ids: list[int] | None = None) -> dict[str, tuple[str, str, str]]:
@@ -76,8 +74,7 @@ def price_invariant_ok(offer: dict[str, Any], item: dict[str, Any], item_count: 
 def build_plan_from_rows(*, items: list[dict[str, Any]], offers: list[dict[str, Any]],
                          services: list[dict[str, Any]], promotions: list[dict[str, Any]],
                          memberships: list[dict[str, Any]], enum_values: list[str],
-                         resolver: LlmServiceResolver | None, relink_ids: frozenset[int] = frozenset()
-                         ) -> dict[str, Any]:
+                         relink_ids: frozenset[int] = frozenset()) -> dict[str, Any]:
     """待关联的 item（service_id 为空）与 quality 交来重新判定的已关联 item（relink_ids）走同一套判定。"""
     if set(enum_values) != set(SERVICE_NAME_ENUM_VALUES):
         raise RuntimeError("enum_mismatch: clinic_service_name_enum differs from SERVICE_NAME_ENUM_VALUES")
@@ -95,7 +92,7 @@ def build_plan_from_rows(*, items: list[dict[str, Any]], offers: list[dict[str, 
     pending = sorted((i for i in items if i["service_id"] is None or i["offer_item_id"] in relink_ids),
                      key=lambda i: i["offer_item_id"])
     decisions: dict[int, dict[str, Any]] = {}
-    llm_requests = []
+    decision_requests = []
     recognition = {item["offer_item_id"]: {
         "item_name": item["item_name"], "offer_raw_text": offer_by_id[item["offer_id"]]["offer_raw_text"] or "",
         "quantity": item["delivered_units"], "sibling_count": len(items_by_offer[item["offer_id"]]),
@@ -109,29 +106,24 @@ def build_plan_from_rows(*, items: list[dict[str, Any]], offers: list[dict[str, 
             continue
         decision = recognize_deterministic(**recognition[item["offer_item_id"]])
         decisions[item["offer_item_id"]] = decision
-        if decision["basis"] == "needs_llm":
-            llm_requests.append({"index": item["offer_item_id"], "item_name": item["item_name"],
-                                 "offer_raw_text": offer["offer_raw_text"]})
-    if llm_requests:
-        if resolver is None:
-            raise RuntimeError("llm_required: items need LLM recognition but no resolver was provided")
-        for index, answer in resolver.resolve(llm_requests).items():
-            if answer == LLM_NONE:
-                decisions[index] = {"service_name": None, "basis": "unresolved", "reason": "llm_none"}
-            elif answer == LLM_MULTIPLE:
-                decisions[index] = {"service_name": None, "basis": "unresolved", "reason": "llm_multiple_services"}
-            elif answer not in resolver.enum_values:
-                # 枚举外的服务名不写入：与 NONE 一样保持未关联，原因里留下模型的答案，后续由 relink 处理
-                decisions[index] = {"service_name": None, "basis": "unresolved", "reason": f"llm_outside_enum:{answer}"}
+        if decision["basis"] == "needs_decision":
+            decision_requests.append({"index": item["offer_item_id"], "item_name": item["item_name"],
+                                      "offer_raw_text": offer["offer_raw_text"]})
+    if decision_requests:
+        for index, answer in resolve_services(decision_requests, enum_values).items():
+            if answer == SERVICE_NONE:
+                decisions[index] = {"service_name": None, "basis": "unresolved", "reason": "decision_none"}
+            elif answer == SERVICE_MULTIPLE:
+                decisions[index] = {"service_name": None, "basis": "unresolved", "reason": "decision_multiple_services"}
             else:
-                decisions[index] = {"service_name": answer, "basis": "llm", "reason": "llm"}
+                decisions[index] = {"service_name": answer, "basis": "decision", "reason": "decision"}
         for item in pending:
             current_name = service_names.get(item["service_id"])
             answer = decisions[item["offer_item_id"]]["service_name"]
             # 已有通用服务映射只在页面写出品牌时改为该品牌（Neurotoxin → Botox 需要原文出现 Botox）
             if (answer in SUBSUMED_BY.get(current_name, ())
                     and not service_supported_by_source(answer, offer_by_id[item["offer_id"]]["offer_raw_text"])):
-                decisions[item["offer_item_id"]] = {"service_name": current_name, "basis": "llm",
+                decisions[item["offer_item_id"]] = {"service_name": current_name, "basis": "decision",
                                                     "reason": "brand_not_named"}
 
     to_create: dict[tuple[int, str, str | None], dict[str, Any]] = {}
@@ -207,14 +199,13 @@ def build_plan_from_rows(*, items: list[dict[str, Any]], offers: list[dict[str, 
     }
 
 
-def build_plan(snapshot: Mapping[str, list[dict[str, Any]]], client: StructuredClient | None,
-               relink_ids: frozenset[int] = frozenset()) -> dict[str, Any]:
+def build_plan(snapshot: Mapping[str, list[dict[str, Any]]], relink_ids: frozenset[int] = frozenset()
+               ) -> dict[str, Any]:
     enum_values = [row["enumlabel"] for row in sorted(snapshot["enums"], key=lambda row: row["enumsortorder"])]
-    resolver = LlmServiceResolver(client, enum_values) if client is not None else None
     return build_plan_from_rows(
         items=snapshot["items"], offers=snapshot["offers"], services=snapshot["services"],
         promotions=snapshot["promotions"], memberships=snapshot["memberships"],
-        enum_values=enum_values, resolver=resolver, relink_ids=relink_ids)
+        enum_values=enum_values, relink_ids=relink_ids)
 
 
 def dump_plan(plan: dict[str, Any]) -> str:
