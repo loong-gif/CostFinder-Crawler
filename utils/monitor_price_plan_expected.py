@@ -5,13 +5,16 @@ from utils.monitor_price_plan_common import _Review, _text
 from utils.monitor_price_plan_offer import _resolve_items, _term_values, _validated_offer
 from utils.monitor_price_plan_variant import _variant_catalog_complete, _variant_reconciliation_records
 from utils.monitor_price_writer_plan import WriterError
+from utils.offer_fingerprint import normalize_offer_raw_text
+from utils.offer_stage_reconcile import units_not_delivered
 from utils.offer_stage_spec import BENIGN_REASONS
 
 
 def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, observed_date: str | None,
                             promotions: list[dict], services: list[dict], business_id: int,
-                            plan: dict, warning, expired_campaigns: list) -> tuple[list, int, set[str]]:
-    """返回 (当前 offer, 不构成促销的条数, 已过期 offer 的原文)。"""
+                            plan: dict, warning, expired_campaigns: list,
+                            rejected_keys: set[str]) -> tuple[list, int, set[str]]:
+    """返回 (当前 offer, 不构成促销的条数, 已过期 offer 的原文)。rejected_keys 是数据库拒过的 offer 原文键。"""
     expected: list[tuple[dict, list[dict], dict, dict, int]] = []
     non_promo = 0
     expired_quotes: set[str] = set()
@@ -55,6 +58,13 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
                 continue
             if master is None:
                 warning(reason, index)
+                continue
+            # 批次门禁 G 在执行时回滚整个文件：写入前按同一规则只拒绝这条 offer
+            if units_not_delivered(master, [{**item, "action": "insert"} for item in resolved_items]):
+                warning("units_in_text_not_delivered", index)
+                continue
+            if normalize_offer_raw_text(master["offer_raw_text"]) in rejected_keys:
+                warning("database_rejected", index)
                 continue
             if master["price_model"] == "from":
                 if _variant_reconciliation_records(evidence) and not _variant_catalog_complete(evidence):

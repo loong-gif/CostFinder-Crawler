@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import requests
 
 from page_extraction_support import (
     BOTOX,
@@ -8,6 +9,8 @@ from page_extraction_support import (
     BUSINESS,
     EMPTY_STATE,
     UPDATED_AT,
+    FailingLLM,
+    apply_text,
     entry_for,
     page,
     plan_for,
@@ -156,8 +159,6 @@ def _existing_promo_state(url_key="glow.example/promo"):
 
 
 def test_page_without_visible_promotion_deactivates_the_existing_row(tmp_path):
-    from utils.page_extraction import render_apply
-
     url = "https://glow.example/promo"
     llm = promo_llm({url: BOTOX_PAGE})
     manifest = {url: visible("Save 20% on Botox.")}
@@ -166,7 +167,8 @@ def test_page_without_visible_promotion_deactivates_the_existing_row(tmp_path):
     entry = entry_for(plan, kind="promotion")
     assert (entry["action"], entry["promotion_id"], entry["reason"]) == (
         "deactivate", 7, "no_rendered_visible_promotion_content")
-    text = render_apply(plan, manifest)
+    assert entry["evidence_at"] == "2026-10-29T00:00:00+00:00"
+    text = apply_text(plan, manifest)
     assert "set is_active = false, updated_at = now() where promotion_id = 7 and is_active;" in text
     assert "stale_plan: promotion 7" in text
 
@@ -190,3 +192,14 @@ def test_rejection_without_removal_evidence_keeps_the_existing_row(tmp_path):
     plan = plan_for([page(url)], [scrape(url, BOTOX, "Glow Clinic Botox Promo")], promo_llm({url: BOTOX_PAGE}),
                     tmp_path, state=_existing_promo_state(), manifest={})
     assert entry_for(plan, kind="promotion")["action"] == "rejected"
+
+
+@pytest.mark.parametrize("error", [requests.exceptions.ReadTimeout("read timed out"),
+                                   requests.exceptions.HTTPError("503 Server Error"),
+                                   requests.exceptions.JSONDecodeError("Expecting value", "", 0)])
+def test_service_failure_during_extraction_fails_the_command(tmp_path, error):
+    url = "https://glow.example/promo"
+    llm = FailingLLM(promo_llm({url: BOTOX_PAGE}), url, error)
+    with pytest.raises(type(error)):
+        plan_for([page(url)], [scrape(url, BOTOX, "Glow Clinic Botox Promo")], llm, tmp_path)
+    assert llm.calls == 1  # 只有来源复核得到回答

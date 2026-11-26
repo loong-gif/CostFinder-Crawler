@@ -71,6 +71,13 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/scrape_markdown.py", "utils/offer_extraction_llm.py", "utils/offer_evidence_validator.py",
     "utils/service_price_guard.py", "utils/extraction_persist_pricing.py", "utils/promo_page_discovery.py",
     "utils/discovery_retry.py", "utils/crawler_visibility.py", "utils/price_decisions.py",
+    "utils/deployed_version.py", "utils/db_rejection.py", "utils/failure_report.py", "utils/dispatch_requests.py",
+    "utils/discovery_sql.py", "utils/discovery_failures.py", "utils/discovery_parallel.py",
+    "utils/monitor_sql_rejections.py", "utils/monitor_price_plan_promotion.py", "utils/monitor_review_policy.py",
+    "utils/ocr_rows.py", "utils/pipeline_db.py", "utils/llm_http_clients.py", "utils/page_extraction.py",
+    "utils/offer_stage.py", "utils/offer_stage_sql.py", "utils/service_linking_sql.py", "utils/service_decisions.py",
+    "scripts/extract_pages.py", "scripts/extract_offers.py", "scripts/link_services.py",
+    "utils/monitor_price_writer.py",
 })
 
 
@@ -114,6 +121,7 @@ if check.returncode:
         else:
             target.unlink()
     raise SystemExit("import check failed, restored: "+check.stderr[-500:])
+(base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
 print("discovery components deployed:",len(files),"backup:",backup)
 '''.replace("IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace("import fcntl,json,os,shutil,sys",
                                                                  "import fcntl,json,os,shutil,subprocess,sys")
@@ -186,7 +194,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
         for name,content in payload.items():
             info=tarfile.TarInfo(name); info.size=len(content); info.mode=0o600 if name == ".env" else 0o644
             archive.addfile(info,io.BytesIO(content))
-    code = '''import base64,io,tarfile,sys,json,os,shutil,fcntl
+    code = '''import base64,io,tarfile,sys,json,os,shutil,fcntl,subprocess
 from pathlib import Path
 from datetime import datetime,timezone
 base=Path("/home/loong/costfinder_monitor")
@@ -227,10 +235,16 @@ for folder in MIRRORED_DIRS:
 (base/"run_ocr_service.sh").chmod(0o755)
 (base/"run_qa_dashboard.sh").chmod(0o755)
 (base/"run_services.sh").chmod(0o755)
+# DEPLOYED_AT 只在导入检查通过后更新：按部署时间暂停的页面与批次在代码可用时才恢复
+check=subprocess.run([str(base/".venv/bin/python"),"-c",IMPORT_CHECK],cwd=base,capture_output=True,text=True)
+if check.returncode:
+    raise SystemExit("import check failed, backup "+str(backup)+": "+check.stderr[-500:])
+(base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
 print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
 '''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
-        '"/home/loong/costfinder_monitor"', repr(BASE))
-    print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host))
+        "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE))
+    # 与组件部署相同：导入检查在主机忙时超过默认的 60 秒
+    print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host,timeout=300))
 
 
 def main():

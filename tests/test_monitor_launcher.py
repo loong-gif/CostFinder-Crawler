@@ -80,6 +80,11 @@ def test_deploy_removes_code_deleted_from_the_repository_and_keeps_state(tmp_pat
                            "state/firecrawl_monitors.json": "{}", "state/costfinder.db": "db"}.items():
         (server / relative).parent.mkdir(parents=True, exist_ok=True)
         (server / relative).write_text(text)
+    # 部署后用服务器的 venv 做导入检查：测试目录的 venv 指向本机解释器
+    (server / ".venv" / "bin").mkdir(parents=True)
+    venv_python = server / ".venv" / "bin" / "python"
+    venv_python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    venv_python.chmod(0o755)
     sent = []
     monkeypatch.setattr(deploy, "remote_python", lambda code, **kwargs: sent.append((code, kwargs["stdin"])) or "")
     deploy.deploy("firecrawl", False, "0" * 40)
@@ -91,10 +96,12 @@ def test_deploy_removes_code_deleted_from_the_repository_and_keeps_state(tmp_pat
     assert sorted(report["files_removed"]) == sorted(stale)
     for relative in stale:
         assert not (server / relative).exists() and (Path(report["backup"]) / relative).read_text() == stale[relative]
-    assert not (server / "utils" / "__pycache__").exists()
+    # 旧字节码随 __pycache__ 一起删除；部署后的导入检查只生成当前代码的字节码
+    assert not (server / "utils" / "__pycache__" / "monitor_frequency.cpython-314.pyc").exists()
     assert (server / "utils" / "monitor_changes.py").is_file() and (server / "scripts" / "topic_search.py").is_file()
     assert (server / "state" / "firecrawl_monitors.json").read_text() == "{}"
     assert (server / "state" / "costfinder.db").read_text() == "db"
+    assert (server / "DEPLOYED_AT").read_text().strip()
 
 
 def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containers(tmp_path):

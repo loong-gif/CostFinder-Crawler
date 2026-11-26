@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -100,25 +101,47 @@ def _cache_name(kind: str, row: Mapping[str, Any], evidence: str, *, schema: Map
     return name_for
 
 
-def database_state(snapshot: Mapping[str, list[dict[str, Any]]], business_ids: list[int]) -> dict[str, Any]:
-    """从快照取涉及商家的名称与现有促销、会员行，并按身份键建索引；同键多行即报错。"""
+def _rejected_row(table: str, key_column: str, row: Mapping[str, Any], reason: str) -> dict[str, Any]:
+    return {"table": table, "id": row[key_column], "business_id": row["business_id"],
+            "source_url": row["source_url"], "reason": reason}
+
+
+def _unique_rows(groups: Mapping[tuple, list[dict[str, Any]]], table: str, key_column: str, reason: str
+                 ) -> tuple[dict[tuple, dict[str, Any]], set[tuple], list[dict[str, Any]]]:
+    """按身份键分组的行拆成（唯一身份 → 行，冲突身份，被拒行）。"""
+    unique = {index: rows[0] for index, rows in groups.items() if len(rows) == 1}
+    conflicting = set(groups) - set(unique)
+    rejected = [_rejected_row(table, key_column, row, reason)
+                for index in sorted(conflicting) for row in groups[index]]
+    return unique, conflicting, rejected
+
+
+def database_state(snapshot: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """从快照取涉及商家的名称与现有促销、会员行，并按身份键建索引。
+
+    同一身份多行与缺少身份的会员行不进索引，记入 rejected_rows；对应页面由计划阶段拒绝。
+    缺少 URL 的会员行无法对应页面，只记入 rejected_rows。"""
     names = {r["business_id"]: r["name"] for r in snapshot["businesses"]}
-    missing = sorted(set(business_ids) - set(names))
-    if missing:
-        raise RuntimeError(f"unknown_business_ids: {missing}")
-    promotions: dict[tuple[int, str], dict[str, Any]] = {}
+    promotion_groups: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
     for row in snapshot["promotions"]:
-        index = (row["business_id"], source_url_key(row["source_url"]))
-        if index in promotions:
-            raise RuntimeError(f"duplicate_promotion_identity: {index}")
-        promotions[index] = row
-    memberships: dict[tuple[int, str, str], dict[str, Any]] = {}
+        promotion_groups[(row["business_id"], source_url_key(row["source_url"]))].append(row)
+    membership_groups: dict[tuple[int, str, str], list[dict[str, Any]]] = defaultdict(list)
+    nameless_pages: set[tuple[int, str]] = set()
+    incomplete: list[dict[str, Any]] = []
     for row in snapshot["memberships"]:
         if row["source_url"] is None or row["membership_name"] is None:
-            raise RuntimeError(f"membership_without_identity: plan_id={row['plan_id']} has no source_url or name")
+            incomplete.append(_rejected_row("clinic_memberships", "plan_id", row, "membership_without_identity"))
+            if row["source_url"] is not None:
+                nameless_pages.add((row["business_id"], source_url_key(row["source_url"])))
+            continue
         index = (row["business_id"], source_url_key(row["source_url"]), row["membership_name"].strip().casefold())
-        if index in memberships:
-            raise RuntimeError(f"duplicate_membership_identity: {index}")
-        memberships[index] = row
+        membership_groups[index].append(row)
+    promotions, conflicting_promotions, duplicate_promotions = _unique_rows(
+        promotion_groups, "clinic_promotions", "promotion_id", "duplicate_promotion_identity")
+    memberships, conflicting_memberships, duplicate_memberships = _unique_rows(
+        membership_groups, "clinic_memberships", "plan_id", "duplicate_membership_identity")
     cities = {r["business_id"]: r.get("city") for r in snapshot["businesses"]}
-    return {"names": names, "cities": cities, "promotions": promotions, "memberships": memberships}
+    return {"names": names, "cities": cities, "promotions": promotions, "memberships": memberships,
+            "conflicting_promotions": conflicting_promotions, "conflicting_memberships": conflicting_memberships,
+            "nameless_membership_pages": nameless_pages,
+            "rejected_rows": duplicate_promotions + incomplete + duplicate_memberships}

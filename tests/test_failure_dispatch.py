@@ -10,8 +10,11 @@ from pathlib import Path
 
 from scripts import failure_dispatch
 from utils import launchd_agents
-from utils.run_failure_dispatch import candidates, plan, prompt, signature
+from utils.dispatch_requests import request_dispatch
+from utils.run_failure_dispatch import (candidates, group_label, plan, plan_requests, prompt, record_body,
+                                        result_notice, signature, start_notice)
 from utils.run_records import add_output, finish_run, start_run
+from utils.state_db import transaction
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
@@ -109,22 +112,97 @@ def _remote(state_root: Path, params: dict) -> dict:
     return json.loads(completed.stdout.strip().splitlines()[-1])
 
 
+def _fetch(state_root: Path, since: str) -> dict:
+    return _remote(state_root, {"action": "fetch", "since": since, "kind": "failure_dispatch",
+                                "request_kind": "dispatch_request"})
+
+
+def _event_request(event_id: str, location: str) -> dict:
+    return {"task": "monitor", "reason": "KeyError", "location": location, "run_id": 1539,
+            "context": {"event_id": event_id, "url": f"https://clinic.example/{event_id}",
+                        "plan_path": f"sync/{event_id}/plan.json",
+                        "item": {"reason": "KeyError", "detail": "'regular_price'", "location": location}}}
+
+
+def _batch_request() -> dict:
+    return {"task": "scheduled_discovery", "reason": "ValueError", "location": "utils/page_extraction.py:10:build",
+            "run_id": 1540,
+            "context": {"batch": "20261124T153927396204Z", "stage": "pages", "count": 2, "external": False,
+                        "traceback": ["Traceback (most recent call last):", "ValueError: no_evidence_time"],
+                        "run_id": 1540}}
+
+
+def _backdate(state: Path, record_id: int) -> None:
+    created = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    with transaction(state) as db:
+        db.execute("update records set created_at = ? where id = ?", (created, record_id))
+
+
+def test_requests_stay_pending_regardless_of_age_until_a_dispatch_record_lists_them(tmp_path):
+    state = tmp_path / "state"
+    first_key = "event_exception KeyError utils/monitor_price_plan.py:40:build_plan"
+    second_key = "event_exception KeyError utils/monitor_price_writer.py:12:render_apply"
+    request_dispatch(state, first_key, _event_request("a1b9", "utils/monitor_price_plan.py:40:build_plan"))
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    first = _fetch(tmp_path, since)["requests"]
+    assert [item["subject"] for item in first] == [first_key]
+    _backdate(state, first[0]["id"])
+    assert _fetch(tmp_path, since)["requests"] == first
+
+    group = plan_requests(first)[0]
+    body = record_body(group, workspace="/w", bookmark=f"failure/{group_label(group)}", session_id="s")
+    assert body["runs"] == [] and body["requests"] == [first[0]["id"]] and body["signatures"] == [first_key]
+    saved = _remote(tmp_path, {"action": "record", "kind": "failure_dispatch", "body": body})
+    _backdate(state, saved["id"])
+    request_dispatch(state, second_key, _event_request("c2d7", "utils/monitor_price_writer.py:12:render_apply"))
+    fetched = _fetch(tmp_path, since)
+    assert [item["subject"] for item in fetched["requests"]] == [second_key]
+    assert fetched["records"] == []
+
+
+def test_requests_open_one_session_per_task_with_their_facts_in_the_prompt(tmp_path):
+    state = tmp_path / "state"
+    location = "utils/monitor_price_plan.py:40:build_plan"
+    request_dispatch(state, f"event_exception KeyError {location}", _event_request("a1b9", location))
+    request_dispatch(state, "batch_paused ValueError utils/page_extraction.py:10:build 2026-11-26", _batch_request())
+    requests = _fetch(tmp_path, datetime.now(timezone.utc).isoformat())["requests"]
+    event, batch = plan_requests(requests)
+    assert (event["task"], event["runs"], batch["task"], batch["runs"]) == ("monitor", [], "scheduled_discovery", [])
+    assert group_label(event) == f"request-{requests[0]['id']}"
+
+    options = {"python": "/py", "show_run": "/py promo_pipeline.py failure-dispatch --show-run"}
+    text = prompt(event, {}, bookmark=f"failure/{group_label(event)}", **options)
+    for expected in ("a1b9", "https://clinic.example/a1b9", location, "KeyError", "run_id 1539", "state.json",
+                     f"failure/request-{requests[0]['id']}"):
+        assert expected in text
+    assert text.rstrip().endswith("需要用户决定：……（没有写「无」）")
+    batch_text = prompt(batch, {}, bookmark=f"failure/{group_label(batch)}", **options)
+    assert "Traceback：\n```\nTraceback (most recent call last):\nValueError: no_evidence_time\n```" in batch_text
+    assert "20261124T153927396204Z" in batch_text and "run_id 1540" in batch_text
+
+    started = start_notice(event, workspace="/w", session_id="s")
+    finished = result_notice(event, result="原因：……", workspace="/w", session_id="s")
+    assert "KeyError" in started and location in started and location in finished
+    assert "regular_price" not in started + finished
+    assert "no_evidence_time" not in start_notice(batch, workspace="/w", session_id="s")
+
+
 def test_host_side_code_reads_runs_tails_and_saves_records(tmp_path):
     state = tmp_path / "state"
     failed_id = start_run(state, "failure_retry", "run_monitor_retry.sh")
     add_output(state, failed_id, [("t", f"line {index}") for index in range(5)])
     finish_run(state, failed_id, 124)
     since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    fetched = _remote(tmp_path, {"action": "fetch", "since": since, "kind": "failure_dispatch"})
+    fetched = _fetch(tmp_path, since)
     assert [(item["id"], item["exit_code"]) for item in fetched["runs"]] == [(failed_id, 124)]
-    assert fetched["records"] == []
+    assert fetched["records"] == [] and fetched["requests"] == []
     tails = _remote(tmp_path, {"action": "tails", "runs": [failed_id], "lines": 2})
     assert tails == {str(failed_id): ["line 3", "line 4"]}
     shown = _remote(tmp_path, {"action": "show", "run": failed_id, "lines": 0})
     assert shown["run"]["task"] == "failure_retry" and len(shown["lines"]) == 5
     body = {"task": "failure_retry", "signatures": ["run_task_timeout"], "runs": [failed_id]}
     saved = _remote(tmp_path, {"action": "record", "kind": "failure_dispatch", "body": body})
-    fetched = _remote(tmp_path, {"action": "fetch", "since": since, "kind": "failure_dispatch"})
+    fetched = _fetch(tmp_path, since)
     assert [(item["id"], item["body"]) for item in fetched["records"]] == [(saved["id"], body)]
     assert candidates(fetched["runs"], fetched["records"], datetime.now(timezone.utc)) == []
 
@@ -135,10 +213,12 @@ def test_workspace_left_by_an_interrupted_dispatch_is_reused(tmp_path, monkeypat
     subprocess.run(["jj", "bookmark", "create", "main", "-r", "@"], cwd=repo, check=True, capture_output=True)
     monkeypatch.setattr(failure_dispatch, "PROJECT_ROOT", repo)
     monkeypatch.setattr(failure_dispatch, "WORK_DIR", repo / "output" / "failure_dispatch")
-    first = failure_dispatch.create_workspace(1539)
-    assert failure_dispatch.create_workspace(1539) == first
+    first = failure_dispatch.create_workspace("run-1539")
+    assert failure_dispatch.create_workspace("run-1539") == first
     assert first == (repo / "output" / "failure_dispatch" / "run-1539", "failure/run-1539")
-    assert "failure-run-1539" in failure_dispatch.workspace_names()
+    assert failure_dispatch.create_workspace("request-77") == (
+        repo / "output" / "failure_dispatch" / "request-77", "failure/request-77")
+    assert {"failure-run-1539", "failure-request-77"} <= failure_dispatch.workspace_names()
 
 
 def test_launchd_agent_runs_the_dispatch_every_5_minutes_with_claude_and_jj_on_the_path(tmp_path):

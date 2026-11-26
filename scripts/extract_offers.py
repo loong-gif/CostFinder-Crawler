@@ -15,7 +15,7 @@ from utils.monitor_price_store import read_json
 from utils.offer_extraction_llm import build_client_from_env
 from utils.offer_schema import offer_schema, service_name_enum
 from utils.offer_stage import build_plan, dump_plan, snapshot_tables
-from utils.offer_stage_sql import render_apply
+from utils.offer_stage_sql import render_apply, write_apply_files
 from utils.pipeline_db import load_snapshot, write_text
 from utils.pipeline_run import PROJECT_ROOT
 
@@ -23,7 +23,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "extract_offers"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="从 promotion_content / benefits 抽取 promo_offer_master + promo_offer_items（plan 调用 LLM 生成计划，apply-sql 渲染 apply.sql）")
+    parser = argparse.ArgumentParser(description="从 promotion_content / benefits 抽取 promo_offer_master + promo_offer_items（plan 调用 LLM 生成计划，apply-sql 按来源页面写出 apply/*.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     plan_parser = sub.add_parser("plan")
     plan_parser.add_argument("--limit", type=int, help="最多处理的源数量")
@@ -35,7 +35,6 @@ def main(argv: list[str] | None = None) -> int:
     plan_parser.add_argument("--snapshot", type=Path)
     apply_parser = sub.add_parser("apply-sql")
     apply_parser.add_argument("--plan", type=Path, required=True)
-    apply_parser.add_argument("--batch-size", type=int, help="按每批 N 个来源拆成 apply_01.sql、apply_02.sql ...，每批是独立的 DO 块")
     args = parser.parse_args(argv)
 
     if args.step == "plan":
@@ -57,14 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{out}\nsources={len(plan['sources'])} with_offer_actions={writable}")
         return 0
     plan = json.loads(args.plan.read_text())
-    if args.batch_size is None:
-        print(write_text(args.plan.parent / "apply.sql", render_apply(plan)))
-        return 0
-    writable = [s for s in plan["sources"] if s["offers"]]
-    for start in range(0, len(writable), args.batch_size):
-        batch = {**plan, "sources": writable[start:start + args.batch_size]}
-        name = f"apply_{start // args.batch_size + 1:02d}.sql"
-        print(write_text(args.plan.parent / name, render_apply(batch)))
+    for path in write_apply_files(args.plan.parent, render_apply(plan)):
+        print(path)
     return 0
 
 

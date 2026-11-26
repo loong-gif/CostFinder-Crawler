@@ -10,9 +10,11 @@ import pytest
 from pgserver.postgres_server import POSTGRES_BIN_PATH
 
 from utils import db_write_rules as rules
-from utils.db_write_repair import repaired_item_name, repaired_offer_text
+from utils.db_write_repair import repaired_content, repaired_item_name, repaired_offer_text
 from utils.db_write_rules import offer_text_problem, stored_item_name_problem
+from utils.monitor_price_writer import _Renderer
 from utils.monitor_price_writer_plan import BLANKET_REGEX_SQL
+from utils.pipeline_db import do_block
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "supabase/migrations"
 GUARDS = MIGRATIONS / "20261120090000_quality_write_guards.sql"
@@ -31,8 +33,8 @@ create table public.clinic_memberships (plan_id bigserial primary key, business_
   membership_price numeric, benefits jsonb, source_url text);
 create table public.promo_offer_master (id bigserial primary key, business_id bigint, promotion_id bigint,
   membership_plan_id bigint, offer_raw_text text, price_model text not null default 'total',
-  is_package boolean not null default false, discount_price numeric, regular_price numeric, is_active boolean,
-  updated_at timestamptz);
+  is_package boolean not null default false, discount_price numeric, regular_price numeric, discount_percent numeric,
+  discount_amount numeric, is_active boolean, updated_at timestamptz);
 create table public.promo_offer_items (offer_item_id bigserial primary key,
   offer_id bigint not null references public.promo_offer_master (id) on delete cascade, service_id bigint,
   item_name text, delivered_units smallint, unit_price numeric);
@@ -66,6 +68,36 @@ insert into public.clinic_services values (12, 7, 'Botox', 12, null), (13, 8, 'B
 insert into public.clinic_promotions (promotion_id, business_id, promotion_title, source_url, is_active, promotion_content)
   values (3, 7, 'Specials | Glow', 'https://glow.test/specials', true, '["Botox $10/unit (reg $12)"]');
 """
+# config/sql/m016 的 chk_promo_has_discount 与生产库触发器 fn_auto_fix_offer_prices（函数体取自生产库）
+PRICE_GUARDS = """
+alter table public.promo_offer_master add constraint chk_promo_has_discount check (is_active = false
+  or coalesce(discount_price, 0) > 0 or coalesce(discount_percent, 0) > 0 or coalesce(discount_amount, 0) > 0);
+create function public.fn_auto_fix_offer_prices() returns trigger language plpgsql set search_path = public as $$
+declare v_old_derived_amount numeric; v_old_derived_percent numeric;
+begin
+if new.regular_price is not null and new.discount_price is not null and new.regular_price > 0
+   and new.discount_price >= 0 and new.discount_price < new.regular_price then
+    new.discount_amount := round(new.regular_price - new.discount_price, 2);
+    new.discount_percent := round((new.regular_price - new.discount_price) * 100 / new.regular_price, 2);
+    return new;
+end if;
+if tg_op = 'UPDATE' and old.regular_price is not null and old.discount_price is not null and old.regular_price > 0
+   and old.discount_price >= 0 and old.discount_price < old.regular_price then
+    v_old_derived_amount := round(old.regular_price - old.discount_price, 2);
+    v_old_derived_percent := round((old.regular_price - old.discount_price) * 100 / old.regular_price, 2);
+    if new.discount_amount is not distinct from old.discount_amount and old.discount_amount is not distinct from v_old_derived_amount then
+        new.discount_amount := null;
+    end if;
+    if new.discount_percent is not distinct from old.discount_percent and old.discount_percent is not distinct from v_old_derived_percent then
+        new.discount_percent := null;
+    end if;
+end if;
+return new;
+end
+$$;
+create trigger trg_auto_fix_offer_prices before update on public.promo_offer_master
+  for each row execute function public.fn_auto_fix_offer_prices();
+"""
 # 一条可以激活的 offer：先以 inactive 写入 master 与 item，再激活
 OFFER = """
 insert into public.promo_offer_master (id, business_id, promotion_id, offer_raw_text, discount_price, is_active)
@@ -82,7 +114,7 @@ def _psql(uri: str, sql: str) -> subprocess.CompletedProcess:
 @pytest.fixture(scope="module")
 def uri(tmp_path_factory) -> str:
     database = pgserver.get_server(tmp_path_factory.mktemp("pg")).get_uri()
-    setup = SCHEMA + ENSURE_RLS + "".join((MIGRATIONS / name).read_text() for name in APPLIED) + TRIGGERS
+    setup = SCHEMA + ENSURE_RLS + "".join((MIGRATIONS / name).read_text() for name in APPLIED) + TRIGGERS + PRICE_GUARDS
     done = _psql(database, setup)
     assert done.returncode == 0, done.stderr
     return database
@@ -187,7 +219,9 @@ def test_repaired_offer_text_activates(uri, text):
 @pytest.mark.parametrize("name", [
     "Free Botox", "Botox\nForehead", "Naked Booty | Non-Surgical Brazilian Butt Lift (BBL) Radiesse 12cc / 12 Vials",
     "Botox (Forehead", "$50 Off BOTOX or Filler", "Brilliant:\n$189 per treatment\n(Reg. $299)",
-    "TOXIN | NEW CLIENTS - 20 Units for $150", "Botox;", "Dysport)",
+    "TOXIN | NEW CLIENTS - 20 Units for $150", "Botox;", "Dysport)", "$20 off your next visit",
+    "$50 off a future JUVÉDERM® Collection of Fillers treatment when you redeem a gift card from your Allē Wallet "
+    "between 12/1 and 12/31", "Lip filler (Revanesse Lips",
 ])
 def test_repaired_item_name_is_accepted(uri, name):
     assert "item_rejected:" in run(uri, offer(name=name))
@@ -265,6 +299,40 @@ def test_promotion_rules(uri):
         uri, "update public.clinic_promotions set promotion_content = '[]' where promotion_id = 3;")
     assert "clinic_services_regular_price_positive" in run(
         uri, "update public.clinic_services set regular_price = 0 where service_id = 12;")
+
+
+def test_link_pattern_matches_the_migration():
+    text = (MIGRATIONS / "20261112090000_hard_constraints.sql").read_text()
+    assert f"~* '{rules.LINK_MARKUP_PATTERN}'" in text
+
+
+def test_repaired_promotion_content_passes_the_link_guard(uri):
+    content = ["[Botox $10/unit](https://glow.test/botox) (reg $12)",
+               "Filler $500, email mailto:hi@glow.test or visit www.glow.test", "Facial $80"]
+    update = "update public.clinic_promotions set promotion_content = {} where promotion_id = 3;"
+    assert "promotion_rejected:content_contains_link" in run(uri, update.format(quoted(json.dumps(content))))
+    cleaned = repaired_content(content)
+    assert cleaned == ["Botox $10/unit (reg $12)", "Filler $500, email or visit", "Facial $80"]
+    assert run(uri, update.format(quoted(json.dumps(cleaned)))) == ""
+
+
+def test_writer_keeps_the_stored_percent_when_the_price_pair_is_cleared(uri):
+    seed = (offer() + "update public.promo_offer_master set regular_price = 12 where id = 4;"
+            "update public.promo_offer_master set is_active = true where id = 4;")
+    # 一条 UPDATE 清空价格对：触发器清掉与库中相同的百分比，违反 CHECK
+    assert "chk_promo_has_discount" in run(uri, seed + "update public.promo_offer_master set regular_price = null, "
+                                           "discount_price = null, discount_amount = null where id = 4;")
+    stored = {"id": 4, "regular_price": 12, "discount_price": 10, "discount_percent": 16.67, "discount_amount": 2,
+              "is_active": True}
+    plan = {"source": {"business_id": 7, "url": "https://glow.test/specials"},
+            "before": {"promotions": [], "offers": [stored], "items": [], "services": []},
+            "operations": [{"table": "promo_offer_master", "action": "update", "id": 4,
+                            "values": {"regular_price": None, "discount_price": None, "discount_amount": None}}]}
+    write = do_block(_Renderer(plan, {}).write_statements(), declare=["v_count bigint"])
+    done = _psql(uri, f"begin;\n{seed}\n{write}\nselect discount_percent, discount_amount, is_active "
+                      "from public.promo_offer_master where id = 4;\nrollback;")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split()[-1] == "16.67||t"
 
 
 def test_public_tables_and_columns_cannot_be_added(uri):

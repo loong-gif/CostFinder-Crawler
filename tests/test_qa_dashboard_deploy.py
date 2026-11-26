@@ -41,6 +41,11 @@ def test_deploy_mirrors_templates_and_static_and_installs_the_launcher(tmp_path,
     for relative in stale:
         (server / relative).parent.mkdir(parents=True, exist_ok=True)
         (server / relative).write_text("old")
+    # 部署后用服务器的 venv 做导入检查：测试目录的 venv 指向本机解释器
+    (server / ".venv" / "bin").mkdir(parents=True)
+    venv_python = server / ".venv" / "bin" / "python"
+    venv_python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    venv_python.chmod(0o755)
     sent = []
     monkeypatch.setattr(deploy, "remote_python", lambda code, **kwargs: sent.append((code, kwargs["stdin"])) or "")
     deploy.deploy("firecrawl", False, "0" * 40)

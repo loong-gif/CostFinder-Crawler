@@ -135,8 +135,9 @@ def insert_action(price_model, service_id):
 
 def render_source(action):
     source = {"table": "clinic_promotions", "id": 7, "source_updated_at": "2026-01-01T00:00:00+00:00",
-              "existing_state": {}, "existing_item_ids": {}, "offers": [action]}
-    return render_apply({"sources": [source]})
+              "source_url": "https://a.test/specials", "existing_state": {}, "existing_item_ids": {},
+              "offers": [action]}
+    return render_apply({"sources": [source]})["https://a.test/specials"]
 
 
 def test_unlinked_per_unit_offer_is_written_inactive_and_not_expected_active():

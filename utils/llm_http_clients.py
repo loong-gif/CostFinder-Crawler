@@ -24,13 +24,21 @@ class LLMAnswerIncomplete(RuntimeError):
     """模型回答没有正常结束（被输出上限截断等）。"""
 
 
+class LLMAnswerNotJson(LLMAnswerIncomplete):
+    """模型回答正常结束但不是合法 JSON。"""
+
+
+class ExtractionPayloadInvalid(ValueError):
+    """模型回答是 JSON，抽取内容不符合要求的结构。"""
+
+
 def _json_answer(text: str, finish_reason: str | None) -> dict:
     """模型回答必须完整结束且是合法 JSON：被输出上限截断或无法解析时抛出，不当作「没有 offer」。"""
     if finish_reason not in (None, "STOP"):
         raise LLMAnswerIncomplete(f"llm_answer_incomplete: finish_reason={finish_reason}")
     parsed = parse_json_payload(text, None)
     if parsed is None:
-        raise RuntimeError(f"llm_answer_not_json: {text[:200]!r}")
+        raise LLMAnswerNotJson(f"llm_answer_not_json: {text[:200]!r}")
     return parsed
 
 

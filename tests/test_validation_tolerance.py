@@ -1,7 +1,10 @@
 # 排版与格式差异不再整条拒绝 offer；价格、数字与否定词的差异照旧拒绝。页面文字取自监控主机被拒的真实页面。
 from __future__ import annotations
 
-from monitor_price_plan_support import SOURCE, _evidence, _graph, _offer
+import pytest
+
+from monitor_price_plan_support import RAW, SOURCE, _evidence, _graph, _offer
+from utils.db_write_rules import stored_item_name_problem
 from utils.monitor_price_plan import build_plan
 from utils.offer_evidence_validator import validate_offer_evidence
 from utils.render_review import claim_matches
@@ -25,6 +28,50 @@ def _no_rows_graph():
 
 def _inserted(plan, table):
     return [op["values"] for op in plan["operations"] if op["table"] == table]
+
+
+ALLE_OFFER = ("$50 off a future JUVÉDERM® Collection of Fillers treatment when you redeem a gift card from your "
+              "Allē Wallet between 12/1 and 12/31")
+
+
+@pytest.mark.parametrize("raw, name, prices", [
+    ("$20 off your next visit", "$20 off your next visit", {"discount_amount": 20}),
+    (ALLE_OFFER, ALLE_OFFER, {"discount_amount": 50}),
+    ("Lip filler (Revanesse Lips) Regular $600 Special $450", "Lip filler (Revanesse Lips",
+     {"regular_price": 600, "discount_price": 450}),
+])
+def test_item_name_the_database_rejects_is_cleaned_and_written(raw, name, prices):
+    offer = _offer(offer_raw_text=raw, items=[{"item_name": name}],
+                   **{"regular_price": None, "discount_price": None, **prices})
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([offer]), {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    [item] = _inserted(plan, "promo_offer_items")
+    assert stored_item_name_problem(item["item_name"], raw) == ""
+
+
+@pytest.mark.parametrize("changes, reason", [
+    # 名称只有价格措辞
+    ({"offer_raw_text": "Chemical peel 15% off", "discount_percent": 15,
+      "items": [{"item_name": "15% off"}]}, "empty"),
+    # 原文写明 40 units 而没有 item 交付这个数量（批次门禁 G）
+    ({"offer_raw_text": "Dysport 40 units Regular $450 Special $350", "regular_price": 450, "discount_price": 350,
+      "items": [{"item_name": "Dysport"}]}, "units_in_text_not_delivered"),
+])
+def test_offer_the_database_would_reject_does_not_block_the_other_offer(changes, reason):
+    rejected = _offer(**{"regular_price": None, "discount_price": None, **changes})
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([rejected, _offer()]), {})
+    assert plan["status"] == "ready", plan
+    assert plan["review"] == [{"reason": reason, "offer_index": 0, "blocking": False}]
+    assert [row["offer_raw_text"] for row in _inserted(plan, "promo_offer_master")] == [RAW]
+
+
+def test_bonus_offer_without_a_discount_field_is_not_written():
+    bonus = _offer(offer_raw_text="Buy 2 packages, get 1 Free", regular_price=None, discount_price=None,
+                   items=[{"item_name": "Packages", "delivered_units": 3}])
+    plan = build_plan(SOURCE, _no_rows_graph(), _evidence([bonus, _offer()]), {})
+    assert plan["status"] == "ready", plan
+    assert {"reason": "no_supported_discount_field", "offer_index": 0, "blocking": False} in plan["notes"]
+    assert [row["offer_raw_text"] for row in _inserted(plan, "promo_offer_master")] == [RAW]
 
 
 def test_button_text_between_offer_lines_does_not_break_the_quote():

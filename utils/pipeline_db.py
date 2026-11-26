@@ -10,7 +10,7 @@ import json
 import subprocess
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 import pglast
 from psycopg import sql
@@ -192,6 +192,13 @@ def expect_updated_at(table: str, key_column: str, key: Any, updated_at: str | N
 
 def plan_digest(plan: Mapping[str, Any]) -> str:
     return hashlib.sha256(json.dumps(plan, sort_keys=True, default=str).encode()).hexdigest()
+
+
+# GATE-REASON: SQL 正文哈希。事件 a1b9dbe1 的计划每小时生成相同正文共 20 次，每次都被数据库拒绝；
+# plan_digest 覆盖整个 plan（含 prepared_at），重新规划总得到新哈希，认不出相同的正文。
+def body_digest(statements: Sequence[str], declare: Sequence[str] = ()) -> str:
+    """只覆盖 declare 与业务语句：参数是传给 do_block 的两项，不含它插入的证据时长语句、注释与时间戳。"""
+    return hashlib.sha256(json.dumps([list(declare), list(statements)]).encode()).hexdigest()
 
 
 def write_text(path: Path, text: str) -> Path:

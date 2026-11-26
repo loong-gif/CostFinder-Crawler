@@ -198,7 +198,8 @@ def test_exact_ego_capture_reuses_original_time_and_final_boundary_checks_receip
     from scripts.run_monitor_price_sync import prepare_event
     from utils.monitor_image_gate import image_write_block
     shot=tmp_path/'ego.png';shot.write_bytes(b'png')
-    captured=now();quote=RAW.replace('$350','$400')
+    # 原文不写固定数量：本测试核对人工核验截图的复用，与批次门禁 G 的数量交付无关
+    captured=now();quote='Botox Regular $450 Special $400'
     artifact={'url':SOURCE['url'],'captured_at':captured,'markdown':'![current poster](poster.png)'}
     artifact_path=tmp_path/'evidence/original.json';atomic_json(artifact_path,artifact)
     receipt={'url':SOURCE['url'],'artifact_captured_at':captured,'artifact_markdown':artifact['markdown'],
@@ -210,7 +211,9 @@ def test_exact_ego_capture_reuses_original_time_and_final_boundary_checks_receip
     atomic_json(event_path,{'url':SOURCE['url'],'event_id':'human','status':'pending','artifact_path':str(artifact_path)})
     snapshot={**_graph(),'businesses':[],'service_names':SERVICE_NAMES}
     monkeypatch.setattr('scripts.run_monitor_price_sync.render_page',lambda *a,**k:pytest.fail('exact reviewed capture must be reused'))
-    monkeypatch.setattr('utils.monitor_price_extract.build_client_from_env',lambda:FakeLLM([_offer(offer_raw_text=quote,discount_price=400)]))
+    offer=_offer(offer_raw_text=quote,discount_price=400,
+                 items=[{'item_name':'Botox','service_id':12,'delivered_units':None,'unit_price':None}])
+    monkeypatch.setattr('utils.monitor_price_extract.build_client_from_env',lambda:FakeLLM([offer]))
     plan=prepare_event(event_path,snapshot,{},tmp_path)
     assert plan['status']=='ready',plan
     from utils.monitor_price_store import read_json

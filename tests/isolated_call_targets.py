@@ -21,7 +21,7 @@ def sleep_with_grandchild(pid_file):
     time.sleep(600)
 
 
-def exit_three():
+def exit_three(*arguments):
     os._exit(3)
 
 

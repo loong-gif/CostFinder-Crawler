@@ -3,7 +3,8 @@ import re
 
 import pytest
 
-from monitor_price_writer_support import PREPARED_AT, index, insert_plan, plan_for, sql_of, writer
+from monitor_price_writer_support import PREPARED_AT, index, insert_plan, plan_for, sql_of, state, writer
+from utils.monitor_price_writer import render_apply, render_with_digest
 from utils.promo_offer_items_db import BLANKET_CHECK_SQL, is_blanket_offer_text
 
 
@@ -204,6 +205,40 @@ def test_updates_and_inserts_must_touch_exactly_one_row():
     # 三个插入加一次激活；每条 DML 之后都核对影响行数
     assert sql.count("raise exception 'write_not_one_row'") == 4
     assert sql_of(plan_for()).count("raise exception 'write_not_one_row'") == 2
+
+
+def _priced_plan(values):
+    data = state()
+    data["offers"][0].update(regular_price=125, discount_price=100, discount_percent=20, discount_amount=25)
+    return plan_for(data, [{"table": "promo_offer_master", "action": "update", "id": 20, "values": values}])
+
+
+def test_breaking_a_price_pair_rewrites_the_stored_discounts_while_the_offer_is_inactive():
+    sql = sql_of(_priced_plan({"regular_price": None, "discount_price": None, "discount_amount": None}))
+    cleared = index(sql, "update public.promo_offer_master set regular_price = NULL, discount_price = NULL, "
+                         "discount_amount = NULL, is_active = false where id = 20;")
+    rewritten = index(sql, "update public.promo_offer_master set discount_percent = 20, discount_amount = NULL "
+                           "where id = 20;")
+    restored = index(sql, "update public.promo_offer_master set is_active = true where id = 20;")
+    assert cleared < rewritten < restored < index(sql, "set constraints all immediate;")
+    assert sql.count("raise exception 'write_not_one_row'") == 3
+
+
+def test_a_complete_new_price_pair_is_written_by_one_update():
+    sql = sql_of(_priced_plan({"discount_price": 80}))
+    assert "update public.promo_offer_master set discount_price = 80 where id = 20;" in sql
+    assert sql.count("raise exception 'write_not_one_row'") == 1
+
+
+def test_header_digest_follows_the_statements_only():
+    plan = plan_for()
+    text, digest = render_with_digest(plan, {})
+    assert f"-- plan sha256 {digest}" in text and text == render_apply(plan, {})
+    later = {**plan, "prepared_at": "2026-11-13T08:00:00+00:00", "notes": [{"reason": "later"}]}
+    assert render_with_digest(later, {})[1] == digest
+    changed = plan_for(operations=[{"table": "promo_offer_master", "action": "update", "id": 20,
+                                    "values": {"discount_price": 70}}])
+    assert render_with_digest(changed, {})[1] != digest
 
 
 @pytest.mark.parametrize("values", [{"unexpected": 1}, {"updated_at": "v3"}, {"id": 20}])

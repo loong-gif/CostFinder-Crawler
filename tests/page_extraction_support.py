@@ -3,14 +3,15 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timezone
 
-from utils.page_extraction import build_plan
+from utils.page_extraction import build_plan, render_apply
 from utils.page_extraction_snapshot import latest_scrapes
 from utils.page_extraction_source_review import SOURCE_REVIEW_SCHEMA
 
 BUSINESS = 1
 NAMES = {BUSINESS: "Glow Clinic"}
 UPDATED_AT = datetime(2026, 10, 1, tzinfo=timezone.utc)
-EMPTY_STATE = {"names": NAMES, "promotions": {}, "memberships": {}}
+EMPTY_STATE = {"names": NAMES, "promotions": {}, "memberships": {}, "conflicting_promotions": frozenset(),
+               "conflicting_memberships": frozenset(), "nameless_membership_pages": frozenset(), "rejected_rows": []}
 
 
 def promo_item(title: str, *lines: str, end: str | None = None) -> dict:
@@ -38,6 +39,20 @@ class FakeLLM:
             if f"Source URL: {url}\n" in user:
                 return payload
         raise AssertionError(f"unexpected request: {user[:200]}")
+
+
+class FailingLLM(FakeLLM):
+    """url 页面的抽取请求抛出给定异常；来源复核与其他页面照常回答。"""
+
+    def __init__(self, base: FakeLLM, url: str, error: Exception) -> None:
+        super().__init__(base.payloads, base.reviews)
+        self.url = url
+        self.error = error
+
+    def create_json_response(self, messages, json_schema=None, **kwargs):
+        if json_schema is not SOURCE_REVIEW_SCHEMA and f"Source URL: {self.url}\n" in messages[-1]["content"]:
+            raise self.error
+        return super().create_json_response(messages, json_schema=json_schema, **kwargs)
 
 
 def promo_review(*cards: tuple[str, list[str]], page_type: str = "promotion") -> dict:
@@ -71,6 +86,13 @@ def plan_for(pages, scrapes, llm, tmp_path, *, fetch_title=None, state=EMPTY_STA
     return build_plan(pages, scrapes=latest_scrapes(scrapes), state=state, llm=llm,
                       fetch_title=fetch_title or no_fetch, cache_dir=tmp_path / "cache", manifest=manifest,
                       promotion_schema={}, membership_schema={})
+
+
+def apply_text(plan: dict, manifest: dict) -> str:
+    """只涉及一个页面且没有拒绝的计划渲染出的唯一 SQL。"""
+    files, rejected = render_apply(plan, manifest)
+    assert not rejected and len(files) == 1, (list(files), rejected)
+    return next(iter(files.values()))
 
 
 def page(url: str, kind: str = "promotion") -> dict:

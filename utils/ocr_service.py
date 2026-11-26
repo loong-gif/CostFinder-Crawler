@@ -10,10 +10,9 @@ import cv2
 import numpy as np
 from paddleocr import PaddleOCR
 
-from utils.ocr_rows import rows_from_detections
+from utils.ocr_rows import MAX_IMAGE_BYTES, rows_from_detections
 
 HOST = "0.0.0.0"
-MAX_IMAGE_BYTES = 30 * 1024 * 1024
 
 # oneDNN 加速在 PaddlePaddle 3.x 的静态图推理里会报 ConvertPirAttribute2RuntimeAttribute，关闭它
 ENGINE = PaddleOCR(lang="en", use_doc_orientation_classify=False, use_doc_unwarping=False,

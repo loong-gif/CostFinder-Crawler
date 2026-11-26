@@ -1,11 +1,11 @@
-# link-services 冻结计划渲染为单个 DO 块；结束前运行 AGENTS.md 的 blanket 检查。
+# link-services 冻结计划按商家渲染为 DO 块；每个块结束前运行 AGENTS.md 的 blanket 检查。
 from __future__ import annotations
 
 import json
 from typing import Any, Mapping
 
 from utils.clinic_service_taxonomy import live_clinic_service_payload
-from utils.pipeline_db import do_block, literal, plan_digest, raise_exception
+from utils.pipeline_db import body_digest, do_block, literal, raise_exception
 from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 
 
@@ -134,21 +134,32 @@ def _unlink_statements(entries: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def render_apply(plan: Mapping[str, Any]) -> str:
-    """整个计划渲染为单个 DO 块；任一 item 已变化或 blanket 检查非零即整体回滚。"""
+def render_apply(plan: Mapping[str, Any]) -> dict[int, str]:
+    """有关联或置空动作的 item 按商家分组，返回 {business_id: sql}，每个 DO 块是独立事务；
+    同一商家新建的 service 与关联它们的 item 在同一个块内。"""
+    by_business: dict[int, list[dict[str, Any]]] = {}
+    for entry in plan["items"]:
+        if entry["action"] in ("link", "create_and_link", "unlink"):
+            by_business.setdefault(entry["business_id"], []).append(entry)
+    return {business_id: _business_block(entries, plan["services_to_create"])
+            for business_id, entries in by_business.items()}
+
+
+def _business_block(items: list[dict[str, Any]], services_to_create: list[dict[str, Any]]) -> str:
+    """一个商家的写入渲染为单个 DO 块；任一 item 已变化或 blanket 检查非零即整体回滚。"""
     statements: list[str] = []
     declare = ["v_count bigint", "v_ids bigint[]", "v_service bigint", "v_ref bigint", "v_map jsonb := '{}'::jsonb",
                "v_offer bigint", "v_duplicate bigint", "v_fingerprint text", "v_current text", "v_next text",
                "v_deactivated bigint[] := '{}'::bigint[]", "v_kept bigint[] := '{}'::bigint[]", "v_id bigint",
                "r record"]
-    used_keys = {i["create_key"] for i in plan["items"] if i["action"] == "create_and_link"}
-    specs = [spec for spec in plan["services_to_create"] if spec["key"] in used_keys]
+    used_keys = {i["create_key"] for i in items if i["action"] == "create_and_link"}
+    specs = [spec for spec in services_to_create if spec["key"] in used_keys]
     if specs:
         statements.extend(_create_service_statements(specs))
-    entries = [entry for entry in plan["items"] if entry["action"] in ("link", "create_and_link")]
+    entries = [entry for entry in items if entry["action"] in ("link", "create_and_link")]
     if entries:
         statements.extend(_link_statements(entries))
-    unlinks = [entry for entry in plan["items"] if entry["action"] == "unlink"]
+    unlinks = [entry for entry in items if entry["action"] == "unlink"]
     if unlinks:
         statements.extend(_unlink_statements(unlinks))
     linked = [entry["offer_item_id"] for entry in entries]
@@ -159,6 +170,6 @@ def render_apply(plan: Mapping[str, Any]) -> str:
     statements.append(f"if v_count <> 0 then {raise_exception('blanket_check_failed: linked items under blanket offers')} end if;")
     statements.extend(_restore_statements())
     statements.append("raise notice 'duplicate offers deactivated: %', v_kept;")
-    header = (f"link-services apply\nplan sha256 {plan_digest(plan)}\n"
+    header = (f"link-services apply\nplan sha256 {body_digest(statements, declare)}\n"
               f"links {len(linked)}, unlinks {len(unlinks)}, services {len(specs)}")
     return do_block(statements, declare=declare, header=header)

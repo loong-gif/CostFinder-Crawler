@@ -49,7 +49,7 @@ def test_prepare_event_refreshes_old_ego_record_for_current_dual_evidence(tmp_pa
         return {"url":url,"final_url":url,"accessible":True,"text":"current DOM","image_review_required":True}
     monkeypatch.setattr(runner, "render_page", current_render)
     monkeypatch.setattr(runner, "extract_evidence", lambda artifact, browser, directory, client, service_names: {"browser": browser})
-    monkeypatch.setattr(runner, "build_plan", lambda source, graph, evidence, protections:
+    monkeypatch.setattr(runner, "build_plan", lambda source, graph, evidence, protections, rejected=():
                         {"status": "ready", "operations": [], "review": [], "evidence": evidence})
     plan = runner.prepare_event(path, snapshot, {}, tmp_path)
     assert plan["status"] == "ready", plan
@@ -75,7 +75,7 @@ def test_chain_page_is_rendered_once_and_planned_for_every_branch(tmp_path, monk
         rendered.append(page_url)
         return {"url": page_url, "final_url": page_url, "accessible": True, "text": "Botox $10", "image_review_required": False}
 
-    def plan(source, graph, evidence, protections):
+    def plan(source, graph, evidence, protections, rejected=()):
         planned.append((source["business_id"], [p["promotion_id"] for p in graph["promotions"]]))
         return {"status": "ready", "source": source, "operations": [{"table": "clinic_promotions", "action": "update",
                 "id": graph["promotions"][0]["promotion_id"], "values": {}}], "review": []}

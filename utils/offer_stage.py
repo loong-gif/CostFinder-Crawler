@@ -1,6 +1,6 @@
 # 第 5 段：promotion_content / benefits 抽取为 offer + item。服务映射（service_id）由第 6 段负责。
-# 应用：逐源核对源行与已有 offer 的 updated_at 及 item id 集合未变化后写入，写后核对 is_active 与预期一致，
-# 块末执行 AGENTS.md 的 blanket 检查，任一不符即 raise exception 整体回滚。
+# 应用：每个来源页面一个事务，逐源核对源行与已有 offer 的 updated_at 及 item id 集合未变化后写入，写后核对 is_active
+# 与预期一致，块末执行 AGENTS.md 的 blanket 检查，任一不符即 raise exception 回滚本页面。
 from __future__ import annotations
 
 import json
@@ -9,8 +9,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 
+from utils.llm_http_clients import ExtractionPayloadInvalid, LLMAnswerIncomplete
 from utils.offer_stage_extract import extract_source
-from utils.offer_stage_reconcile import plan_source
+from utils.offer_stage_reconcile import plan_source, source_entry
 from utils.offer_stage_spec import (
     ITEM_COLUMNS, MEMBERSHIPS, OFFER_COLUMNS, PROMOTIONS, SOURCE_SPEC, source_evidence)
 from utils.offer_stage_sql import _id_array
@@ -94,11 +95,17 @@ def build_plan(snapshot: Mapping[str, list[dict[str, Any]]], client: Any, schema
     for table, row in selected:
         spec = SOURCE_SPEC[table]
         evidence = source_evidence(table, row)
-        payload = extract_source(client, schema, table, row, evidence, cache_dir) if evidence.strip() else None
         offers, items = existing[table]
         fk = spec["offer_fk"]
         own = [o for o in offers if o[fk] == row[spec["id"]]]
         own_items = {o["id"]: items.get(o["id"], []) for o in own}
+        try:
+            payload = extract_source(client, schema, table, row, evidence, cache_dir) if evidence.strip() else None
+        except (ExtractionPayloadInvalid, LLMAnswerIncomplete):
+            # 回答不可用时只拒绝这个来源，条目不带任何动作：plan_source(payload=None) 表示内容为空，会停用旧 offer
+            sources.append({**source_entry(table, row, own, own_items),
+                            "rejected": [{"reason": "llm_payload_invalid"}]})
+            continue
         valid = {sid for sid, business in service_business.items() if business == row["business_id"]}
         sources.append(plan_source(table, row, payload, evidence, own, own_items, valid))
     return {"generated_at": datetime.now(timezone.utc).isoformat(), "sources": sources}

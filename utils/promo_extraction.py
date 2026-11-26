@@ -5,6 +5,7 @@ from typing import Any, Iterable, Optional, Sequence
 from urllib.parse import unquote, urlparse
 from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
+from utils.llm_http_clients import ExtractionPayloadInvalid, LLMAnswerIncomplete
 from utils.recent_raw_extraction import validate_promotion
 from utils.render_review import claim_matches
 import calendar
@@ -199,13 +200,13 @@ def _validated_schema_date(value: Any, field_name: str) -> Optional[str]:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError(f"{field_name} must be a date string or null")
+        raise ExtractionPayloadInvalid(f"{field_name} must be a date string or null")
     try:
         parsed = date.fromisoformat(value)
     except ValueError as exc:
-        raise ValueError(f"{field_name} must use YYYY-MM-DD") from exc
+        raise ExtractionPayloadInvalid(f"{field_name} must use YYYY-MM-DD") from exc
     if parsed.isoformat() != value:
-        raise ValueError(f"{field_name} must use YYYY-MM-DD")
+        raise ExtractionPayloadInvalid(f"{field_name} must use YYYY-MM-DD")
     return value
 
 def _validate_promotion_schema_item(item: dict[str, Any]) -> None:
@@ -219,38 +220,38 @@ def _validate_promotion_schema_item(item: dict[str, Any]) -> None:
     if actual != expected:
         unexpected = sorted(actual - expected)
         missing = sorted(expected - actual)
-        raise ValueError(
+        raise ExtractionPayloadInvalid(
             f"promotion schema fields differ; unexpected={unexpected}, missing={missing}"
         )
     if not isinstance(item["promotion_title"], str):
-        raise ValueError("promotion_title must be a string")
+        raise ExtractionPayloadInvalid("promotion_title must be a string")
     content = item["promotion_content"]
     if not isinstance(content, list) or any(
         not isinstance(segment, str) or not segment.strip() for segment in content
     ):
-        raise ValueError("promotion_content must be an array of non-empty strings")
+        raise ExtractionPayloadInvalid("promotion_content must be an array of non-empty strings")
     _validated_schema_date(item["campaign_start_date"], "campaign_start_date")
     _validated_schema_date(item["campaign_end_date"], "campaign_end_date")
 
 def _validate_extraction_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        raise ValueError("LLM returned a non-object payload")
+        raise ExtractionPayloadInvalid("LLM returned a non-object payload")
     expected = {"explanation", "promotions"}
     actual = set(payload)
     if actual != expected:
         unexpected = sorted(actual - expected)
         missing = sorted(expected - actual)
-        raise ValueError(
+        raise ExtractionPayloadInvalid(
             f"extraction schema fields differ; unexpected={unexpected}, missing={missing}"
         )
     if not isinstance(payload["explanation"], str):
-        raise ValueError("explanation must be a string")
+        raise ExtractionPayloadInvalid("explanation must be a string")
     promotions = payload["promotions"]
     if not isinstance(promotions, list):
-        raise ValueError("LLM payload is missing promotions array")
+        raise ExtractionPayloadInvalid("LLM payload is missing promotions array")
     for item in promotions:
         if not isinstance(item, dict):
-            raise ValueError("LLM promotions array contains a non-object")
+            raise ExtractionPayloadInvalid("LLM promotions array contains a non-object")
         _validate_promotion_schema_item(item)
     return payload
 
@@ -397,7 +398,8 @@ def llm_extract_promotions(
 ) -> dict[str, Any]:
     """Perform bounded extraction, splitting evidence to fit the local context.
 
-    extra_instruction 追加在用户消息中（例如促销中心页要求列出全站横幅优惠）。"""
+    extra_instruction 追加在用户消息中（例如促销中心页要求列出全站横幅优惠）。
+    只有回答不完整或不符合结构时重试，用尽后抛出 ExtractionPayloadInvalid；网络与服务异常原样抛出。"""
     promotions: list[dict[str, Any]] = []
     explanations: list[str] = []
     llm_evidence = strip_embedded_images_for_llm(evidence)
@@ -425,10 +427,10 @@ def llm_extract_promotions(
                 promotions.extend(payload["promotions"])
                 explanations.append(payload["explanation"])
                 break
-            except Exception as exc:
+            except (LLMAnswerIncomplete, ExtractionPayloadInvalid) as exc:
                 last_error = exc
                 if attempt + 1 < max_attempts:
                     time.sleep(2**attempt)
         else:
-            raise RuntimeError(str(last_error or "LLM extraction failed"))
+            raise ExtractionPayloadInvalid(str(last_error or "LLM extraction failed")) from last_error
     return {"explanation": "\n".join(explanations), "promotions": promotions}

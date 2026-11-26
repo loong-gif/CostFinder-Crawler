@@ -9,6 +9,7 @@ import requests
 from markdown_it import MarkdownIt
 from PIL import Image, UnidentifiedImageError
 
+from utils.ocr_rows import MAX_IMAGE_BYTES
 from utils.price_decisions import OFFER_IMAGE_KINDS, OTHER_IMAGE, image_kinds
 from utils.service_endpoints import OCR_URL
 
@@ -97,12 +98,18 @@ def ocr_lines(image_bytes: bytes, *, attempts: int = OCR_ATTEMPTS, backoff: floa
     直接调用监控服务器上的 PaddleOCR 服务（utils/ocr_service.py，地址见 utils.service_endpoints）。
     同一行的服务名与价格由服务合并在同一行，图片中逐字出现的声明能作为连续原文匹配。
     服务暂时不可用时按递增间隔重试，重试用尽仍失败即终止命令，不把识别失败当作图片没有文字。
-    最长边超过 OCR_MAX_SIDE 的图片（含缩小规则之前缓存的原尺寸 PNG）在这里缩小后再提交。
+    最长边超过 OCR_MAX_SIDE 的图片（含缩小规则之前缓存的原尺寸 PNG）在这里缩小后再提交；
+    字节数仍超过 MAX_IMAGE_BYTES 时，最长边按 0.75 倍逐次缩小，直到不超过上限。
     """
     with Image.open(io.BytesIO(image_bytes)) as image:
-        oversized = max(image.size) > OCR_MAX_SIDE
-    if oversized:
-        image_bytes = raster_png(image_bytes)
+        side = max(image.size)
+    original = image_bytes
+    if side > OCR_MAX_SIDE:
+        side = OCR_MAX_SIDE
+        image_bytes = raster_png(original, side)
+    while len(image_bytes) > MAX_IMAGE_BYTES:
+        side = int(side * 0.75)
+        image_bytes = raster_png(original, side)
     for attempt in range(1, attempts):
         try:
             return _ocr_request(image_bytes)
@@ -111,11 +118,11 @@ def ocr_lines(image_bytes: bytes, *, attempts: int = OCR_ATTEMPTS, backoff: floa
     return _ocr_request(image_bytes)
 
 
-def raster_png(data: bytes) -> bytes:
-    """OCR 服务只解码常见位图格式：图片（GIF、AVIF 等）统一转成 PNG 再识别，最长边超过 OCR_MAX_SIDE 时等比缩小；
+def raster_png(data: bytes, max_side: int = OCR_MAX_SIDE) -> bytes:
+    """OCR 服务只解码常见位图格式：图片（GIF、AVIF 等）统一转成 PNG 再识别，最长边超过 max_side 时等比缩小；
     不是位图时抛出 UnidentifiedImageError。"""
     image = Image.open(io.BytesIO(data)).convert("RGB")
-    image.thumbnail((OCR_MAX_SIDE, OCR_MAX_SIDE), Image.Resampling.LANCZOS)
+    image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     png = io.BytesIO()
     image.save(png, "PNG")
     return png.getvalue()

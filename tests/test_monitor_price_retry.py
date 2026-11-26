@@ -15,6 +15,10 @@ from utils.monitor_price_writer_plan import normalize_source_url
 from utils.state_db import latest_record
 
 URL = "https://a.test/specials"
+# 写入校验接受的空计划：失败次数在生成 SQL 之后结算，计划必须能生成 SQL 才算处理成功
+READY_PLAN = {"schema_version": 1, "status": "ready", "source": {"business_id": 1, "url": URL},
+              "before": {"promotions": [], "offers": [], "items": [], "services": []},
+              "operations": [], "review": []}
 CONFIG = {"schema_version": 1, "monitors": {"daily": {"targets": [{"urls": [URL]}]}}}
 SNAPSHOT = {"promotions": [], "offers": [], "items": [], "services": [],
             "businesses": [{"business_id": 1, "website": "a.test"}], "confirmations": [], "audit": [],
@@ -103,7 +107,7 @@ def test_render_failure_limit_survives_new_events_and_weekly_fresh_success_reset
     monkeypatch.setattr(runner, "render_page", lambda url, *a, **k: calls.append("browser") or {"accessible": True, "final_url": url})
     seen = []
     monkeypatch.setattr(runner, "extract_evidence", lambda artifact, *a: seen.append(artifact["markdown"]) or {})
-    monkeypatch.setattr(runner, "build_plan", lambda *a: {"status": "ready", "operations": [], "review": []})
+    monkeypatch.setattr(runner, "build_plan", lambda *a, **k: dict(READY_PLAN))
     runner.process_events(tmp_path, SNAPSHOT, retry_probe_urls={URL})
     assert len(calls) == 4 and seen == ["fresh $12"]
     assert not RetryLimits(tmp_path).paused("processing", URL)
@@ -230,7 +234,7 @@ def test_hourly_main_rescrapes_paused_processing_after_24_hours_with_new_artifac
     monkeypatch.setattr("utils.monitor_rendered_browser.render_page", capture_browser_unavailable)
     seen = []
     monkeypatch.setattr(runner, "extract_evidence", lambda artifact, *a: seen.append(artifact["markdown"]) or {})
-    monkeypatch.setattr(runner, "build_plan", lambda *a: {"status": "ready", "operations": [], "review": []})
+    monkeypatch.setattr(runner, "build_plan", lambda *a, **k: dict(READY_PLAN))
     monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--config", str(config), "--retry-transient-only"])
     assert runner.main() == 0
     assert seen == ["Fresh Botox $12/unit"]

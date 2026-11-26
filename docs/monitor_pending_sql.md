@@ -7,8 +7,10 @@
 本机执行前不做人工审阅：内容核对全部在写库事务内完成（写前检查与证据时长，见下文）。
 
 服务器把每个通过门禁（图片证据、证据不超过 24 小时）的冻结计划渲染为一个
-DO 块，写入 `state/pending_sql/<UTC 时间戳>_<事件ID>.sql`，事件状态为 `pending_sql`。
-DO 块是一条语句，执行失败整体回滚，不存在部分写入：
+DO 块，写入 `state/pending_sql/<UTC 时间戳>_<事件ID>.sql`（连锁分店每家一个文件，名称以 `-b<序号>` 结尾），事件状态为
+`pending_sql`。文件头的 `plan sha256` 是 SQL 正文哈希（`pipeline_db.body_digest`：只覆盖声明与业务语句，不含证据时长语句、
+注释和时间戳）。生成时的拦截：人工审查类别使事件进入审查；证据问题使事件重新抓取；其余拦截（代码错误）保持 `retryable`，
+结果行记录类别与代码位置，并请求一次失败分派。DO 块是一条语句，执行失败整体回滚，不存在部分写入：
 
 1. 先锁定相关行（插入促销时锁表），核对来源完整集合与计划 before 的每一行全部列和
    `updated_at`、保护项（存在性、直接操作、父子级联）；不一致即 raise。
@@ -28,7 +30,7 @@ DO 块是一条语句，执行失败整体回滚，不存在部分写入：
 
 | 写入 | 证据时间 | 被拒后 |
 | --- | --- | --- |
-| monitor 价格同步 | 计划的 `prepared_at`（页面渲染后立即规划） | 事件回到 retryable，缓存计划超过 24 小时即重新渲染 |
+| monitor 价格同步 | 计划的 `prepared_at`（页面渲染后立即规划） | 事件回到 retryable 并重新规划 |
 | extract-pages（定时发现 pages 阶段） | 计划内最早的抓取记录 `updated_at`（`plan["evidence_at"]`） | 批次回到 crawl 阶段重新抓取，再规划 |
 | quality 修复 | 依据页面复查的补丁（`CAPTURE_REPAIRS`）中最早的复查时间 | 下次复查按新证据重新生成 |
 
@@ -65,8 +67,7 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 5. 文件自身的 SQL 报错（服务返回 `Failed to run sql query: ERROR:  <SQLSTATE>: ...`，例如 DO 块的 `stale_before:`、
    `stale_plan:`、`write_not_one_row`、`blanket_check_failed:` 等核对，DO 块整体回滚，没有写入）：先在服务器上、再在本地
    把文件移入 `pending_sql/rejected/`，错误原文存为同目录的 `<文件>.error.txt`，继续执行下一个文件。
-   监控的 `settle()`（`utils/monitor_pending_sql.py`）只把 `applied/` 中的文件视为完成，文件既不在 `pending_sql/`
-   也不在 `applied/` 时事件回到 `retryable`（`retry_reason: pending_sql_missing`），下次运行按新证据重新规划。
+   监控事件的结算见下文「被拒写入的记录与单条排除」。
 6. 与文件无关的失败停止本批，命令退出码为 1，该文件与其后的文件在两侧都保持待执行，错误写入本地 `<文件>.error.txt`
    （下一次执行成功或被拒时删除）：
    - SQLSTATE 25006（只读事务）：钥匙串中的令牌只有只读权限，提示换成可写令牌；
@@ -88,6 +89,32 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 小时入口 `run_monitor_retry.sh` 运行 `promo_pipeline.py monitor --retry-transient-only`：
 只回抓最近失败的页面，并且只处理每个 URL 最新的 retryable 事件。审查事件每次完整运行都会重新选入，
 缓存计划超过 24 小时或渲染过期即重算。
+
+## 被拒写入的记录与单条排除
+
+监控每次运行先结算带 SQL 回执的未完成事件（`utils/monitor_sql_rejections.py`）。回执里仍有文件在 `pending_sql/` 队列时
+不结算，事件本轮不重新处理。文件都离开队列后：
+
+- 全部在 `applied/` 且没有被阻止的分店：`pending_sql` 事件为 `completed`，处理失败计数清零。
+- 内容类拒绝（`db_rejection.is_content_rejection`：约束与触发器、权限、审阅拒绝、DO 块的内容核对）：事件回到
+  `retryable`（`retry_reason: pending_sql_rejected`、`db_rejected`），删除回执，计一次处理失败。`db_rejected` 的事件
+  生成新 SQL 不清零计数，执行成功才清零。
+- 证据过期、数据已变化、序列落后与丢失的文件：事件回到 `retryable`（`retry_reason: pending_sql_missing`），重新规划。
+- 已被取代的事件只记录拒绝，状态与计数不变。
+
+内容类拒绝累积写入 `costfinder.db` 的 `pending_sql_rejection` 记录（subject 为归一化来源 URL），条目为
+`{deployed_at, business_id, sql_sha256, guard, scope, offer_key, offer_id}`；只有 `deployed_at` 等于当前部署时间
+（`utils/deployed_version.py`）的条目生效，部署新版本后重新尝试。错误原文与事件计划决定 `scope`：
+
+| `scope` | 下一次规划与生成 SQL |
+| --- | --- |
+| `offer` | 按归一化原文 `offer_key` 或已有 `offer_id` 排除这一条（`database_rejected`），同页其他 offer 照常写入，旧 offer 不停用 |
+| `promotion` | 已有促销只写启用状态，新促销不写 |
+| `file` | 规划不排除内容，只按正文哈希阻止 |
+
+生成 SQL 时正文哈希与记录相同的分店不写文件，回执的 `blocked_branches` 记下这些分店；其余分店执行完后事件仍为
+`retryable` 并计一次失败。全部分店被阻止时事件为 `retryable`（`retry_reason: rejected_plan_repeated`）并计一次失败。
+连续 3 次失败即暂停小时重试（[`monitor_price_sync.md`](monitor_price_sync.md)）。
 
 ## Variant 对账与批次闸门 F–I
 

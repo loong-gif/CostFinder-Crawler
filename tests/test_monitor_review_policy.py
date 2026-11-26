@@ -1,6 +1,7 @@
 """监控事件只在证据无法判定时进入审查；其余重试、重新抓取或排除（用户裁定 2026-10-15、2026-11-07）。"""
 from __future__ import annotations
 
+import errno
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -10,8 +11,9 @@ import requests
 import scripts.run_monitor_price_sync as runner
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
+from utils.monitor_price_writer_plan import WriterError
 from utils.monitor_rendered_checks import confirmed_not_found
-from utils.monitor_review_policy import event_status
+from utils.monitor_review_policy import event_status, gate_status, unexpected
 from utils.monitor_source_binding import bind_source, not_found_plan
 
 URL = "https://a.test/specials"
@@ -36,10 +38,28 @@ def event(tmp_path, event_id="1", url=URL):
     ([{"reason": "protected_row_or_cascade", "blocking": True}], ("review", False)),
     ([{"reason": "SSLError", "transient": True}], ("retryable", False)),
     ([{"reason": "source_business_missing"}], ("excluded", False)),
-    ([{"reason": "KeyError"}], ("review", False)),
+    ([{"reason": "KeyError"}], ("retryable", False)),
 ])
 def test_only_undecidable_reasons_reach_review(review, expected):
     assert event_status({"status": "review", "review": review}) == expected
+
+
+@pytest.mark.parametrize("category,expected", [
+    ("protected_row_or_cascade", ("review", False)), ("image_writes_disabled", ("review", False)),
+    ("evidence_expired", ("retryable", True)), ("invalid_fields", ("retryable", False)),
+])
+def test_only_review_categories_stop_a_write_for_a_human(category, expected):
+    assert gate_status(category) == expected
+
+
+@pytest.mark.parametrize("item,expected", [
+    ({"reason": "KeyError"}, True), ({"reason": "invalid_fields", "step": "write"}, True),
+    ({"reason": "KeyError", "blocking": False}, False), ({"reason": "SSLError", "transient": True}, False),
+    ({"reason": "page_not_accessible"}, False), ({"reason": "source_business_missing"}, False),
+    ({"reason": "ambiguous_offer_match"}, False),
+])
+def test_unexpected_items_are_code_errors_only(item, expected):
+    assert unexpected(item) is expected
 
 
 def test_blocked_or_empty_page_keeps_live_rows_and_is_recaptured(tmp_path, monkeypatch):
@@ -111,11 +131,15 @@ def test_redirect_to_the_business_own_website_is_followed_and_third_party_is_rev
     path = event(tmp_path)
     monkeypatch.setattr(runner, "render_page", lambda *a, **k: {"accessible": True, "final_url": "https://new-clinic.test/specials"})
     monkeypatch.setattr(runner, "extract_evidence", lambda *a: {})
-    monkeypatch.setattr(runner, "build_plan", lambda *a: {"status": "ready", "operations": [], "review": []})
+    monkeypatch.setattr(runner, "build_plan", lambda *a, **k: {"status": "ready", "operations": [], "review": []})
     assert runner.prepare_event(path, snapshot, {}, tmp_path)["status"] == "ready"
     path = event(tmp_path, "2")
     monkeypatch.setattr(runner, "render_page", lambda *a, **k: {"accessible": True, "final_url": "https://booking.test/x"})
-    assert runner.prepare_event(path, snapshot, {}, tmp_path)["review"] == [{"reason": "source_redirect_requires_review", "step": "render"}]
+    review, = runner.prepare_event(path, snapshot, {}, tmp_path)["review"]
+    location = review.pop("location")
+    assert location.startswith("scripts/run_monitor_price_sync.py:") and location.endswith(":prepare_event")
+    assert review == {"reason": "source_redirect_requires_review", "step": "render",
+                      "detail": "source_redirect_requires_review"}
     assert read_json(path)["status"] == "review"
 
 
@@ -172,7 +196,7 @@ def test_failure_item_records_step_and_service_without_credentials():
     request = requests.Request("POST", "https://user:secret@api.test:8443/v1/models/x:generate?key=abc#frag").prepare()
     item = failure_item(requests.ConnectionError("boom", request=request), "extract")
     assert item == {"reason": "ConnectionError", "transient": True, "step": "extract",
-                    "service": "https://api.test:8443/v1/models/x:generate"}
+                    "service": "https://api.test:8443/v1/models/x:generate", "detail": "boom"}
     try:
         try:
             raise requests.ConnectionError("inner", request=request)
@@ -180,4 +204,55 @@ def test_failure_item_records_step_and_service_without_credentials():
             raise RuntimeError("outer") from inner
     except RuntimeError as outer:
         assert failure_item(outer)["service"] == "https://api.test:8443/v1/models/x:generate"
-    assert failure_item(KeyError("x")) == {"reason": "KeyError"}
+    assert failure_item(KeyError("x")) == {"reason": "KeyError", "detail": "'x'"}
+
+
+def open_unreadable(path):
+    open(path).close()
+
+
+def test_failure_item_keeps_os_error_fields_and_location(tmp_path):
+    from utils.monitor_review_policy import failure_item
+    path = tmp_path / "locked.txt"
+    path.write_text("x")
+    path.chmod(0)
+    with pytest.raises(PermissionError) as raised:
+        open_unreadable(path)
+    item = failure_item(raised.value)
+    assert item["reason"] == "PermissionError"
+    assert item["errno"] == errno.EACCES and item["filename"] == str(path)
+    line = open_unreadable.__code__.co_firstlineno + 1
+    assert item["location"] == f"tests/test_monitor_review_policy.py:{line}:open_unreadable"
+
+
+def test_failure_item_detail_strips_credentials_and_query():
+    from utils.monitor_review_policy import failure_item
+    with pytest.raises(RuntimeError) as raised:
+        raise RuntimeError("failed: https://user:secret@host.test/path?key=abc with url: /path?key=abc")
+    item = failure_item(raised.value)
+    assert item["reason"] == "RuntimeError"
+    assert item["detail"] == "failed: https://host.test/path with url: /path"
+    assert "secret" not in item["detail"] and "key=abc" not in item["detail"]
+
+
+@pytest.mark.parametrize("error,reason", [
+    (WriterError("protected_row_or_cascade"), "protected_row_or_cascade"),
+    (WriterError("derived_is_offer_extracted: regenerate plan"), "WriterError"),
+    (RuntimeError("rendered_browser_unavailable: render slots busy"), "rendered_browser_unavailable"),
+    (RuntimeError("unknown_prefix: render slots busy"), "RuntimeError"),
+])
+def test_failure_item_keeps_own_categories(error, reason):
+    from utils.monitor_review_policy import failure_item
+    assert failure_item(error)["reason"] == reason
+
+
+def request_without_a_scheme():
+    requests.get("not-a-url")
+
+
+def test_failure_item_location_skips_installed_packages():
+    from utils.monitor_review_policy import failure_item
+    with pytest.raises(requests.exceptions.MissingSchema) as raised:
+        request_without_a_scheme()
+    line = request_without_a_scheme.__code__.co_firstlineno + 1
+    assert failure_item(raised.value)["location"] == f"tests/test_monitor_review_policy.py:{line}:request_without_a_scheme"

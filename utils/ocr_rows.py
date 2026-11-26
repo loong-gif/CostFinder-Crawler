@@ -3,6 +3,9 @@ from __future__ import annotations
 from typing import Any, Iterable, Sequence
 
 ROW_OVERLAP = 0.5  # 两个框的纵向中心距不超过较高者高度的一半，视为同一行
+# OCR 服务（utils/ocr_service.py）接收的请求体上限，超过时返回 413；客户端 utils/paddle_ocr_markdown.py 提交前按它缩小。
+# 定义在这里：OCR 服务的虚拟环境只装 PaddleOCR 及其依赖，不能导入客户端模块
+MAX_IMAGE_BYTES = 30 * 1024 * 1024
 
 
 def rows_from_detections(detections: Iterable[tuple[Sequence[Sequence[float]], str]]) -> list[str]:

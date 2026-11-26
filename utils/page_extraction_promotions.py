@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from utils.linked_terms import attach_terms
+from utils.llm_http_clients import ExtractionPayloadInvalid, LLMAnswerIncomplete
 from utils.page_extraction_common import _campaign_date, _iso, _merged_dates, _rejection, _visibility_for
 from utils.page_extraction_snapshot import _cache_name, _cached, _page_evidence
 from utils.page_extraction_source_review import _hub_note, _pair_with_source_cards, _page_order
@@ -16,6 +17,9 @@ from utils.rendered_visibility_gate import filter_visible_promotion_content, ima
 from utils.source_url import hub_url, is_hub_url, source_url_key
 
 NO_VALIDATED_PROMOTIONS = "no validated promotions"
+# 页面本身证明促销已不成立的拒绝原因：库中同身份的 active 行随之停用
+REMOVAL_REASONS = frozenset({"source_page_not_promotion", "no_rendered_visible_promotion_content", "expired_campaign",
+                             "price_page_without_discount", "page_gone"})
 
 
 def _extract_promotion_page(page: Mapping[str, Any], row: Mapping[str, Any], *, llm: Any, schema: dict[str, Any],
@@ -34,13 +38,16 @@ def _extract_promotion_page(page: Mapping[str, Any], row: Mapping[str, Any], *, 
         return {"reject": reason, "source_review": review}
     note = _hub_note(page["url"])
     name_for = _cache_name("promotion", row, evidence, schema=schema, prompt=PROMOTION_SYSTEM_PROMPT + note)
-    payload = _cached(cache_dir, name_for, llm, lambda: llm_extract_promotions(
-        llm, source_url=page["url"], evidence=evidence, schema=schema, extra_instruction=note.strip()))
-    items = payload.get("promotions") or []
-    if not items:
-        return {"reject": "no_promotions", "source_review": review}
     try:
+        payload = _cached(cache_dir, name_for, llm, lambda: llm_extract_promotions(
+            llm, source_url=page["url"], evidence=evidence, schema=schema, extra_instruction=note.strip()))
+        items = payload.get("promotions") or []
+        if not items:
+            return {"reject": "no_promotions", "source_review": review}
         merged = merge_promotion_items(items, evidence, source_url=page["url"])
+    except (LLMAnswerIncomplete, ExtractionPayloadInvalid):
+        # 模型对这一页的回答不完整或不符合结构：只拒这一页
+        return {"reject": "llm_payload_invalid", "source_review": review}
     except ValueError as exc:
         if str(exc) != NO_VALIDATED_PROMOTIONS:
             raise
@@ -102,20 +109,30 @@ def _superseded(card: str, fresh: list[str], target_key: str, pages: list[tuple[
                for url, evidence in pages)
 
 
-def _plan_promotions(pages: list[dict[str, Any]], *, scrapes, names, existing, llm, schema, cache_dir, manifest,
-                     fetch_title) -> list[dict[str, Any]]:
+def _plan_promotions(pages: list[dict[str, Any]], *, scrapes, names, existing, conflicting, llm, schema, cache_dir,
+                     manifest, fetch_title) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     extracted: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
-    # 本批每个目标行涉及的全部页面（包括被拒绝的页面）及其证据比对键，用于判定库中已有卡片的来源页面
+    # 本批每个目标行中抽取成功或证明促销已不成立的页面及其证据比对键，用于判定库中已有卡片的来源页面；
+    # 抽取失败的页面不在其中，库中来自它的卡片保留
     batch_pages: dict[tuple[int, str], list[tuple[str, str]]] = defaultdict(list)
+    # 抽取失败的页面：它们在库中的已有卡片无法用本批证据核对，hub 行更新时原样保留
+    failed_pages: set[tuple[int, str]] = set()
     for page in pages:
         row = scrapes.get(source_url_key(page["url"]))
+        identity = (page["business_id"], source_url_key(hub_url(page["url"]) or page["url"]))
         if row is None:
+            failed_pages.add(identity)
             entries.append(_rejection("promotion", page["business_id"], page["url"], "no_scrape"))
             continue
-        batch_pages[(page["business_id"], source_url_key(hub_url(page["url"]) or page["url"]))].append(
-            (page["url"], page["_evidence_key"]))
+        if identity in conflicting:
+            entries.append(_rejection("promotion", page["business_id"], page["url"], "duplicate_promotion_identity"))
+            continue
         result = _extract_promotion_page(page, row, llm=llm, schema=schema, cache_dir=cache_dir, manifest=manifest)
+        if "reject" not in result or result["reject"] in REMOVAL_REASONS:
+            batch_pages[identity].append((page["url"], page["_evidence_key"]))
+        else:
+            failed_pages.add(identity)
         if "reject" in result:
             entries.append(_rejection("promotion", page["business_id"], page["url"], result["reject"],
                                       source_review=result.get("source_review")))
@@ -125,10 +142,8 @@ def _plan_promotions(pages: list[dict[str, Any]], *, scrapes, names, existing, l
             entries.append(_rejection("promotion", page["business_id"], page["url"], "expired_campaign",
                                       campaign_end_date=_iso(result["end"])))
             continue
-        hub = hub_url(page["url"])
-        target = hub or page["url"]
-        extracted[(page["business_id"], source_url_key(target))].append(
-            {**page, **result, "hub": hub, "fingerprint": row["request_fingerprint"]})
+        extracted[identity].append(
+            {**page, **result, "hub": hub_url(page["url"]), "fingerprint": row["request_fingerprint"]})
 
     for (business_id, key), members in sorted(extracted.items()):
         members.sort(key=lambda m: m["url"])
@@ -141,10 +156,11 @@ def _plan_promotions(pages: list[dict[str, Any]], *, scrapes, names, existing, l
         if (hub is not None or is_hub_url(target_url)) and old is not None:
             # hub 行由多个子页面组成：本批重新抽取过的页面以新卡片为准，其余子页面的已有卡片与已知日期保留。
             # 保留的已有卡片同样清理链接与标记残留；有可见性清单时，只保留在本组渲染页面上可见的卡片。
+            # 本组有子页面抽取失败时不按可见性去掉已有卡片：它们可能来自失败的子页面，去掉会让其 offer 被停用
             kept = [merge_content_blocks([card.splitlines()])[0] for card in old["promotion_content"] or []
                     if merge_content_blocks([card.splitlines()])
                     and not _superseded(card, content, key, batch_pages[(business_id, key)])]
-            if manifest is not None:
+            if manifest is not None and (business_id, key) not in failed_pages:
                 kept = [card for card in kept if _visible_in_group(card, [m["url"] for m in members], manifest)]
             content = [card for card in kept if card not in content] + content
             if exact and len(members) == 1:

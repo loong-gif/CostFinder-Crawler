@@ -8,7 +8,7 @@ from utils.monitor_price_plan_common import (
     _PRICE_FIELDS, _Review, _id, _number, _rounded, _service_name_key, _text,
 )
 from utils.db_write_repair import repaired_item_name, repaired_offer_text
-from utils.db_write_rules import offer_text_problem, stored_item_name_problem
+from utils.db_write_rules import has_discount_value, offer_text_problem, stored_item_name_problem
 from utils.offer_conditions import _normalize_text, section_context
 from utils.offer_scope_filter import short_item_label
 from utils.offer_evidence_validator import (
@@ -240,9 +240,7 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict],
                 or percent is not None and regular > 0 and
                 abs((regular-discount)*100/regular-percent) >= Decimal("1")):
             prices.update(discount_amount=None, discount_percent=None)
-    bonus = stated_paid_and_delivered(rate_text)
-    evidenced_bonus = bonus is not None and len(items) == 1 and qty == bonus[1]
-    if not evidenced_bonus and not any(_number(prices[k], k) is not None and _number(prices[k], k) > 0 for k in _PRICE_FIELDS[1:]):
+    if not has_discount_value(prices):
         return None, "no_supported_discount_field"
     for item_index, item in enumerate(items):
         delivered = _number(item["delivered_units"], "delivered_units")

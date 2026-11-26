@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import re
+from typing import Sequence
 from urllib.parse import urlparse
 
 from utils.offer_fingerprint import normalize_url
@@ -20,21 +21,23 @@ from utils.monitor_price_plan_common import (
 from utils.monitor_price_plan_empty import without_offers_verified as page_without_offers
 from utils.monitor_price_plan_expected import collect_expected_offers
 from utils.monitor_price_plan_identity import (
-    _catalog_items, _identity, _nullable_item_match, _offer_match_key, _promotion_content,
+    _catalog_items, _identity, _nullable_item_match, _offer_match_key,
     check_protected_rows, identical_offers, match_existing_item, select_existing_promotion,
 )
+from utils.monitor_price_plan_promotion import promotion_values
 from utils.offer_stage_spec import BENIGN_REASONS
 from utils.monitor_price_plan_offer import _term_values
 from utils.offer_stage_sql import _activatable
 from utils.monitor_price_plan_variant import _check_variant_reconciliation
 
 
-def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> dict:
+def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = ()) -> dict:
     """Build a reviewable plan without mutating any argument or database.
 
     Source-wide ambiguity, invalid relationships,
     and touched protected rows block every operation. Bad/image-only offer
     evidence instead permits validated additive work and inhibits all removal.
+    rejected 是数据库拒过的写入 {scope, offer_key, offer_id}：命中的 offer 与促销内容不再提交。
     """
     plan = {"schema_version": 1, "status": "ready", "source": deepcopy(source),
             "before": deepcopy(graph), "operations": [], "review": [], "notes": [],
@@ -45,8 +48,17 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
         plan["image_retry_reason"] = evidence.get("image_retry_reason")
     operations = plan["operations"]
     next_ids = {PROMOTIONS: -1, OFFERS: -1, ITEMS: -1}
+    rejected_offers = [r for r in rejected if r["scope"] == "offer"]
+    rejected_keys = {r["offer_key"] for r in rejected_offers if r["offer_key"]}
+    # 负数是旧计划里新建行的局部编号，只有已有行的 ID 能跨计划识别
+    rejected_ids = {r["offer_id"] for r in rejected_offers if r["offer_id"] and r["offer_id"] > 0}
+    promotion_rejected = any(r["scope"] == "promotion" for r in rejected)
 
     def emit(table: str, values: dict, existing: dict | None = None) -> int:
+        # 数据库拒过的已有 offer 连同它的 item 与条款都不写
+        offer_id = (existing or {}).get("id") if table == OFFERS else values.get("offer_id")
+        if offer_id in rejected_ids:
+            return offer_id
         pk = ("promotion_id" if table == PROMOTIONS else "offer_item_id" if table == ITEMS
               else "offer_id" if table == TERMS else "id")
         if existing is None:
@@ -143,7 +155,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
         expired_campaigns = list(page_expired_matches)
         expected, non_promo, expired_quotes = collect_expected_offers(
             raw_offers, evidence, markdown, observed_date, promotions, services, business_id,
-            plan, warning, expired_campaigns)
+            plan, warning, expired_campaigns, rejected_keys)
         # A page whose only extracted lines are regular prices or expired campaigns carries no promotion: an empty page.
         if raw_offers and not expected and non_promo == len(raw_offers):
             if nothing_live:
@@ -178,18 +190,11 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict) -> 
                     # 一个来源只有一行促销：同页的另一组活动字段并入同一行
                     selected_promotions[campaign_key] = existing_promotion["promotion_id"]
             if campaign_key not in selected_promotions:
-                promo_values = {"business_id": business_id,
-                                "source_url": existing_promotion["source_url"] if existing_promotion else url,
-                                "is_active": True,
-                                "promotion_content": _promotion_content(existing_promotion, promotion_quotes[campaign_key], complete),
-                                **{k: v for k, v in campaign.items() if v is not None or k != "promotion_title"}}
-                if evidence.get("image_policy", {}).get("hold_parent_fields") and existing_promotion is not None:
-                    promo_values = {"is_active": True}
-                if existing_promotion is None:
-                    if not promo_values.get("promotion_title"):
-                        raise _Review("page_title_unavailable")
-                    promo_values.setdefault("campaign_start_date", None)
-                    promo_values.setdefault("campaign_end_date", None)
+                promo_values = promotion_values(
+                    existing_promotion, campaign, business_id=business_id, url=url,
+                    quotes=promotion_quotes[campaign_key], complete=complete,
+                    hold_parent=bool(evidence.get("image_policy", {}).get("hold_parent_fields")),
+                    database_rejected=promotion_rejected, notes=plan["notes"])
                 selected_promotions[campaign_key] = emit(PROMOTIONS, promo_values, existing_promotion)
             promotion_id = selected_promotions[campaign_key]
             candidates = [o for o in offers if o["promotion_id"] == promotion_id

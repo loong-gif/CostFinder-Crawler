@@ -1,7 +1,9 @@
+import hashlib
 import json
 
 import pytest
 
+from scripts import link_services
 from utils.clinic_service_taxonomy import SERVICE_NAME_ENUM_VALUES
 from utils.pipeline_db import snapshot_query, validate_do_block
 from utils.service_linking import SNAPSHOT_TABLES, build_plan, build_plan_from_rows, dump_plan
@@ -146,7 +148,9 @@ def test_price_invariant_violation_is_unresolved():
 
 
 def sql_for(frozen):
-    return render_apply(json.loads(dump_plan(frozen)))
+    """计划只写一个商家时渲染出的唯一 DO 块。"""
+    (text,) = render_apply(json.loads(dump_plan(frozen))).values()
+    return text
 
 
 def test_apply_sql_creates_service_and_links_item():
@@ -168,8 +172,8 @@ def test_apply_sql_creates_service_and_links_item():
 def test_apply_sql_with_links_and_unlinks_is_valid_plpgsql():
     # 关联与置空都先检查是否与另一条有效 offer 完全重复（保留最小 ID），整个 DO 块必须能被 PostgreSQL 解析
     frozen = {"services_to_create": [], "items": [
-        {"offer_item_id": 1, "action": "link", "service_id": 100, "current_service_id": None},
-        {"offer_item_id": 2, "action": "unlink", "service_id": None, "current_service_id": 200}]}
+        {"offer_item_id": 1, "business_id": 7, "action": "link", "service_id": 100, "current_service_id": None},
+        {"offer_item_id": 2, "business_id": 7, "action": "unlink", "service_id": None, "current_service_id": 200}]}
     text = sql_for(frozen)
     validate_do_block(text)
     assert text.count("v_deactivated := v_deactivated || greatest(v_offer, v_duplicate);") == 2
@@ -201,10 +205,34 @@ def test_apply_sql_runs_blanket_check_on_batch_items_only():
     assert text.index("update public.promo_offer_items") < text.index("blanket_rows")
 
 
-def test_apply_sql_without_links_still_checks_batch():
-    text = sql_for(plan([item(1, name="Botox")], offers=[offer(text="20% off all services")]))
-    assert "update public.promo_offer_items" not in text and "update public.clinic_promotions" not in text
-    assert "blanket_rows" in text
+def test_apply_sql_writes_nothing_for_a_business_without_links():
+    frozen = plan([item(1, name="Botox")], offers=[offer(text="20% off all services")])
+    assert render_apply(json.loads(dump_plan(frozen))) == {}
+
+
+def two_business_plan():
+    offers = [offer(1, "Botox special"), {**offer(2, "More Botox"), "business_id": 8}]
+    return plan([item(1, 1, "Botox"), item(2, 2, "Botox")], offers=offers)
+
+
+def test_apply_sql_is_split_by_business():
+    files = render_apply(json.loads(dump_plan(two_business_plan())))
+    assert list(files) == [7, 8]
+    for business, item_id, other in ((7, 1, 8), (8, 2, 7)):
+        text = files[business]
+        validate_do_block(text)
+        assert text.count("insert into public.clinic_services") == 1 and text.count("blanket_rows;") == 1
+        assert f'[[{item_id}, "{business}:Botox:None", null]]' in text
+        assert f"{other}:Botox:None" not in text
+
+
+def test_apply_sql_command_writes_one_file_per_business(tmp_path, capsys):
+    path = tmp_path / "plan.json"
+    path.write_text(dump_plan(two_business_plan()))
+    assert link_services.main(["apply-sql", "--plan", str(path)]) == 0
+    expected = [tmp_path / "apply" / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.sql" for key in ("7", "8")]
+    assert capsys.readouterr().out.splitlines() == [str(file) for file in expected]
+    assert sorted((tmp_path / "apply").iterdir()) == sorted(expected)
 
 
 def test_build_plan_from_snapshot_orders_enum_values():

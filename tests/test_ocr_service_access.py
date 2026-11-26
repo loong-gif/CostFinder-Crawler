@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -105,6 +106,24 @@ def test_photos_larger_than_the_ocr_detection_size_are_scaled_down_before_upload
     small = io.BytesIO()
     Image.new("RGB", (1200, 800), "white").save(small, "PNG")
     assert Image.open(io.BytesIO(paddle_ocr_markdown.raster_png(small.getvalue()))).size == (1200, 800)
+
+
+def test_png_over_the_byte_limit_is_scaled_down_until_the_service_accepts_it(monkeypatch):
+    # 高噪点图片几乎无法压缩：最长边 4000 的 PNG 仍超过 OCR 服务的请求体上限
+    noise = io.BytesIO()
+    Image.frombytes("RGB", (4000, 3000), os.urandom(4000 * 3000 * 3)).save(noise, "PNG")
+    assert len(noise.getvalue()) > paddle_ocr_markdown.MAX_IMAGE_BYTES
+    service = _Server({"/ocr": [OK_LINES]})
+    monkeypatch.setattr(paddle_ocr_markdown, "OCR_SERVICE_URL", service.url)
+    try:
+        assert ocr_lines(noise.getvalue(), backoff=0) == ["Botox $10/unit"]
+    finally:
+        service.close()
+    [(_, body)] = service.received
+    assert len(body) <= paddle_ocr_markdown.MAX_IMAGE_BYTES
+    png = Image.open(io.BytesIO(body))
+    png.load()
+    assert png.format == "PNG" and png.size == (3000, 2250)
 
 
 def test_cached_full_size_png_is_scaled_down_at_the_ocr_entry(monkeypatch):

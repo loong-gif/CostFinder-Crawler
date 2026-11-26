@@ -12,6 +12,7 @@ from scripts import run_monitor_price_sync as runner
 from utils import isolated_call, monitor_event_budget as budget
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json, run_lock
+from utils.state_db import all_records
 
 # 子进程按顶层模块导入测试目标：虚拟环境里可能另有名为 tests 的第三方包
 TARGETS = "isolated_call_targets"
@@ -62,7 +63,7 @@ def test_isolated_call_returns_result_and_cleans_temporary_files(tmp_path):
 
 def test_isolated_call_timeout_ends_the_whole_process_group(tmp_path):
     pid_file = tmp_path / "pids"
-    result = isolated_call.call(f"{TARGETS}:sleep_with_grandchild", [str(pid_file)], limit_seconds=2,
+    result = isolated_call.call(f"{TARGETS}:sleep_with_grandchild", [str(pid_file)], limit_seconds=10,
                                 grace_seconds=1, work_dir=tmp_path / "work")
     assert result == ("timeout", None)
     for pid in map(int, pid_file.read_text().split()):
@@ -78,7 +79,16 @@ def test_isolated_call_timeout_ends_the_whole_process_group(tmp_path):
 
 def test_isolated_call_reports_nonzero_exit(tmp_path):
     result = isolated_call.call(f"{TARGETS}:exit_three", [], limit_seconds=30, grace_seconds=1, work_dir=tmp_path)
-    assert result == ("failed", 3)
+    assert result == ("failed", {"exit_code": 3, "error": None})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_isolated_call_reports_the_uncaught_exception_of_the_child(tmp_path):
+    status, value = isolated_call.call("operator:truediv", [1, 0], limit_seconds=30, grace_seconds=1,
+                                       work_dir=tmp_path)
+    assert status == "failed" and value["exit_code"] == 1
+    assert value["error"]["reason"] == "ZeroDivisionError" and value["error"]["location"]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_estimate_and_event_limit_bounds():
@@ -135,15 +145,38 @@ def test_timeout_shortened_by_the_run_deadline_is_budget_exhaustion_not_a_failur
     assert RetryLimits(tmp_path).get("processing", url) == {}
 
 
-def test_failed_event_process_counts_one_failure(tmp_path, monkeypatch):
+def allow_child_to_finish(monkeypatch):
+    monkeypatch.setattr(budget, "MIN_EVENT_LIMIT_SECONDS", 60)
+    monkeypatch.setattr(budget, "MAX_EVENT_LIMIT_SECONDS", 60)
+
+
+def test_failed_event_process_counts_one_failure_and_requests_a_dispatch(tmp_path, monkeypatch):
     url = "https://a.test/specials"
     path = setup_event(tmp_path, "1", url)
     set_deadline(monkeypatch, 3600)
     use_isolated_target(monkeypatch, "exit_three")
+    allow_child_to_finish(monkeypatch)
     report = runner.process_events(tmp_path, SNAPSHOT)
     assert report["event_timeouts"] == []
+    assert report["sources"][0]["review"] == [{"reason": "event_process_failed", "blocking": False},
+                                              {"reason": "event_process_failed", "location": "exit 3"}]
     assert read_json(path)["retry_reason"] == "event_process_failed"
     assert RetryLimits(tmp_path).get("processing", url)["consecutive_failures"] == 1
+    [request] = all_records(tmp_path, "dispatch_request")
+    assert request["reason"] == "event_process_failed" and request["location"] == "exit 3"
+
+
+def test_exception_of_a_child_process_is_attached_to_the_row_and_dispatched(tmp_path, monkeypatch):
+    setup_event(tmp_path, "1", "https://a.test/specials")
+    set_deadline(monkeypatch, 3600)
+    use_isolated_target(monkeypatch, "exit_three")
+    allow_child_to_finish(monkeypatch)
+    # truediv 只接受两个参数，事件传三个：子进程以未捕获的 TypeError 退出
+    monkeypatch.setattr(runner, "EVENT_TARGET", "operator:truediv")
+    [row] = runner.process_events(tmp_path, SNAPSHOT)["sources"]
+    assert [item["reason"] for item in row["review"]] == ["event_process_failed", "TypeError"]
+    [request] = all_records(tmp_path, "dispatch_request")
+    assert request["reason"] == "TypeError" and request["context"]["item"]["traceback"]
 
 
 def test_a_crashed_event_counts_a_failure_even_when_its_limit_was_shortened(tmp_path, monkeypatch):

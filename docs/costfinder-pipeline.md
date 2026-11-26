@@ -180,9 +180,9 @@ AI 能依据证据确认的事项自动处理，人工审查只保留三类：�
 
 | 任务 | 时间 | 上限 |
 | --- | --- | --- |
-| `full_monitor` | 每天 UTC 08:30 | 12 小时 |
-| `failure_retry` | 每小时 | 55 分钟 |
-| `data_quality` | 每天 UTC 01:00 | 2 小时 |
+| `full_monitor` | 每天太平洋时间 00:30 | 120 分钟 |
+| `failure_retry` | 每小时 41 分 | 45 分钟 |
+| `data_quality` | 每天 UTC 01:05 | 120 分钟 |
 | `scheduled_discovery` | 每 5 分钟 | 2 小时 |
 | `crawl_due` | 每天太平洋时间 03:30 | 30 分钟 |
 | `services` | 登录时 | 20 分钟 |

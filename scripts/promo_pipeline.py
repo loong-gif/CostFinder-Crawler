@@ -11,7 +11,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# command -> (module, one-line purpose, what it writes)
+from utils import failure_report  # noqa: E402
+
+# command ->(module, one-line purpose, what it writes)
 COMMANDS: Dict[str, Tuple[str, str, str]] = {
     "select-city": ("scripts.select_next_city", "pick the next city to scan; pilot result from candidates", "state files"),
     "discover-businesses": ("scripts.gmaps_discovery",
@@ -133,4 +135,5 @@ def main(argv: Optional[List[str]] = None, loader: Callable[[str], object] = imp
 
 
 if __name__ == "__main__":
+    failure_report.install()
     raise SystemExit(main())

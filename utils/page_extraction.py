@@ -12,18 +12,19 @@ from psycopg.types.json import Jsonb
 from utils.llm_http_clients import LLMAnswerIncomplete
 from utils.page_extraction_common import _campaign_date, _iso, _rejection, index_manifest
 from utils.page_extraction_memberships import _plan_memberships
-from utils.page_extraction_promotions import _plan_promotions
+from utils.page_extraction_promotions import REMOVAL_REASONS, _plan_promotions
 from utils.page_extraction_snapshot import _page_evidence
 from utils.page_extraction_source_review import SourceReviewValidationError, _source_review, verified_source_review
-from utils.pipeline_db import LOCK_PROMOTIONS, NEXT_PROMOTION_ID, do_block, literal, plan_digest, raise_exception, render
+from utils.pipeline_db import (LOCK_PROMOTIONS, NEXT_PROMOTION_ID, body_digest, do_block, literal, raise_exception,
+                               render)
 from utils.promo_extraction import comparison_key
 from utils.promotion_enforcement import deactivate_statements
-from utils.promotion_rules import check_promotion
+from utils.promotion_rules import PromotionRejected, check_promotion
 from utils.source_url import source_url_key
 
-# 页面本身证明促销已不成立的拒绝原因：库中同身份的 active 行随之停用
-REMOVAL_REASONS = frozenset({"source_page_not_promotion", "no_rendered_visible_promotion_content", "expired_campaign",
-                             "price_page_without_discount", "page_gone"})
+# apply 阶段写库的动作
+WRITE_ACTIONS = frozenset({"insert", "update", "deactivate"})
+DECLARE = ("v_updated timestamptz", "v_inserted boolean", "v_business_id bigint", "v_i int", "v_count bigint")
 
 PROMOTION_UPSERT = """
 insert into public.clinic_promotions (promotion_id, business_id, source_url, promotion_title, promotion_content,
@@ -64,15 +65,16 @@ def build_plan(pages: list[dict[str, Any]], *, scrapes: Mapping[str, Mapping[str
     promotion_pages: list[dict[str, Any]] = []
     membership_pages: list[dict[str, Any]] = []
     invalid_source_reviews: list[dict[str, Any]] = []
-    captured: list[str] = []
     for page in pages:
+        kind = "membership" if page["kind"] == "membership" else "promotion"
+        if page["business_id"] not in state["names"]:
+            invalid_source_reviews.append(_rejection(kind, page["business_id"], page["url"], "unknown_business_id"))
+            continue
         row = scrapes.get(source_url_key(page["url"]))
         if row is None:
             (membership_pages if page["kind"] == "membership" else promotion_pages).append(page)
             continue
-        captured.append(row["updated_at"])
         evidence_key = comparison_key(_page_evidence(row))
-        kind = "membership" if page["kind"] == "membership" else "promotion"
         try:
             source_review = _source_review(page, row, llm=llm, cache_dir=cache_dir)
         except LLMAnswerIncomplete:
@@ -97,26 +99,45 @@ def build_plan(pages: list[dict[str, Any]], *, scrapes: Mapping[str, Mapping[str
             (membership_pages if page["kind"] == "membership" else promotion_pages).append(page)
     entries = invalid_source_reviews + _plan_promotions(
         promotion_pages, scrapes=scrapes, names=state["names"],
-        existing=state["promotions"], llm=llm, schema=promotion_schema, cache_dir=cache_dir, manifest=manifest,
-        fetch_title=fetch_title)
+        existing=state["promotions"], conflicting=state["conflicting_promotions"], llm=llm, schema=promotion_schema,
+        cache_dir=cache_dir, manifest=manifest, fetch_title=fetch_title)
     entries += _plan_memberships(
         membership_pages, scrapes=scrapes, existing=state["memberships"], cities=state.get("cities", {}),
+        conflicting=state["conflicting_memberships"], nameless=state["nameless_membership_pages"],
         llm=llm, schema=membership_schema, cache_dir=cache_dir, manifest=manifest)
-    entries = _deactivate_removed(entries, state["promotions"])
+    entries = [{**entry, "evidence_at": _evidence_at(entry, scrapes)}
+               for entry in _deactivate_removed(entries, state["promotions"])]
+    return {"generated_at": datetime.now(timezone.utc).isoformat(), "visibility_manifest_sha256": manifest_sha256,
+            "pages": len(pages), "summary": _summary(entries), "rejected_rows": state["rejected_rows"],
+            "entries": entries}
+
+
+def _summary(entries: list[Mapping[str, Any]]) -> dict[str, int]:
     counts: dict[str, int] = defaultdict(int)
     for entry in entries:
         counts[f"{entry['kind']}:{entry['action']}"] += 1
-    # 最早的页面抓取时间：apply.sql 执行时按它核对证据时长
-    evidence_at = min(captured, key=lambda stamp: datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))) \
-        if captured else None
-    return {"generated_at": datetime.now(timezone.utc).isoformat(), "visibility_manifest_sha256": manifest_sha256,
-            "evidence_at": evidence_at and str(evidence_at), "pages": len(pages), "summary": dict(sorted(counts.items())), "entries": entries}
+    return dict(sorted(counts.items()))
+
+
+def _capture_time(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def _evidence_at(entry: Mapping[str, Any], scrapes: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """条目来源页面中最早的抓取时间，apply 时按它核对证据时长；任一来源页面没有抓取时间时为 None。"""
+    stamps = []
+    for url in entry.get("source_pages") or [entry["source_url"]]:
+        row = scrapes.get(source_url_key(url))
+        if row is None or not row["updated_at"]:
+            return None
+        stamps.append(str(row["updated_at"]))
+    return min(stamps, key=_capture_time)
 
 
 def _deactivate_removed(entries: list[dict[str, Any]], existing: Mapping[tuple[int, str], Mapping[str, Any]]
                         ) -> list[dict[str, Any]]:
     """页面本身证明促销已不成立（不是促销页、渲染后没有可见卡片、已过期、价目页无折扣、页面已不存在）时，
-    库中同身份的 active 行在同一份 apply.sql 中停用；本批同一身份另有写入条目时不停用。"""
+    库中同身份的 active 行在该页面的 apply 文件中停用；本批同一身份另有写入条目时不停用。"""
     written = {(e["business_id"], e["target_key"]["source_url_key"]) for e in entries
                if e["kind"] == "promotion" and e["action"] in ("insert", "update", "unchanged")}
     result = []
@@ -212,16 +233,12 @@ def _branch_statements(entries: list[Mapping[str, Any]]) -> list[str]:
                          "end loop;"]
 
 
-def render_apply(plan: Mapping[str, Any], manifest: Mapping[str, Any]) -> str:
-    """全部 insert/update/deactivate 条目渲染为单个 DO 块；核对可见性清单哈希，并重新执行促销写入规则。"""
-    if plan["visibility_manifest_sha256"] is None:
-        raise RuntimeError("plan_without_visibility_manifest: regenerate the plan with --visibility-manifest")
-    if hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest() != plan["visibility_manifest_sha256"]:
-        raise RuntimeError("visibility_manifest_changed: the manifest differs from the one used for planning")
-    writes = [e for e in plan["entries"] if e["action"] in ("insert", "update")]
+def _page_statements(entries: list[Mapping[str, Any]]) -> tuple[list[str], dict[str, int]]:
+    """同一页面的 insert/update/deactivate 条目的语句与计数；违反促销写入规则时抛出 PromotionRejected。"""
+    writes = [e for e in entries if e["action"] in ("insert", "update")]
     statements = [LOCK_PROMOTIONS] if any(e["kind"] == "promotion" for e in writes) else []
     counts: dict[str, int] = defaultdict(int)
-    for entry in plan["entries"]:
+    for entry in entries:
         if entry["action"] == "deactivate":
             statements.extend(deactivate_statements(entry["promotion_id"], entry["expected_updated_at"]))
             counts["promotion:deactivate"] += 1
@@ -241,11 +258,43 @@ def render_apply(plan: Mapping[str, Any], manifest: Mapping[str, Any]) -> str:
             continue
         statements.extend(_entry_statements(entry))
         counts[f"{entry['kind']}:{entry['action']}"] += 1
-    header = (f"extract-pages apply\nplan sha256 {plan_digest(plan)}\n"
-              f"visibility manifest sha256 {plan['visibility_manifest_sha256']}\n"
-              f"writes {json.dumps(dict(sorted(counts.items())))}")
-    if statements and plan["evidence_at"] is None:
-        raise RuntimeError("plan_without_evidence_time: writes need the page capture time")
-    return do_block(statements, declare=["v_updated timestamptz", "v_inserted boolean", "v_business_id bigint",
-                                         "v_i int", "v_count bigint"], header=header,
-                    evidence_at=plan["evidence_at"] if statements else None)
+    return statements, dict(sorted(counts.items()))
+
+
+def render_apply(plan: Mapping[str, Any], manifest: Mapping[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+    """核对可见性清单哈希；写库条目按页面（source_url_key）分组，每页渲染为一个独立事务的 DO 块。
+    返回 ({页面键: sql}, {页面键: 拒绝原因})：缺少证据时间或违反促销写入规则的页面只拒绝该页。"""
+    if plan["visibility_manifest_sha256"] is None:
+        raise RuntimeError("plan_without_visibility_manifest: regenerate the plan with --visibility-manifest")
+    if hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest() != plan["visibility_manifest_sha256"]:
+        raise RuntimeError("visibility_manifest_changed: the manifest differs from the one used for planning")
+    groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for entry in plan["entries"]:
+        if entry["action"] in WRITE_ACTIONS:
+            groups[entry["target_key"]["source_url_key"]].append(entry)
+    files: dict[str, str] = {}
+    rejected: dict[str, str] = {}
+    for key, entries in sorted(groups.items()):
+        stamps = [e["evidence_at"] for e in entries]
+        if None in stamps:
+            rejected[key] = "no_evidence_time"
+            continue
+        try:
+            statements, counts = _page_statements(entries)
+        except PromotionRejected as exc:
+            rejected[key] = exc.code
+            continue
+        header = (f"extract-pages apply\nplan sha256 {body_digest(statements, DECLARE)}\n"
+                  f"visibility manifest sha256 {plan['visibility_manifest_sha256']}\n"
+                  f"writes {json.dumps(counts)}")
+        files[key] = do_block(statements, declare=DECLARE, header=header,
+                              evidence_at=min(stamps, key=_capture_time))
+    return files, rejected
+
+
+def reject_pages(plan: Mapping[str, Any], rejected: Mapping[str, str]) -> dict[str, Any]:
+    """渲染时被拒页面的写库条目记为 rejected 与拒绝原因，返回写回 plan.json 的计划。"""
+    entries = [{**e, "action": "rejected", "reason": rejected[e["target_key"]["source_url_key"]]}
+               if e["action"] in WRITE_ACTIONS and e["target_key"]["source_url_key"] in rejected else e
+               for e in plan["entries"]]
+    return {**plan, "summary": _summary(entries), "entries": entries}

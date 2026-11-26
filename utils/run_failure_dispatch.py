@@ -1,7 +1,8 @@
-# 监控主机定时任务异常退出时交给 Claude 处理（docs/monitor_failure_dispatch.md）：判定哪些运行算失败、
-# 按任务分组、生成交给 Claude 的说明与飞书通知。读写监控主机与启动 Claude 在 scripts/failure_dispatch.py
+# 监控主机定时任务异常退出、或主机写入分派请求时交给 Claude 处理（docs/monitor_failure_dispatch.md）：判定哪些运行
+# 算失败、运行与请求按任务分组、生成交给 Claude 的说明与飞书通知。读写监控主机与启动 Claude 在 scripts/failure_dispatch.py
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime, timedelta
 from typing import Mapping, Sequence
@@ -10,6 +11,8 @@ from utils.run_deadline import MONITOR_PARTIAL_EXIT, TASK_TIMEOUT_MINUTES, TIMEO
 from utils.run_notification import RUN_NAMES, pacific_time
 
 RECORD_KIND = "failure_dispatch"
+# utils/dispatch_requests.request_dispatch 写入的请求记录，subject 为请求键，同一键只有一条
+REQUEST_KIND = "dispatch_request"
 # 只看这段时间内开始的运行：安装前的历史失败不分派
 LOOKBACK = timedelta(hours=24)
 # 同一任务的同一失败特征在这段时间内只交给 Claude 一次，之后的同类失败记为重复（scheduled_discovery 每 5 分钟运行一次）
@@ -97,17 +100,36 @@ def plan(failed: Sequence[Mapping], tails: Mapping[int, Sequence[str]], records:
             repeats.setdefault((run["task"], covered[key]), []).append(marked)
         else:
             fresh.setdefault(run["task"], []).append(marked)
-    return {"sessions": [{"task": task, "runs": runs} for task, runs in fresh.items()],
-            "repeats": [{"task": task, "runs": runs, "repeat_of": record_id}
+    return {"sessions": [{"task": task, "runs": runs, "requests": []} for task, runs in fresh.items()],
+            "repeats": [{"task": task, "runs": runs, "requests": [], "repeat_of": record_id}
                         for (task, record_id), runs in repeats.items()]}
 
 
+def plan_requests(requests: Sequence[Mapping]) -> list[dict]:
+    """还没有分派记录的请求按任务分组，每组开一次会话。"""
+    grouped: dict[str, list[Mapping]] = {}
+    for request in requests:
+        grouped.setdefault(request["body"]["task"], []).append(request)
+    return [{"task": task, "runs": [], "requests": items} for task, items in grouped.items()]
+
+
+def group_label(group: Mapping) -> str:
+    """工作区与书签的名称：请求组取最新请求 id，运行组取最新运行 id。"""
+    if group["requests"]:
+        return f"request-{group['requests'][-1]['id']}"
+    return f"run-{group['runs'][-1]['id']}"
+
+
 def signatures(group: Mapping) -> list[str]:
+    """请求组用请求键，运行组用各运行的失败特征。"""
+    if group["requests"]:
+        return [request["subject"] for request in group["requests"]]
     return list(dict.fromkeys(run["signature"] for run in group["runs"]))
 
 
 def record_body(group: Mapping, **extra) -> dict:
-    return {"task": group["task"], "signatures": signatures(group), "runs": [run["id"] for run in group["runs"]], **extra}
+    return {"task": group["task"], "signatures": signatures(group), "runs": [run["id"] for run in group["runs"]],
+            "requests": [request["id"] for request in group["requests"]], **extra}
 
 
 def _run_line(run: Mapping) -> str:
@@ -126,13 +148,38 @@ def _samples(group: Mapping, tails: Mapping[int, Sequence[str]]) -> list[str]:
     return lines
 
 
-def prompt(group: Mapping, tails: Mapping[int, Sequence[str]], *, bookmark: str, python: str, show_run: str) -> str:
-    lines = [
+def _run_source(group: Mapping, tails: Mapping[int, Sequence[str]]) -> list[str]:
+    return [
         f"监控主机（ssh firecrawl，部署目录 /home/loong/costfinder_monitor）的定时任务 {group['task']} 异常退出，"
         "由本机的失败分派任务（promo_pipeline.py failure-dispatch）交给你处理。",
         "运行：", *(_run_line(run) for run in group["runs"]),
         *_samples(group, tails),
-        "",
+    ]
+
+
+def _request_lines(request: Mapping) -> list[str]:
+    body = request["body"]
+    context = {key: value for key, value in body["context"].items() if key != "traceback"}
+    lines = [f"- 请求 {request['id']}：原因 {body['reason']}，位置 {body['location']}，run_id {body['run_id']}",
+             f"  context：{json.dumps(context, ensure_ascii=False)}"]
+    # 只有子进程留下异常报告的请求带 Traceback
+    trace = body["context"].get("traceback")
+    if trace:
+        lines += ["Traceback：", "```", *(trace.splitlines() if isinstance(trace, str) else trace), "```"]
+    return lines
+
+
+def _request_source(group: Mapping) -> list[str]:
+    return [
+        f"监控主机（ssh firecrawl，部署目录 /home/loong/costfinder_monitor）的 {group['task']} 提交了处理请求，"
+        "由本机的失败分派任务（promo_pipeline.py failure-dispatch）交给你处理。",
+        "请求：", *(line for request in group["requests"] for line in _request_lines(request)),
+        "修复部署之后，事件由每小时重试接着处理，暂停的批次自动恢复；不手工修改事件状态或 state.json。",
+    ]
+
+
+def _requirements(*, bookmark: str, python: str, show_run: str) -> list[str]:
+    return [
         "处理要求：",
         f"1. 先读 AGENTS.md 和相关文档。完整输出用 `{show_run} <run id>` 读取；运行记录的结构与查询方法见 "
         "docs/monitor_run_records.md。",
@@ -149,19 +196,36 @@ def prompt(group: Mapping, tails: Mapping[int, Sequence[str]], *, bookmark: str,
         f"书签：{bookmark}（没有提交写「无」）",
         "需要用户决定：……（没有写「无」）",
     ]
-    return "\n".join(lines)
+
+
+def prompt(group: Mapping, tails: Mapping[int, Sequence[str]], *, bookmark: str, python: str, show_run: str) -> str:
+    source = _request_source(group) if group["requests"] else _run_source(group, tails)
+    return "\n".join([*source, "", *_requirements(bookmark=bookmark, python=python, show_run=show_run)])
+
+
+def _place(request: Mapping) -> str:
+    """飞书通知里的请求内容只有原因与位置，异常消息只进入交给 Claude 的说明。"""
+    return f"原因 {request['body']['reason']}，位置 {request['body']['location']}"
 
 
 def _heading(group: Mapping) -> str:
-    latest = group["runs"][-1]
     name = RUN_NAMES.get(group["task"], group["task"])
+    if group["requests"]:
+        latest = group["requests"][-1]
+        count = f"，共 {len(group['requests'])} 条请求" if len(group["requests"]) > 1 else ""
+        return f"【CostFinder 失败处理】{name} 请求 {latest['id']}（{_place(latest)}{count}）"
+    latest = group["runs"][-1]
     count = f"，共 {len(group['runs'])} 次失败" if len(group["runs"]) > 1 else ""
     return (f"【CostFinder 失败处理】{name} run {latest['id']}（开始 {pacific_time(latest['started_at'])}，"
             f"退出码 {latest['exit_code']}{count}）")
 
 
 def start_notice(group: Mapping, *, workspace: str, session_id: str) -> str:
-    return "\n".join([_heading(group), "失败特征：" + "；".join(signatures(group)), "已交给 Claude 处理。",
+    if group["requests"]:
+        summary = "请求：" + "；".join(dict.fromkeys(_place(request) for request in group["requests"]))
+    else:
+        summary = "失败特征：" + "；".join(signatures(group))
+    return "\n".join([_heading(group), summary, "已交给 Claude 处理。",
                       f"工作区：{workspace}", f"会话：claude --resume {session_id}"])
 
 

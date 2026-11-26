@@ -1,7 +1,7 @@
 # 自动优惠价格同步
 
-只使用现有 `clinic_promotions`、`promo_offer_master`、`promo_offer_items` 和 `promo_offer_terms` 做数据更新。
-程序没有建表、迁移、RPC、序列创建、触发器修改或其他 DDL 路径。常规服务价、会员费用、Business 和 Service 目录不在写入范围内。
+只更新现有 `clinic_promotions`、`promo_offer_master`、`promo_offer_items` 和 `promo_offer_terms` 的数据，
+没有任何 DDL 路径。常规服务价、会员费用、Business 和 Service 目录不在写入范围内。
 
 ## 服务器任务与开关
 
@@ -55,7 +55,7 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
   （`change_type=firecrawl_unreachable`）。
 - 另外抓取已过 `campaign_end_date` 仍 active 的促销来源与到复查时间的移出来源；抓取阶段暂停的来源每天抓一次
   （站点失败按天计数）。数据质量复查过的来源只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）。
-  处理阶段暂停的来源由小时重试负责重新抓取（见下文）。这些抓取只留证据，由各自的规则入队。
+  这些抓取只留证据，由各自的规则入队。
 - 已知限制：Firecrawl 比较的是正文。同名图片换了内容（正文里图片地址不变）不算变化。
 - 每次运行结束，`run-task --notify`（见 [`monitor_run_records.md`](monitor_run_records.md)）以「小扣」机器人（`FEISHU_APP_ID`）私信
   `FEISHU_NOTIFY_OPEN_ID`：Firecrawl 检查结果、抓取、事件、待执行 SQL、自动处理（见下文「自动处理」）和失败页面；
@@ -63,9 +63,8 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
   小时重试没有抓取页面也没有处理事件时不发送。凭据在服务器 `.env`（`FEISHU_APP_SECRET`）。
 - `monitor --all-pages` 抓取全部配置页面（只留证据；入队的仍只有 Firecrawl 判定有变化的页面）。
 
-`Last Result` 为 2 是设计内的退出码，不是崩溃：`run_monitor_price_sync.py` 在任一监控有页面抓取错误或存在 `retryable` 来源时返回 2
-（见脚本末尾 `return 2 if ...`），报告中 `failure_scope` 为 `page_or_source_only`，由每小时的 `CostFinderFirecrawlMonitorRetry` 重试。
-2026-10-11 的运行因部分页面返回 `firecrawl_empty_markdown` 而得到 2，日志无 Traceback。
+`Last Result` 为 2 是设计内的退出码：`run_monitor_price_sync.py` 在任一监控有页面抓取错误或存在 `retryable` 来源时返回 2，
+报告中 `failure_scope` 为 `page_or_source_only`，由每小时的 `CostFinderFirecrawlMonitorRetry` 重试。
 另设每小时的 `CostFinderFirecrawlMonitorRetry`，运行 `run_monitor_retry.sh`；它只重试最新的
 transient 事件和最近一次失败晚于成功抓取的页面。两个入口共享 `.monitor.lock`，业务审查事件
 不会被每小时重新打开。
@@ -78,21 +77,26 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 `data_quality_snapshot`、`data_quality_plan`、`data_quality_report` 记录，`quality --snapshot-record <ID>` 可重放；
 只读审计并定向重抓到期、缺权益和超过七天未成功核验的来源，不带 `--apply`，也共享 `.monitor.lock`。
 同一来源的抓取和浏览器/提取分别累计连续失败，达到 **3 轮**后暂停该阶段的
-小时重试，事件保持 `retryable`，不进入审查清单。处理阶段暂停的来源由小时重试每 24 小时重新抓取一次（含渲染），
-每轮最多 `--paused-retry-limit`（默认 12）个、最久未抓的优先（`utils/monitor_event_queue.retry_failed_scrape_urls`）；
-抓到新正文的来源在同一轮重新处理，没抓到的不出现在小时重试的报告里，也不影响退出码。
+小时重试，事件保持 `retryable`，不进入审查清单。处理阶段暂停的来源由小时重试每 24 小时重新抓取一次（含渲染，
+上限与次序见 [`monitor_auto_remediation.md`](monitor_auto_remediation.md)）；抓到新正文的来源在同一轮重新处理，
+没抓到的不出现在小时重试的报告里，也不影响退出码。
 抓取一轮内的两个 HTTP 尝试只算一轮失败；重启程序或新事件不会绕过来源上限。成功抓取后清除抓取计数；
-暂停的提取阶段取得该页新正文后重新核验，提取成功后清零。同一页面内容（正文与截图摘要相同）在第二次机会之后
+暂停的提取阶段取得该页新正文后重新核验。处理阶段按生成 SQL 之后的事件状态计数：`retryable` 计一次失败，否则清零；
+数据库拒绝过的事件在 SQL 执行成功后清零。同一页面内容（正文与截图摘要相同）在第二次机会之后
 仍得到同样的内容类拒绝原因（`CONTENT_REJECTIONS`）时，事件记为 `excluded`、离开暂停清单，页面变化时重新处理。
 不在监控配置里的来源从重试记录清除，未完成事件记为 `superseded`（`superseded_reason=source_not_monitored`）。
 某一阶段成功不会清空其他阶段的失败计数。
 
-事件状态由 `utils/monitor_review_policy.py` 决定，只有证据无法判定的情形进入审查清单（`review_queue` 记录）：
-用户手工保护、无法唯一对应的 Source/Offer 身份（`ambiguous_offer_match`、`ambiguous_item_match`、
-没有既有行且地址相同的 `source_business_ambiguous`）、跨域跳到第三方网站，以及用户显式关闭的
-图片写入。网络异常（含 `SSLError`、`ReadTimeout`）、渲染失败与 401/403 凭据被拒绝是临时故障，等待重试。页面被拦截或为空、模型输出
-未通过校验、截图或渲染证据不全、证据超过 24 小时等未确认情形不改动现有记录，事件标为
+事件状态由 `utils/monitor_review_policy.py` 决定，审查清单（`review_queue` 记录）只收三类需要人工决定的情形：
+无法唯一对应的身份（`ambiguous_offer_match`、`ambiguous_item_match`、`ambiguous_source_campaign`、
+没有既有行且地址相同的 `source_business_ambiguous`）、跨域跳到第三方网站（`source_redirect_requires_review`）、
+人工保护（`protected_row_or_cascade`，以及用户显式关闭图片写入的 `image_writes_disabled`）。不属这三类的存量审查事件改为
+`retryable`。网络异常（含 `SSLError`、`ReadTimeout`）、渲染失败与 401/403 凭据被拒绝是临时故障，等待重试。页面被拦截或为空、
+模型输出未通过校验、截图或渲染证据不全、证据超过 24 小时等未确认情形不改动现有记录，事件标为
 `retryable`、`retry_reason=fresh_scrape_required`，由下一次抓取（Firecrawl 取不到正文时用 ego-lite）取得新证据后重新处理。
+代码未预料的异常（含生成 SQL 时的拦截与处理子进程异常退出）保持 `retryable` 原样重试，同一原因与代码位置只登记一条
+失败分派请求（`dispatch_request` 记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）。
+数据库拒绝过的写入见 [`monitor_pending_sql.md`](monitor_pending_sql.md)「被拒写入的记录与单条排除」。
 确认 404（文档请求返回 404 且渲染出截图）时停用该来源的全部有效促销及其 offer，没有有效促销则不改动。
 跳转到商家自己登记的网站（`master_business_info.website`）按网站迁移继续处理。
 已有促销或服务行指向同一页面的多家商家各出一份计划；没有对应商家的来源标为 `excluded`。
@@ -109,7 +113,6 @@ WSL 1 无法运行原容器里的 Chromium，因此不依赖该容器做可见�
 （`/v1/projects/{ref}/database/query/read-only`，查询在只读事务中执行，写入语句以 SQLSTATE 25006 失败）执行与本机
 相同的快照查询，服务名称枚举随快照从 `clinic_service_name_enum` 读取；服务器不连数据库、不写数据库，也不使用 `DB_URL`。
 `crawl-schedule plan --management-api` 与每日 monitor 的数据库快照同样经该端点读取。
-所有写入由会话经 Supabase MCP 执行（见 `monitor_pending_sql.md`）。
 OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝时保留待重试事件；凭据被拒绝记为基础设施故障。
 失败不能作为改价或移除证据，不通过自动购买额度解决。
 写入门禁按来源及候选判断：部分抓取失败、其他来源待审查和小时任务返回 2，均不阻止独立、
@@ -201,5 +204,5 @@ OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝�
 
 ## 待执行 SQL、Variant 对账与批次闸门
 
-DO 块的核对内容、会话中的执行步骤（`pending-sql` / `--mark-applied`）、Variant 对账与批次闸门 F–I
-见 [`monitor_pending_sql.md`](monitor_pending_sql.md)。
+DO 块的核对内容、执行步骤（`pending-sql` / `--mark-applied`）、Variant 对账与批次闸门见
+[`monitor_pending_sql.md`](monitor_pending_sql.md)。

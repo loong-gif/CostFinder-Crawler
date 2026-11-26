@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Sequence
 
 from utils.db_write_rules import (
     FRAGMENT_START_PATTERN, ITEM_NAME_MAX_LENGTH, LIST_MARKER_PATTERN, PRICE_WORD_PATTERN, TRAILING_PUNCTUATION_PATTERN,
+    has_link_markup,
 )
+from utils.promo_extraction import merge_content_blocks
 
 _PRICE_WORD_RE = re.compile(PRICE_WORD_PATTERN, re.IGNORECASE)
 _LIST_MARKER_RE = re.compile(LIST_MARKER_PATTERN, re.MULTILINE)
@@ -19,6 +21,9 @@ _PRICE_PHRASE_RE = re.compile(
 _DANGLING_RE = re.compile(r"^(?:(?:and|or|for|of|with|to|at|on|&|\+|\||/|-|–|—)\s+)+|(?:\s+(?:and|or|for|of|with|to|at|on|&|\+|\||/|-|–|—))+$",
                           re.IGNORECASE)
 _STRUCK_OPEN_RE = re.compile(r"~~(\s*\$\s*\d[\d,]*(?:\.\d+)?(?:\s*/\s*[a-z]+)?)(?!\s*~~)", re.IGNORECASE)
+# 渲染成纯文本后仍留下的邮件地址与网址词，连同只包着它的括号一起去掉
+_LINK_WORD = r"(?:mailto:|www\.[a-z0-9-]+\.[a-z])[^\s()]*"
+_LINK_RESIDUE_RE = re.compile(rf"\(\s*{_LINK_WORD}\s*\)|{_LINK_WORD}", re.IGNORECASE)
 
 
 def _paren_groups(text: str) -> list[tuple[int, int]]:
@@ -67,6 +72,21 @@ def repaired_item_name(name: Any) -> str:
         if text.count("(") != text.count(")"):
             text = _tidy_name(text[:text.rfind("(")])
     return text
+
+
+def repaired_content(content: Sequence[Any]) -> list:
+    """promotion_content 中带链接的条目取页面文字并去掉网址残留，仍带链接的条目单独去掉；其余条目原样保留。"""
+    result: list = []
+    for entry in content:
+        if not has_link_markup(entry):
+            result.append(entry)
+            continue
+        for merged in merge_content_blocks([str(entry).splitlines()]):
+            lines = (" ".join(_LINK_RESIDUE_RE.sub(" ", line).split()) for line in merged.splitlines())
+            cleaned = "\n".join(line for line in lines if line)
+            if cleaned and not has_link_markup(cleaned):
+                result.append(cleaned)
+    return result
 
 
 def repaired_offer_text(text: Any) -> str:

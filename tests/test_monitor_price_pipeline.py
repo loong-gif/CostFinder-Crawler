@@ -68,9 +68,9 @@ def test_replanning_retired_journal_requires_new_scrape_not_fresh_prepared_times
     calls=[]
     monkeypatch.setattr("scripts.run_monitor_price_sync.render_page",lambda *a, **k:calls.append("browser") or {"accessible":True,"final_url":url})
     monkeypatch.setattr("scripts.run_monitor_price_sync.extract_evidence",lambda artifact,*a:calls.append(artifact["markdown"]) or {})
-    monkeypatch.setattr("scripts.run_monitor_price_sync.build_plan",lambda *a:{"status":"ready","operations":[],"review":[]})
+    monkeypatch.setattr("scripts.run_monitor_price_sync.build_plan",lambda *a, **k:{"status":"ready","operations":[],"review":[]})
     plan=prepare_event(event_path,snapshot,{},tmp_path)
-    assert plan["review"] == [{"reason":"fresh_scrape_required","step":"fresh_evidence"}] and not calls
+    assert [{k: i[k] for k in ("reason","step")} for i in plan["review"]] == [{"reason":"fresh_scrape_required","step":"fresh_evidence"}] and not calls
     assert read_json(event_path)["status"] == "retryable"
     fresh=tmp_path/"evidence/new.json"
     atomic_json(fresh,{"url":url,"captured_at":datetime.now(timezone.utc).isoformat(),"markdown":"fresh quote"})

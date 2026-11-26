@@ -17,6 +17,7 @@ from utils.pending_sql import APPLIED_DIR_NAME, REJECTED_DIR_NAME, pending_dir
 from utils.pipeline_db import literal, validate_do_block, write_text
 from utils.pipeline_run import PROJECT_ROOT
 from utils.register_businesses import render_register
+from utils.state_db import add_record
 from utils.topic_search_run import search_topic
 
 
@@ -81,44 +82,65 @@ def _prepare(batch: Path, record: dict) -> dict:
     return record
 
 
-def _finish(batch: Path, record: dict) -> dict:
-    master = read_master(batch / "confirmation")
-    by_place = {row["google_place_id"]: row for row in master if row.get("google_place_id")}
+def _unconfirmed(record: dict, by_place: dict, by_id: dict) -> list[dict]:
+    """确认快照与计划不符的地点和商家，逐项给出拒绝原因。"""
+    places = {}
     for place_id, expected_id in record["expected"].items():
         actual = by_place.get(place_id)
         if not actual or (expected_id is not None and actual["business_id"] != expected_id):
-            raise RuntimeError(f"registration_not_confirmed: {place_id}")
+            places[place_id] = "registration_not_confirmed"
     for place_id, fields in record["expected_inserts"].items():
-        if any(by_place[place_id].get(key) != value for key, value in fields.items()):
-            raise RuntimeError(f"registration_insert_not_confirmed: {place_id}")
-    by_id = {row["business_id"]: row for row in master}
+        if place_id not in places and any(by_place[place_id].get(key) != value for key, value in fields.items()):
+            places[place_id] = "registration_insert_not_confirmed"
+    rejected = [{"google_place_id": place_id, "reason": reason} for place_id, reason in places.items()]
     for business_id, fields in record["expected_updates"].items():
         actual = by_id.get(int(business_id), {})
         if any(actual.get(key) != value for key, value in fields.items()):
-            raise RuntimeError(f"registration_update_not_confirmed: {business_id}")
+            rejected.append({"business_id": int(business_id), "reason": "registration_update_not_confirmed"})
+    return rejected
+
+
+def _finish(batch: Path, record: dict) -> dict:
+    master = read_master(batch / "confirmation")
+    by_place = {row["google_place_id"]: row for row in master if row.get("google_place_id")}
+    rejected = _unconfirmed(record, by_place, {row["business_id"]: row for row in master})
+    rejected_ids = {item["business_id"] for item in rejected if "business_id" in item}
+    excluded = {item["google_place_id"] for item in rejected if "google_place_id" in item}
+    excluded |= {key for key, row in by_place.items() if row["business_id"] in rejected_ids}
     with schedule_lock():
         candidates = load_state("candidates")
+        accepted = {}
         for key, value in record["candidates"].items():
+            if key in excluded:
+                continue
             if candidates.get(key) not in (record["previous_candidates"].get(key), value):
-                raise RuntimeError(f"candidate_changed: {key}")
-        if record.get("topic") or record.get("area"):
-            # 主题批次与坐标区域批次不算某个城市的一次发现，不改变城市的发现时间；
-            # 区域里新出现城市的商家登记后由 crawl-schedule 补种为活跃城市，按各自的周期重新发现
-            candidates.update(record["candidates"])
-            save_state("candidates", candidates)
-        else:
+                rejected.append({"google_place_id": key, "reason": "candidate_changed"})
+                excluded.add(key)
+            else:
+                accepted[key] = value
+        candidates.update(accepted)
+        save_state("candidates", candidates)
+        # 主题批次与坐标区域批次不算某个城市的一次发现，不改变城市的发现时间；
+        # 区域里新出现城市的商家登记后由 crawl-schedule 补种为活跃城市，按各自的周期重新发现
+        if not (record.get("topic") or record.get("area")):
             cities = load_state("cities")
             entry = cities[city_key(record["city"], record["state"])]
             observed_at = datetime.fromisoformat(record["observed_at"])
             last_discovery = entry.get("last_discovery_at")
             if last_discovery and datetime.fromisoformat(last_discovery) > observed_at:
-                raise RuntimeError(f"city_already_rediscovered: {record['city']}")
-            candidates.update(record["candidates"])
-            save_state("candidates", candidates)
-            entry["last_discovery_at"] = observed_at.isoformat()
-            entry["next_discovery_at"] = (observed_at + timedelta(days=int(entry["discovery_interval_days"]))).isoformat()
-            save_state("cities", cities)
-    ids = sorted({by_place[key]["business_id"] for key in record["place_ids"] if key in by_place})
+                # 城市已有更新的发现时间：保留较新的
+                rejected.append({"city": record["city"], "state": record["state"],
+                                 "reason": "city_already_rediscovered"})
+            else:
+                entry["last_discovery_at"] = observed_at.isoformat()
+                entry["next_discovery_at"] = (observed_at + timedelta(days=int(entry["discovery_interval_days"]))).isoformat()
+                save_state("cities", cities)
+    ids = sorted({by_place[key]["business_id"] for key in record["place_ids"]
+                  if key in by_place and key not in excluded})
+    record["rejected_places"] = rejected
+    if rejected:
+        add_record(PROJECT_ROOT / "state", "discovery_place_rejection",
+                   {"batch": batch.name, "rejected_places": rejected}, subject=batch.name)
     record["business_ids"] = ids
     record["completed"] = True
     save_state("registration", record, batch)

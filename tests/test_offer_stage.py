@@ -6,11 +6,13 @@ import pytest
 from offer_stage_support import ENUM, ENUM_ROWS, NOW, FakeLLM, existing_item, existing_offer, llm_offer, promo_row
 
 from utils import offer_stage, pipeline_db
+from utils.llm_http_clients import LLMAnswerIncomplete
 from utils.offer_schema import base_offer_schema, offer_schema, service_name_enum, with_service_enum
 from utils.offer_stage import build_plan, snapshot_tables
 from utils.offer_stage_extract import candidates_from_payload, extract_source
 from utils.offer_stage_reconcile import reconcile_items
 from utils.offer_stage_spec import MEMBERSHIPS, PROMOTIONS, content_hash, source_evidence
+from utils.offer_stage_sql import render_apply
 
 
 # ---- schema 枚举 ----
@@ -137,6 +139,28 @@ def test_build_plan_limit_caps_sources_across_tables(tmp_path):
     snapshot = make_snapshot([promo_row([], 8), promo_row([], 7)], [member])
     plan = build_plan(snapshot, FakeLLM([]), offer_schema(ENUM), tmp_path, limit=2)
     assert [(s["table"], s["id"]) for s in plan["sources"]] == [(PROMOTIONS, 7), (PROMOTIONS, 8)]
+
+
+class MissingOffersLLM(FakeLLM):
+    def create_json_response(self, messages, *, json_schema=None):
+        return {"explanation": ""}
+
+
+class TruncatedLLM(FakeLLM):
+    def create_json_response(self, messages, *, json_schema=None):
+        raise LLMAnswerIncomplete("llm_answer_incomplete: finish_reason=MAX_TOKENS")
+
+
+@pytest.mark.parametrize("client", [MissingOffersLLM([]), TruncatedLLM([])])
+def test_invalid_llm_answer_rejects_the_source_without_deactivating(tmp_path, client):
+    # 已有 offer 的原文不在当前内容中：空抽取会停用它，不可用的回答不能产生任何动作
+    snapshot = make_snapshot([promo_row(["Botox special $10/unit"])], offers=[existing_offer(100, "Dysport $8/unit")],
+                             items=[existing_item(500, 100)])
+    plan = build_plan(snapshot, client, offer_schema(ENUM), tmp_path)
+    (source,) = plan["sources"]
+    assert source["offers"] == [] and source["rejected"] == [{"reason": "llm_payload_invalid"}]
+    assert source["existing_state"] == {"100": NOW.isoformat()} and source["existing_item_ids"] == {"100": [500]}
+    assert render_apply(plan) == {} and not list(tmp_path.iterdir())
 
 
 # ---- 快照查询 ----

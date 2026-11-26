@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import pytest
 import requests
 
+from utils.llm_http_clients import ExtractionPayloadInvalid
+
 from scripts.extract_clinic_promotions_from_scrape_raw import run
 from utils.promo_extraction import (
     campaign_date_range_from_url,
@@ -174,7 +176,7 @@ def test_llm_extract_promotions_rejects_schema_shape_drift() -> None:
             schema={"type": "object"},
             max_attempts=1,
         )
-    except RuntimeError as exc:
+    except ExtractionPayloadInvalid as exc:
         assert "unexpected" in str(exc)
     else:
         raise AssertionError("schema drift should be rejected")

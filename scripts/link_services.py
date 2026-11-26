@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from utils import pipeline_db
 from utils.data_quality_queue import relink_items
+from utils.offer_stage_sql import write_apply_files
 from utils.pipeline_db import load_snapshot, write_text
 from utils.pipeline_run import PROJECT_ROOT
 from utils.service_mapping_confirmations import record_confirmations
@@ -22,7 +23,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output" / "pipeline" / "link_services"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="从 offer 识别 service，回填 clinic_services 与 promo_offer_items.service_id（plan 生成计划，apply-sql 渲染 apply.sql）")
+    parser = argparse.ArgumentParser(description="从 offer 识别 service，回填 clinic_services 与 promo_offer_items.service_id（plan 生成计划，apply-sql 按商家写出 apply/*.sql）")
     sub = parser.add_subparsers(dest="step", required=True)
     plan_parser = sub.add_parser("plan")
     plan_parser.add_argument("--business-id", type=int, action="append", help="只处理这些商家（可重复）")
@@ -31,8 +32,6 @@ def main(argv: list[str] | None = None) -> int:
                              help="数据质量状态目录（读取其中 quality 报告的 relink item）")
     apply_parser = sub.add_parser("apply-sql")
     apply_parser.add_argument("--plan", type=Path, required=True)
-    apply_parser.add_argument("--batch-size", type=int,
-                              help="每批最多关联的 item 数（按店铺整体分批）；写出 apply_01.sql、apply_02.sql ...")
     args = parser.parse_args(argv)
 
     if args.step == "plan":
@@ -48,24 +47,6 @@ def main(argv: list[str] | None = None) -> int:
               f"confirmed_mappings={len(plan['confirmed_mappings'])}")
         return 0
     plan = json.loads(args.plan.read_text())
-    if args.batch_size is None:
-        print(write_text(args.plan.parent / "apply.sql", render_apply(plan)))
-        return 0
-    # 按店铺分批：同一店铺新建的 service 与关联它们的 item 留在同一批
-    by_business: dict[int, list[dict]] = {}
-    for entry in plan["items"]:
-        if entry["action"] in ("link", "create_and_link", "unlink"):
-            by_business.setdefault(entry["business_id"], []).append(entry)
-    batches: list[list[int]] = [[]]
-    size = 0
-    for business_id, entries in by_business.items():
-        if size and size + len(entries) > args.batch_size:
-            batches.append([])
-            size = 0
-        batches[-1].append(business_id)
-        size += len(entries)
-    for number, businesses in enumerate(batches, start=1):
-        batch = {**plan, "items": [e for b in businesses for e in by_business[b]],
-                 "services_to_create": [s for s in plan["services_to_create"] if s["business_id"] in businesses]}
-        print(write_text(args.plan.parent / f"apply_{number:02d}.sql", render_apply(batch)))
+    for path in write_apply_files(args.plan.parent, render_apply(plan)):
+        print(path)
     return 0

@@ -39,7 +39,8 @@ def follow(name: str) -> dict:
         if status != shown:
             print(time.strftime("%Y-%m-%d %H:%M:%S"), json.dumps(status, ensure_ascii=False, indent=1), flush=True)
             shown = status
-        if status["stage"] in FINAL_STAGES:
+        # 暂停的批次要等新版本部署或下一次试探，跟随到此结束，状态里带有失败原因
+        if status["stage"] in FINAL_STAGES or status.get("paused"):
             return status
         time.sleep(FOLLOW_INTERVAL_S)
 

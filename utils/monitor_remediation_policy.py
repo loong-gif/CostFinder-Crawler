@@ -7,13 +7,12 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from utils.monitor_price_writer_plan import normalize_source_url
-from utils.monitor_review_policy import CONTENT_REJECTIONS, UNPROCESSED
+from utils.monitor_review_policy import CONTENT_REJECTIONS, REVIEW, UNPROCESSED
 
 SITE_REASONS = frozenset({"ego_scrape_failed", "firecrawl_http_error", "firecrawl_empty_markdown",
                           "ego_output_incomplete", "page_not_accessible"})
 # AGENTS.md 规定的三类人工审查：Source/Offer 身份、跨域跳到第三方、人工保护
-HUMAN_REVIEW = frozenset({"ambiguous_offer_match", "ambiguous_item_match", "ambiguous_source_campaign",
-                          "source_business_ambiguous", "source_redirect_requires_review", "protected_row_or_cascade"})
+HUMAN_REVIEW = REVIEW
 # 凭据被拒是本系统的问题，无论比例都记为基础设施故障
 INFRA_REASONS = frozenset({"extraction_credentials_rejected"})
 INFRA_SHARE = 0.3

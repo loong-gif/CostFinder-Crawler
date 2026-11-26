@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from utils.promo_offer_items_db import is_blanket_offer_text
 
@@ -15,7 +15,11 @@ FROM_PRICE_PATTERN = r"\bfrom\s+\$"
 LIST_MARKER_PATTERN = r"^\s*\d+\)"
 FRAGMENT_START_PATTERN = r"^\s*(?:\d+\)|[)(;:|.,-])"
 TRAILING_PUNCTUATION_PATTERN = r"[\s,;:|.-]$"
+# 存储内容不得含链接、图片标记或 URL（20261112090000_hard_constraints.sql 的 fn_has_link_markup）
+LINK_MARKUP_PATTERN = r"(<a\s|\]\([^)]*\)|!\[|<img|https?://|mailto:|www\.[a-z0-9-]+\.[a-z])"
+_DISCOUNT_FIELDS = ("discount_price", "discount_percent", "discount_amount")
 
+_LINK_MARKUP_RE = re.compile(LINK_MARKUP_PATTERN, re.IGNORECASE)
 _PRICE_WORD_RE = re.compile(PRICE_WORD_PATTERN, re.IGNORECASE)
 _ESTIMATE_RE = re.compile(ESTIMATE_PATTERN, re.IGNORECASE)
 _FROM_PRICE_RE = re.compile(FROM_PRICE_PATTERN, re.IGNORECASE)
@@ -25,6 +29,15 @@ _LIST_MARKER_RE = re.compile(LIST_MARKER_PATTERN, re.MULTILINE)
 def sql_pattern(pattern: str) -> str:
     """Python 正则在 PostgreSQL `~*` 中的写法。"""
     return pattern.replace(r"\b", r"\y")
+
+
+def has_link_markup(text: Any) -> bool:
+    return bool(_LINK_MARKUP_RE.search(str(text or "")))
+
+
+def has_discount_value(master: Mapping[str, Any]) -> bool:
+    """active offer 必须有大于 0 的折后价、百分比或金额（chk_promo_has_discount）。"""
+    return any(master.get(field) is not None and float(master[field]) > 0 for field in _DISCOUNT_FIELDS)
 
 
 def parentheses_balanced(text: str) -> bool:

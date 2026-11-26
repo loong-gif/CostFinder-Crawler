@@ -128,17 +128,22 @@ def test_new_unmapped_offer_is_planned_as_insert():
     assert [o["action"] for o in plan["offers"]] == ["insert"] and "status" not in plan
 
 
-def test_a_page_whose_offer_states_units_no_item_delivers_is_rejected_before_the_batch_gate():
+def test_an_offer_stating_units_no_item_delivers_is_dropped_with_the_page_deactivations():
     raw = "Get your first 15 units of Tox for $150"
+    good = "Botox special $10/unit"
     missing = llm_offer(raw, price_model="total", discount_price=150, items=[
         {"item_name": "Tox", "service_name": "Botox", "quantity": None, "unit_price": None, "unit_type": None,
          "service_area": None}])
-    plan = source_plan([existing_offer(100, raw)], {100: [existing_item(500, 100, "Tox")]},
-                       payload_offers=[missing], raw=raw)
-    assert plan["offers"] == []
+    offers = [existing_offer(100, raw), existing_offer(101, "Dysport $8/unit")]
+    row = promo_row([raw, good])
+    plan = plan_source(PROMOTIONS, row, {"offers": [missing, llm_offer(good)]}, f"{raw}\n{good}", offers,
+                       {100: [existing_item(500, 100, "Tox")]}, set())
+    # 只去掉违反的 offer 与本页的停用动作（101 已不在内容中），同页另一条照常写入
+    assert [(o["action"], o["master"]["offer_raw_text"]) for o in plan["offers"]] == [("insert", good)]
     assert [(r["reason"], r["units"]) for r in plan["rejected"]] == [("G_units_in_text_not_delivered", [15])]
-    # 没有写明固定数量的 offer 不受影响
-    assert [o["action"] for o in source_plan([], {})["offers"]] == ["insert"]
+    # 没有违反时停用照常执行
+    clean = source_plan(offers[1:], {}, payload_offers=[llm_offer(good)], raw=good)
+    assert [o["action"] for o in clean["offers"]] == ["insert", "deactivate"]
 
 
 def test_gift_only_source_plans_no_offers():

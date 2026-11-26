@@ -14,7 +14,11 @@
   停止每日重试，页面变化时重新处理；通知单列「页面信息不足、已终结」。
 - 不在监控配置里的来源：重试记录里它们的处理与抓取条目被清除，未完成事件记为 `superseded`
   （`superseded_reason=source_not_monitored`）。
-- 处理异常记录出错的步骤（`step`）与服务地址（`service`，只有协议、主机与路径）。
+- 处理异常记录出错的步骤（`step`）、服务地址（`service`，只有协议、主机与路径）、异常消息与代码位置（`location`）。
+- 代码未预料的异常（结果行里没有 `blocking` 标记、不是网络异常、也不属临时故障、审查或排除类别的项，含生成 SQL 时的拦截
+  和处理子进程异常退出）：事件保持 `retryable` 原样重试，按处理失败计数；同一原因与代码位置只登记一条
+  `dispatch_request` 记录（`task="monitor"`），由失败分派处理一次（[`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）。
+  处理子进程没有写下异常报告时，原因为 `event_process_failed`、位置为 `exit <退出码>`。
 - 基础设施故障：抓取前检查 ego-lite（能打开任务空间）、OCR 服务（`/health`）与 Firecrawl
   （`/v0/health/liveness`，`utils/monitor_health.py`），任一失败则本轮全部失败记为基础设施故障。
   本轮抓取的页面中、上一次抓取成功的那部分有 30% 以上因同一原因失败时，该原因的失败记为基础设施故障。
@@ -26,9 +30,10 @@
   复查时间为 30 天后。
 - 移出监控的来源不进入每日抓取和小时重试，到复查时间时加入每日抓取：成功即删除该项、恢复监控；
   站点原因失败则复查时间再推后 30 天；流水线原因或基础设施故障的失败不改变名单，下一次运行再复查。
-- 审查状态的事件在来源下一次抓取成功后，用这次抓取的证据重新处理（不额外抓取）。重新处理后仍属三类人工审查
-  （Source/Offer 身份、跨域跳到第三方、人工保护）的存档为「等待人工决定」，同一来源同一结论只存档一次，
-  结论变化时再存档；不再需要人工审查时存档为「已解决」。
+- 人工审查只收三类：Source/Offer 身份、跨域跳到第三方、人工保护（含显式关闭的图片写入）
+  （`utils/monitor_review_policy.REVIEW`）；不属这三类的存量审查事件在选择事件时改为 `retryable`。审查状态的事件在来源
+  下一次抓取成功后，用这次抓取的证据重新处理（不额外抓取）。重新处理后仍属三类人工审查的存档为「等待人工决定」，
+  同一来源同一结论只存档一次，结论变化时再存档；不再需要人工审查时存档为「已解决」。
 - 存档是 `state/costfinder.db` 中 `kind = 'remediation'` 的记录，只追加，每个动作一条：`time`、`url`、`stage`（scrape / processing / review / run）、
   `reason`、`classification`（site / infra / human_review）、`action`（removed / restored / recheck_failed /
   awaiting_human / resolved / infra_fault）与 `evidence`（失败日期、复查时间、计划文件或故障计数）。

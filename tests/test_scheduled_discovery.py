@@ -1,36 +1,14 @@
 from pathlib import Path
 
 import json
-import subprocess
-import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
-
-import pytest
 
 from utils import scheduled_discovery
 from utils.area_discovery import make_area
 from utils.scheduled_discovery import (batch_status, city_check_due, create_area_batch, create_topic_batch,
-                                       next_raw_directory, pending_status, run_batch, settle_sql)
+                                       next_raw_directory, run_batch)
 from utils.topic_search_run import search_topic
-
-
-def test_pending_sql_waits_for_confirmation_and_detects_rejection(tmp_path: Path):
-    pending = tmp_path / "pending_sql"
-    pending.mkdir()
-    name = "20261111T043000_discovery_pages_0.sql"
-    (pending / name).write_text("DO $$ BEGIN NULL; END $$;")
-    assert pending_status(pending, name) == "waiting"
-    (pending / "applied").mkdir()
-    (pending / name).rename(pending / "applied" / name)
-    assert pending_status(pending, name) == "applied"
-    (pending / "rejected").mkdir()
-    (pending / "applied" / name).rename(pending / "rejected" / name)
-    assert pending_status(pending, name) == "rejected"
-
-
-def test_missing_pending_sql_is_requeued(tmp_path: Path):
-    assert pending_status(tmp_path, "20261111T043000_discovery_pages_0.sql") == "missing"
 
 
 def test_interrupted_crawl_uses_a_new_raw_directory(tmp_path: Path):
@@ -39,47 +17,6 @@ def test_interrupted_crawl_uses_a_new_raw_directory(tmp_path: Path):
     second = next_raw_directory(tmp_path, json.loads((tmp_path / "state.json").read_text()))
     assert first != second
     assert json.loads((tmp_path / "state.json").read_text())["raw_dir"] == str(second)
-
-
-def test_sql_stage_resumes_only_after_application(tmp_path: Path):
-    batch = tmp_path / "batch"
-    batch.mkdir()
-    sql = batch / "apply.sql"
-    sql.write_text("DO $$ BEGIN NULL; END $$;")
-    pending = tmp_path / "pending_sql"
-    name = "20261111T043000_discovery_pages_0.sql"
-    state = {"stage": "pages_wait", "pending": name, "sql": str(sql), "attempt": 0}
-    assert not settle_sql(batch, state, pending)
-    assert (pending / name).read_text() == sql.read_text()
-    assert not settle_sql(batch, state, pending)
-    (pending / "applied").mkdir()
-    (pending / name).rename(pending / "applied" / name)
-    assert settle_sql(batch, state, pending)
-    assert json.loads((batch / "state.json").read_text())["stage"] == "offers"
-
-
-def test_rejected_sql_replans_without_advancing(tmp_path: Path):
-    pending = tmp_path / "pending_sql"
-    (pending / "rejected").mkdir(parents=True)
-    name = "20261111T043000_discovery_pages_0.sql"
-    (pending / "rejected" / name).write_text("DO $$ BEGIN NULL; END $$;")
-    (pending / "rejected" / (name + ".error.txt")).write_text("Failed to run sql query: ERROR:  P0001: stale_plan: x")
-    state = {"stage": "pages_wait", "pending": name, "attempt": 0}
-    assert settle_sql(tmp_path, state, pending)
-    assert json.loads((tmp_path / "state.json").read_text())["stage"] == "pages"
-    assert state["attempt"] == 1
-
-
-def test_expired_page_evidence_recrawls_before_replanning(tmp_path: Path):
-    pending = tmp_path / "pending_sql"
-    (pending / "rejected").mkdir(parents=True)
-    name = "20261111T043000_discovery_pages_0.sql"
-    (pending / "rejected" / name).write_text("DO $$ BEGIN NULL; END $$;")
-    (pending / "rejected" / (name + ".error.txt")).write_text(
-        "Failed to run sql query: ERROR:  P0001: evidence_expired: captured 2026-11-10T01:00:00+00:00")
-    state = {"stage": "pages_wait", "pending": name, "attempt": 0}
-    assert settle_sql(tmp_path, state, pending)
-    assert json.loads((tmp_path / "state.json").read_text())["stage"] == "crawl"
 
 
 def test_empty_discovery_completes_without_sql(tmp_path: Path):
@@ -137,25 +74,6 @@ def test_urls_that_come_and_go_between_rounds_are_retried_once(tmp_path: Path):
     assert finish([b]) == "discover"
     assert finish([a]) == "done"
     assert json.loads((tmp_path / "state.json").read_text())["cycle"] == 2
-
-
-def test_sql_recovery_across_processes(tmp_path: Path):
-    sql = tmp_path / "apply.sql"
-    sql.write_text("DO $$ BEGIN NULL; END $$;")
-    pending = tmp_path / "pending_sql"
-    name = "20261111T043000_discovery_pages_0.sql"
-    state = {"stage": "pages_wait", "pending": name, "sql": str(sql), "attempt": 0}
-    (tmp_path / "state.json").write_text(json.dumps(state))
-    code = ("import json,sys; from pathlib import Path; from utils.scheduled_discovery import settle_sql; "
-            "b=Path(sys.argv[1]); print(settle_sql(b,json.loads((b/'state.json').read_text()),Path(sys.argv[2])))")
-    def resume() -> str:
-        return subprocess.check_output([sys.executable, "-c", code, str(tmp_path), str(pending)], text=True).strip()
-    assert resume() == "False"
-    assert resume() == "False"
-    (pending / "applied").mkdir()
-    (pending / name).rename(pending / "applied" / name)
-    assert resume() == "True"
-    assert json.loads((tmp_path / "state.json").read_text())["stage"] == "offers"
 
 
 TOPIC = {"areas": ["Los Angeles"], "cities": ["Los Angeles", "Beverly Hills"], "state": "CA",
@@ -225,76 +143,6 @@ def test_topic_search_registers_only_matched_clinics_and_seeds_their_pages(tmp_p
     seeds = json.loads((out / "seeds.json").read_text())
     assert [c["url"] for c in seeds["oubeauty.com"]["candidates"]] == ["https://oubeauty.com/botox-special"]
     assert result["report"]["clinic_sites"] == 1 and result["report"]["unmatched_sites"] == 1
-
-
-def test_a_failing_batch_does_not_stop_the_batches_after_it(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("COSTFINDER_CRAWL_STATE_DIR", str(tmp_path / "schedule"))
-    root = tmp_path / "scheduled_discovery"
-    broken, healthy = root / "20261111T000000000000Z", root / "20261111T000001000000Z"
-    broken.mkdir(parents=True)
-    scheduled_discovery.save(broken, {"stage": "unknown_stage"})
-    (healthy / "pages").mkdir(parents=True)
-    scheduled_discovery.save(healthy, {"stage": "crawl", "business_ids": [1]})
-    (healthy / "pages" / "decisions.json").write_text(json.dumps({"decisions": []}))
-    (healthy / "pages" / "discovered.json").write_text(json.dumps({"summary": {"unfinished": 0, "scrape_failed": 0},
-                                                                   "businesses": []}))
-    monkeypatch.setattr(scheduled_discovery, "ROOT", root)
-    with pytest.raises(SystemExit, match="20261111T000000000000Z"):
-        scheduled_discovery.run()
-    assert scheduled_discovery.load(healthy)["stage"] == "done"
-
-
-def _discovery_root(tmp_path: Path, monkeypatch, names: list[str]) -> Path:
-    monkeypatch.setenv("COSTFINDER_CRAWL_STATE_DIR", str(tmp_path / "schedule"))
-    root = tmp_path / "scheduled_discovery"
-    for name in names:
-        (root / name).mkdir(parents=True)
-        scheduled_discovery.save(root / name, {"stage": "crawl", "business_ids": [1]})
-    monkeypatch.setattr(scheduled_discovery, "ROOT", root)
-    monkeypatch.setattr(scheduled_discovery, "city_check_due", lambda batches, now: False)
-    return root
-
-
-def _fake_batch_command(tmp_path: Path, monkeypatch) -> None:
-    """代替 promo_pipeline.py：名字含 slow 的批次睡眠，其余批次在批次目录写下 ran 标记。"""
-    script = tmp_path / "fake_command.py"
-    script.write_text("import sys, time\nfrom pathlib import Path\n"
-                      "if 'slow' in sys.argv[-1]:\n    time.sleep(60)\n"
-                      "Path(sys.argv[-1], 'ran').write_text('1')\n")
-    monkeypatch.setattr(scheduled_discovery, "COMMAND", script)
-
-
-def test_run_returns_when_the_previous_run_still_holds_the_lock(tmp_path: Path, monkeypatch, capsys):
-    import fcntl
-    root = _discovery_root(tmp_path, monkeypatch, ["20261111T000000000000Z"])
-    with (root / ".lock").open("w") as other:
-        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        scheduled_discovery.run()
-    assert "scheduled_discovery_already_running" in capsys.readouterr().out
-
-
-def test_a_batch_over_its_limit_is_ended_and_the_next_batch_still_runs(tmp_path: Path, monkeypatch, capsys):
-    root = _discovery_root(tmp_path, monkeypatch, ["20261111T000000000000Z_slow", "20261111T000001000000Z"])
-    _fake_batch_command(tmp_path, monkeypatch)
-    monkeypatch.setattr(scheduled_discovery, "BATCH_LIMIT_SECONDS", 1)
-    monkeypatch.setattr(scheduled_discovery, "BATCH_KILL_GRACE_SECONDS", 1)
-    with pytest.raises(SystemExit, match="20261111T000000000000Z_slow"):
-        scheduled_discovery.run()
-    assert json.loads(capsys.readouterr().out.splitlines()[0]) == {"phase": "batch_timeout",
-                                                                  "batch": "20261111T000000000000Z_slow"}
-    assert (root / "20261111T000001000000Z" / "ran").exists()
-
-
-def test_no_batch_starts_when_the_remaining_time_is_below_the_batch_limit(tmp_path: Path, monkeypatch, capsys):
-    import time
-    root = _discovery_root(tmp_path, monkeypatch, ["20261111T000000000000Z", "20261111T000001000000Z"])
-    _fake_batch_command(tmp_path, monkeypatch)
-    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + 600))
-    scheduled_discovery.run()
-    assert json.loads(capsys.readouterr().out) == {
-        "phase": "discovery_budget_exhausted",
-        "remaining_batches": ["20261111T000000000000Z", "20261111T000001000000Z"]}
-    assert not list(root.glob("*/ran"))
 
 
 def _recording_runner(seconds: float = 0.3):

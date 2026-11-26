@@ -171,17 +171,15 @@ def test_source_savings_contradiction_keeps_the_stated_prices_and_drops_the_savi
     assert master['discount_price']==1400 and master['regular_price']==1750 and master['discount_amount'] is None
 
 
-def test_explicit_quantity_bonus_retains_null_prices_and_real_delivered_count():
+def test_quantity_bonus_without_any_price_field_is_rejected_before_the_database():
+    # 数据库 chk_promo_has_discount 要求至少一个价格字段：没有任何金额的赠送 offer 在规划阶段单独被拒
     offer=_offer(offer_raw_text='Buy 2 vials of Sculptra, Get 1 FREE!',
         discount_price=None,regular_price=None,discount_amount=None,discount_percent=None,
         items=[{'item_name':'Sculptra','quantity':3,'unit_type':'vial','unit_price':None}])
     graph=_graph();graph.update(promotions=[],offers=[],items=[],services=[])
     plan=build_plan(SOURCE,graph,_evidence([offer]),{})
-    assert plan['status']=='ready',plan['review']
-    master=next(op['values'] for op in plan['operations'] if op['table']=='promo_offer_master')
-    item=next(op['values'] for op in plan['operations'] if op['table']=='promo_offer_items')
-    assert all(master[k] is None for k in ('regular_price','discount_price','discount_amount','discount_percent'))
-    assert item['delivered_units']==3 and item['unit_price'] is None and item['service_id'] is None
+    assert not any(op['table']=='promo_offer_master' for op in plan['operations'])
+    assert any(note.get('reason')=='no_supported_discount_field' for note in plan.get('notes',[]))
 
 
 def test_regular_price_abbreviation_is_direct_evidence_for_allure_rf():

@@ -89,9 +89,9 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
 - `CostFinderScheduledDiscovery` 从服务器当地时间 04:30 起每 5 分钟运行；每天处理最多 5 个到期活跃城市，其余运行恢复未完成的批次。
 - 批次保存在 `/home/loong/costfinder_monitor/state/scheduled_discovery/<UTC时间戳>/`，包括发现结果、页面决策、原始抓取、快照及处理计划；批次阶段（`state.json`）是 `state/costfinder.db` 的记录（`documents` 表），
 每次运行与输出记入同一个库（任务 `scheduled_discovery`）。
-- 登记、页面抽取、offer 抽取和服务关联生成的 SQL 经 `state/pending_sql/` 交给本机每 5 分钟执行；服务器确认 `applied/` 后才进入下一阶段。被拒的 SQL 基于新快照重新规划，待核验页面留在批次中继续处理。
+- 登记、页面抽取、offer 抽取和服务关联生成的 SQL 经 `state/pending_sql/` 交给本机，审阅计划后执行（`docs/monitor_pending_sql.md`）。待核验页面留在批次中继续处理。
 - 页面标题与路径共同明确指向其他城市时，审核和抽取都会排除该页面；每次重新抓取使用新的原始数据目录，抽取只读取本次抓取结果。
-- 任务使用 `state/scheduled_discovery/.lock` 避免重复运行（上一轮仍在运行时以 0 退出），城市调度状态与到期抓取共用 `state/crawl_schedule/.lock`。一轮运行最多同时推进 3 个批次（`MAX_PARALLEL_BATCHES`），各在独立进程组中运行，输出每行带 `[批次名]` 前缀；登记阶段的批次改动商家主表，同一时间只推进一个，登记完成后批次交回调度，此后只与改动同一家商家的批次互相等待（`run_parallel`）。每个批次一次推进最多 40 分钟，超时的批次记为本次失败，下次从它所在的阶段继续；剩余时间不足 40 分钟时本轮不再开始批次（`docs/monitor_run_records.md`「运行上限」）。中断后重新启动同一任务即可恢复；不得手动移动待执行 SQL 充当执行确认。
+- 任务使用 `state/scheduled_discovery/.lock` 避免重复运行（上一轮仍在运行时以 0 退出），城市调度状态与到期抓取共用 `state/crawl_schedule/.lock`。一轮运行最多同时推进 3 个批次（`MAX_PARALLEL_BATCHES`），各在独立进程组中运行，输出每行带 `[批次名]` 前缀；登记阶段的批次改动商家主表，同一时间只推进一个，登记完成后批次交回调度，此后只与改动同一家商家的批次互相等待（`run_parallel`）。每个批次一次推进最多 40 分钟，超时的批次记为本次失败，下次从它所在的阶段继续；剩余时间不足 40 分钟时本轮不再开始批次（`docs/monitor_run_records.md`「运行上限」）。调度器完整运行即以 0 退出，批次失败见「批次暂停」。中断后重新启动同一任务即可恢复；不得手动移动待执行 SQL 充当执行确认。
 - 主题搜索批次：本机运行一条命令，在服务器上建立批次并立即启动 `CostFinderScheduledDiscovery`，之后与城市批次一样由定时任务推进到完成：
 
   ```bash
@@ -101,7 +101,7 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
   默认查询不带地区（`botox price`、`botox specials`、`botox promotion`），每条取搜索允许的上限 100 条结果；查询模板含 `{area}` 时必须给 `--area`。
   登记阶段先在 Google Maps 发现每个 `--city` 的地点，再运行主题搜索（结果与缓存在批次的 `topic/`），只登记对上搜索命中网站的诊所，不设评论数门槛（评分与网站门槛不变）；`discover-pages` 带 `--seeds topic/seeds.json`。主题批次不占每天 5 个城市的名额，也不改变城市的下次发现时间。
   搜索服务不可用时自托管 Firecrawl 只返回空结果：主题搜索遇到空结果用探测查询区分，探测查询也为空即报错终止该批次，下一次定时运行重试。
-  命令每 5 分钟打印批次阶段与已生成的 SQL 文件（文件名以批次名开头，状态为 waiting / applied / rejected），批次完成时退出；`--no-follow` 建立批次后即退出，`scheduled-discovery status <批次> [--follow]` 随时查看。
+  命令每 5 分钟打印批次阶段与已生成的 SQL 文件（文件名以批次名开头，状态为 waiting / applied / rejected），批次有失败记录时同时打印 `failure` 与 `paused`；批次完成或暂停时退出；`--no-follow` 建立批次后即退出，`scheduled-discovery status <批次> [--follow]` 随时查看。
   给 `--center LAT,LON --radius-miles R --lookup-city <区域名>` 时（不带 `--city`），目标区域按坐标发现、按距离匹配，见下一条。
 - 坐标区域批次：按中心坐标与半径发现区域内的诊所，与主题批次一样由命令建立、由定时任务推进到完成：
 
@@ -116,6 +116,37 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
   合并去重后按地点坐标与区域中心的距离（haversine）截掉半径以外的地点，按过滤线登记（与城市批次相同），之后的页面发现到服务关联与城市批次相同。
   区域批次不占每天 5 个城市的名额，也不改变任何城市的下次发现时间；区域里第一次出现商家的城市由 `crawl-schedule plan` 补种为活跃城市，按各自的周期重新发现。
 - 主模型达到月度支出上限后，本次进程使用 CPA 备用模型；服务器缺少 `CPA_API_KEY` 时，可运行 `python scripts/deploy_monitor_price_sync.py --sync-cpa-key`，从本机 `.env` 经 SSH 标准输入同步该项，服务器已有不同值时终止。
+
+### 分页面 SQL
+
+`utils/discovery_sql.py`。pages、offers、link、activate 阶段的 `apply-sql` 写出 `<plan 目录>/apply/<页面键>.sql`，
+每个文件是一个独立事务：pages、offers、activate 按来源页面分组，link 按商家分组。队列文件名为
+`<批次名>_<阶段>_<轮次>_<尝试>_<页面键>.sql`，批次状态的 `pending` 记录 `{文件名: SQL 路径}`，缺失的文件重新入队。
+文件全部执行或拒绝后结算：
+
+| 结果 | 下一步 |
+| --- | --- |
+| 全部执行 | 进入下一阶段 |
+| 任一文件 `evidence_expired` | 回到 crawl 阶段重新抓取，再规划 |
+| 其他拒绝 | 本阶段按新快照重新规划；已执行的页面得到 unchanged 或不再被选中 |
+
+内容类拒绝（`db_rejection.is_content_rejection`，含审阅不通过 `review_rejected`）按文件头的 plan sha256（只覆盖
+SQL 正文）连同部署版本与错误原文记入批次状态的 `blocked`。同一部署版本上重新规划出的相同正文不入队，写一条
+`discovery_page_rejection` 记录；没有可入队的文件时进入下一阶段。部署新版本后相同正文重新入队。
+
+### 批次暂停
+
+`utils/discovery_failures.py`。批次进程与子命令把异常写入报告文件（`utils/failure_report`），批次进程结束后调度器更新
+批次状态的 `failure`（原因、位置、阶段、次数、是否外部故障、部署版本等）；成功时删除。
+
+- 原因与位置：超时为 `batch_timeout` 与阶段；否则取子命令的异常（只有 `CalledProcessError` 时位置后附阶段）；
+  没有异常报告时为 `exit_<退出码>` 与阶段。
+- 原因、位置、部署版本都与上次相同时次数加一，否则从 1 开始。
+- 次数达到 2 即暂停：跳过该批次并打印 `discovery_batches_paused`（本轮失败的批次打印 `discovery_batches_failed`），
+  写入失败分派请求（键 `batch_paused <原因> <位置> <部署版本>`，相同键只有一条）。部署新版本后自动恢复。
+- 外部故障（网络异常、请求服务失败、`monitor_review_policy.TRANSIENT` 中的原因）暂停满 1 小时放行一次试探：
+  成功即清除 `failure`，失败再暂停 1 小时。
+- 有未暂停的登记阶段批次，或暂停中的城市登记批次时，不建立新城市批次；暂停的主题批次与坐标区域批次不阻止新城市。
 
 ## 用自部署 Firecrawl Map 发现新促销页 / 会员页
 

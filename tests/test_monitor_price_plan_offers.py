@@ -3,9 +3,11 @@ import pytest
 from monitor_price_plan_support import RAW, SOURCE, _evidence, _graph, _offer, _operation, _with_extra_offer
 from utils.monitor_price_plan import build_plan
 from utils.monitor_price_plan_offer import _offer_block
+from utils.offer_fingerprint import normalize_offer_raw_text
 
 
 FILLER_OFFER = "Receive $150 off on select fillers*"
+HUB_CHILD = {**SOURCE, "url": "https://clinic.example/specials/botox"}
 
 
 def _filler_offer():
@@ -17,6 +19,60 @@ def _no_rows_graph():
     graph = _graph()
     graph.update(promotions=[], offers=[], items=[], services=[])
     return graph
+
+
+def _repriced_offer():
+    return _offer(offer_raw_text=RAW.replace("$350", "$400"), discount_price=400)
+
+
+def test_database_rejected_offer_is_left_out_and_nothing_is_removed():
+    dysport = _offer(offer_raw_text="Dysport Regular $300 Special $200", regular_price=300, discount_price=200,
+                     items=[{"item_name": "Dysport", "service_id": 13}])
+    rejected = [{"scope": "offer", "offer_key": normalize_offer_raw_text(dysport["offer_raw_text"]), "offer_id": None}]
+    plan = build_plan(SOURCE, _with_extra_offer(_graph()), _evidence([_repriced_offer(), dysport]), {},
+                      rejected=rejected)
+    assert plan["status"] == "ready", plan
+    assert plan["review"] == [{"reason": "database_rejected", "offer_index": 1, "blocking": False}]
+    assert _operation(plan, "promo_offer_master", 4)["values"]["discount_price"] == 400
+    assert [op["id"] for op in plan["operations"] if op["table"] == "promo_offer_master"] == [4]
+    assert _operation(plan, "clinic_promotions", 3)["values"]["promotion_content"] == [
+        _repriced_offer()["offer_raw_text"]]
+
+
+@pytest.mark.parametrize("offer_id,item_id", [(4, 5), (6, 8)])
+def test_database_rejected_offer_id_gets_no_operation_for_the_offer_or_its_item(offer_id, item_id):
+    # offer 4 本应更新价格，offer 6 本应因页面上已没有而停用
+    rejected = [{"scope": "offer", "offer_key": None, "offer_id": offer_id}]
+    plan = build_plan(SOURCE, _with_extra_offer(_graph()), _evidence([_repriced_offer()]), {}, rejected=rejected)
+    assert plan["status"] == "ready", plan
+    touched = {(op["table"], op["id"]) for op in plan["operations"]}
+    assert not touched & {("promo_offer_master", offer_id), ("promo_offer_items", item_id)}
+    assert ("promo_offer_master", 10 - offer_id) in touched
+
+
+def test_database_rejected_promotion_only_reactivates_the_existing_row():
+    rejected = [{"scope": "promotion", "offer_key": None, "offer_id": None}]
+    graph = _graph()
+    graph["promotions"][0]["is_active"] = False
+    evidence = _evidence([_repriced_offer()])
+    plan = build_plan(SOURCE, graph, evidence, {}, rejected=rejected)
+    assert _operation(plan, "clinic_promotions", 3)["values"] == {"is_active": True}
+    assert _operation(plan, "promo_offer_master", 4)["values"]["discount_price"] == 400
+    new = build_plan(SOURCE, _no_rows_graph(), evidence, {}, rejected=rejected)
+    assert new["status"] == "review" and new["operations"] == []
+    assert new["review"][-1]["reason"] == "database_rejected"
+
+
+def test_hub_child_page_inserts_nothing_and_only_updates_offers_of_the_existing_row():
+    evidence = _evidence([_repriced_offer()], url=HUB_CHILD["url"])
+    new = build_plan(HUB_CHILD, _no_rows_graph(), evidence, {})
+    assert new["status"] == "review" and new["operations"] == []
+    assert new["review"][-1]["reason"] == "hub_child_url"
+    graph = _graph()
+    graph["promotions"][0]["source_url"] = HUB_CHILD["url"]
+    plan = build_plan(HUB_CHILD, graph, evidence, {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert {op["table"] for op in plan["operations"]} == {"promo_offer_master", "promo_offer_items"}
 
 
 def test_new_customer_footnote_in_the_offer_block_is_kept():

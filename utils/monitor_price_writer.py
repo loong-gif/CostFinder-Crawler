@@ -10,9 +10,15 @@ from utils.monitor_price_writer_plan import (
     BASE_TABLES, TABLES, TERMS, VARIABLE_PREFIX, WriterError, _graph, _protect,
     normalize_source_url, protected_refs, url_key, validate_plan,
 )
-from utils.pipeline_db import do_block, literal, plan_digest
+from utils.pipeline_db import body_digest, do_block, literal
 from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 from utils.sql_checks import Raw, raise_if as _raise, sql_value as _sql, write_value as _write_value
+
+
+def _price_pair(row) -> bool:
+    """完整价格对（与 fn_auto_fix_offer_prices 同口径）：0 <= 折后价 < 原价。"""
+    regular, discount = row.get("regular_price"), row.get("discount_price")
+    return regular is not None and discount is not None and 0 <= float(discount) < float(regular)
 
 
 class _Renderer:
@@ -134,18 +140,29 @@ class _Renderer:
     def write_statements(self):
         statements = []
         activations = []
+        offers = {row["id"]: row for row in self.before["offers"]}
         for table in TABLES:
             for op in self.operations:
                 if op["table"] != table:
                     continue
                 values = self.values(op)
-                if table == "promo_offer_master" and (values.get("is_active") is True or op["action"] == "insert"):
-                    requested = values.get("is_active", False)
-                    values["is_active"] = False
-                    activations.append(f"update public.promo_offer_master set is_active = {_sql(requested)} "
-                                       f"where id = {self.row_id(op)};")
-                    activations.append(self.one_row())
+                follow_up = []
+                if table == "promo_offer_master":
+                    old = offers.get(op["id"], {})
+                    merged = {**old, **op["values"]}
+                    # fn_auto_fix_offer_prices 在完整价格对被拆开的 UPDATE 里清掉与库中相同的百分比和金额：
+                    # 先停用（chk_promo_has_discount 只约束 active 行），再单独写回两列，最后恢复 is_active
+                    rewrite = _price_pair(old) and not _price_pair(merged)
+                    if rewrite or op["action"] == "insert" or values.get("is_active") is True:
+                        requested = merged.get("is_active", False)
+                        values["is_active"] = False
+                        activations.append(f"update public.promo_offer_master set is_active = {_sql(requested)} "
+                                           f"where id = {self.row_id(op)};")
+                        activations.append(self.one_row())
+                    if rewrite:
+                        follow_up = self.mutation(op, {k: merged.get(k) for k in ("discount_percent", "discount_amount")})
                 statements.extend(self.mutation(op, values))
+                statements.extend(follow_up)
         statements.extend(activations)
         return statements
 
@@ -172,6 +189,7 @@ class _Renderer:
         return [f"update public.{table} set {assignments} where {pk} = {row_id};", self.one_row()]
 
     def render(self):
+        """返回 (DO 块, 正文哈希)。"""
         self.check_plan()
         before_protection, after_protection = protection_statements(self)
         statements = self.lock_statements() + stale_statements(self) + before_protection
@@ -185,11 +203,13 @@ class _Renderer:
         for op in self.operations:
             key = f"{op['table']}.{op['action']}"
             counts[key] = counts.get(key, 0) + 1
-        header = (f"monitor price sync apply\nplan sha256 {plan_digest(self.plan)}\nsource {self.source['url']}\n"
-                  f"business_id {self.business}\noperations {counts}")
         declared = self.declared + (["v_protected jsonb"] if self.refs else [])
+        digest = body_digest(statements, declared)
+        header = (f"monitor price sync apply\nplan sha256 {digest}\nsource {self.source['url']}\n"
+                  f"business_id {self.business}\noperations {counts}")
         # 计划在页面渲染之后立即生成：prepared_at 即本次页面证据的时间
-        return do_block(statements, declare=declared, header=header, evidence_at=self.plan["prepared_at"])
+        text = do_block(statements, declare=declared, header=header, evidence_at=self.plan["prepared_at"])
+        return text, digest
 
 
 def plan_summary(plan):
@@ -202,7 +222,12 @@ def plan_summary(plan):
             "operations": counts, "review_items": len(plan.get("review", []))}
 
 
-def render_apply(plan, protections=None):
-    """已就绪计划渲染为单个 DO 块：前置核对、写入、写后不变量核对，任一不符 raise 并整体回滚。"""
+def render_with_digest(plan, protections) -> tuple[str, str]:
+    """已就绪计划渲染为单个 DO 块：前置核对、写入、写后不变量核对，任一不符 raise 并整体回滚。
+    同时返回正文哈希（body_digest），只随写入内容变化。"""
     validate_plan(plan)
     return _Renderer(plan, protections or {}).render()
+
+
+def render_apply(plan, protections=None):
+    return render_with_digest(plan, protections)[0]

@@ -1,14 +1,108 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from firecrawl_state_support import firecrawl_changes
 from monitor_health_support import monitor_services  # noqa: F401
+from scripts import run_monitor_price_sync as runner
 from scripts.run_monitor_price_sync import main, process_events
+from utils.monitor_event_selection import select_events
+from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
-from utils.state_db import latest_record
+from utils.state_db import all_records, latest_record
+
+URL = "https://a.test/specials"
+SNAPSHOT = {"promotions": [], "offers": [], "items": [], "services": [], "terms": [], "memberships": [],
+            "businesses": [{"business_id": 1, "website": "a.test"}, {"business_id": 2, "website": "b.test"}],
+            "confirmations": [], "audit": [], "service_names": ["Botox", "Others"]}
+
+
+def captured_event(root, event_id="1", url=URL):
+    artifact = root / "evidence" / f"{event_id}.json"
+    atomic_json(artifact, {"url": url, "captured_at": datetime.now(timezone.utc).isoformat(), "markdown": "Botox $12"})
+    path = root / "events" / f"{event_id}.json"
+    atomic_json(path, {"event_id": event_id, "status": "pending", "url": url, "artifact_path": str(artifact),
+                       "created_at": datetime.now(timezone.utc).isoformat()})
+    return path
+
+
+def broken_render(*args, **kwargs):
+    raise KeyError("price")
+
+
+def test_same_unexpected_error_three_times_pauses_the_source_without_review(tmp_path, monkeypatch):
+    path = captured_event(tmp_path)
+    monkeypatch.setattr(runner, "render_page", broken_render)
+    for count in range(1, 4):
+        [row] = process_events(tmp_path, SNAPSHOT)["sources"]
+        assert row["status"] == "retryable" and row["review"][-1]["reason"] == "KeyError"
+        assert RetryLimits(tmp_path).get("processing", URL)["consecutive_failures"] == count
+    assert RetryLimits(tmp_path).paused("processing", URL)
+    assert read_json(path)["status"] == "retryable" and "retry_reason" not in read_json(path)
+    assert len(all_records(tmp_path, "dispatch_request")) == 1
+
+
+def test_two_pages_with_the_same_unexpected_error_request_one_dispatch(tmp_path, monkeypatch):
+    captured_event(tmp_path)
+    captured_event(tmp_path, "2", "https://b.test/specials")
+    monkeypatch.setattr(runner, "render_page", broken_render)
+    process_events(tmp_path, SNAPSHOT)
+    [request] = all_records(tmp_path, "dispatch_request")
+    assert request["task"] == "monitor" and request["reason"] == "KeyError" and request["location"]
+    assert {"event_id", "url", "plan_path"} <= set(request["context"])
+
+
+def test_write_refused_by_a_code_error_counts_up_to_the_pause(tmp_path, monkeypatch):
+    path = captured_event(tmp_path)
+    monkeypatch.setattr(runner, "prepare_event", lambda *a: {"status": "ready", "operations": [], "review": []})
+    location = "utils/monitor_price_writer_plan.py:1:validate_plan"
+    monkeypatch.setattr(runner, "render_pending",
+                        lambda *a: {"status": "review", "category": "invalid_fields", "location": location})
+    for count in range(1, 4):
+        [row] = process_events(tmp_path, SNAPSHOT)["sources"]
+        assert row["review"] == [{"reason": "invalid_fields", "location": location, "step": "write"}]
+        assert RetryLimits(tmp_path).get("processing", URL)["consecutive_failures"] == count
+    event = read_json(path)
+    assert event["status"] == "retryable" and event["retry_reason"] == "invalid_fields"
+    assert RetryLimits(tmp_path).paused("processing", URL)
+    [request] = all_records(tmp_path, "dispatch_request")
+    assert request["location"] == location
+
+
+def test_protected_row_on_a_missing_page_reaches_human_review(tmp_path, monkeypatch):
+    path = captured_event(tmp_path)
+    shot = tmp_path / "screenshot.png"
+    shot.write_bytes(b"png")
+    monkeypatch.setattr(runner, "render_page", lambda url, *a, **k: {
+        "accessible": False, "final_url": url, "http_status": 404, "scroll_complete": True,
+        "screenshot_path": str(shot), "text": "Oops! Nothing here."})
+    atomic_json(tmp_path / "manual_protections.json", {"promotion_ids": [3]})
+    snapshot = {**SNAPSHOT, "promotions": [{"promotion_id": 3, "business_id": 1, "source_url": URL, "is_active": True}]}
+    [row] = process_events(tmp_path, snapshot)["sources"]
+    assert row["status"] == "review" and row["review"][-1]["reason"] == "protected_row_or_cascade"
+    assert read_json(path)["status"] == "review"
+    assert all_records(tmp_path, "dispatch_request") == []
+
+
+@pytest.mark.parametrize("reason,receipt,status", [
+    ("PermissionError", None, "retryable"),
+    ("ambiguous_offer_match", None, "review"),
+    (None, {"status": "review", "category": "invalid_fields"}, "retryable"),
+    (None, {"status": "review", "category": "protected_row_or_cascade"}, "review"),
+])
+def test_stored_review_events_outside_the_three_categories_are_retried(tmp_path, reason, receipt, status):
+    plan_path = tmp_path / "sync/1/plan.json"
+    atomic_json(plan_path, {"status": "review" if reason else "ready", "review": [{"reason": reason}] if reason else []})
+    path = tmp_path / "events/1.json"
+    atomic_json(path, {"event_id": "1", "status": "review", "url": URL, "created_at": "1", "plan_path": str(plan_path),
+                       **({"receipt": receipt} if receipt else {})})
+    _, selected = select_events(tmp_path, RetryLimits(tmp_path), retryable_only=True, configured_urls=None,
+                                probes=set())
+    assert read_json(path)["status"] == status
+    assert selected == ([path] if status == "retryable" else [])
 
 
 def capture_browser_unavailable(*args,**kwargs):
@@ -57,7 +151,9 @@ def test_failed_page_and_review_source_do_not_block_ready_source_write(tmp_path,
     # review.test 在监控配置里、本轮没有变化：它的审查事件照常处理
     atomic_json(config,{"schema_version":1,"monitors":{"daily_01":{"targets":[{"urls":urls+["https://review.test"]}]}}})
     firecrawl_changes(tmp_path,"daily_01",urls)
-    atomic_json(tmp_path / "events/review.json",{"event_id":"review","status":"review",
+    review_plan=tmp_path / "sync/review/plan.json"
+    atomic_json(review_plan,{"status":"review","review":[{"reason":"ambiguous_offer_match","blocking":False}]})
+    atomic_json(tmp_path / "events/review.json",{"event_id":"review","status":"review","plan_path":str(review_plan),
                 "url":"https://review.test","created_at":"2026-10-09T00:00:00+00:00"})
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.SelfHostedMonitor",Monitor)
     monkeypatch.setattr("scripts.firecrawl_self_hosted_monitor.time.sleep",lambda _:None)
@@ -65,7 +161,7 @@ def test_failed_page_and_review_source_do_not_block_ready_source_write(tmp_path,
     monkeypatch.setattr("scripts.run_monitor_price_sync.database_snapshot",lambda:{"confirmations":[],"audit":[]})
     monkeypatch.setattr("scripts.run_monitor_price_sync.enqueue_expired_campaign_checks",lambda *a:0)
     monkeypatch.setattr("scripts.run_monitor_price_sync.prepare_event",lambda path,*a:
-        {"status":"review","operations":[],"review":[{"reason":"unknown_service"}]} if path.stem=="review"
+        {"status":"review","operations":[],"review":[{"reason":"ambiguous_offer_match"}]} if path.stem=="review"
         else {"status":"ready","operations":[{"id":4,"values":{"discount_price":12}}],"review":[]})
     writes=[]
     def render(plan,protections,state_dir):

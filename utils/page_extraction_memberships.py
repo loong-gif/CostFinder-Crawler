@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from utils.domain_pipeline_search import llm_extract
+from utils.llm_http_clients import ExtractionPayloadInvalid, LLMAnswerIncomplete
 from utils.membership_evidence import prepare_membership_write
 from utils.page_decisions import offered_only_elsewhere
 from utils.page_extraction_common import _iso, _rejection, _visibility_for
@@ -44,7 +45,15 @@ def _offered_only_elsewhere(claims: list[str], city: str | None) -> str | None:
     return next((claim for claim, elsewhere in zip(claims, offered_only_elsewhere(claims, city)) if elsewhere), None)
 
 
-def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, schema, cache_dir,
+def _membership_payload(payload: Any) -> dict[str, Any]:
+    """会员抽取回答须是含 memberships 对象数组的对象，不符合时不写入缓存。"""
+    if (not isinstance(payload, dict) or not isinstance(payload.get("memberships"), list)
+            or any(not isinstance(item, dict) for item in payload["memberships"])):
+        raise ExtractionPayloadInvalid(f"membership payload does not hold a memberships array: {str(payload)[:300]}")
+    return payload
+
+
+def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, conflicting, nameless, llm, schema, cache_dir,
                       manifest, cities: Mapping[int, str | None]) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     accepted: dict[tuple[int, str, str], dict[str, Any]] = {}
@@ -53,6 +62,10 @@ def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, sc
         row = scrapes.get(source_url_key(page["url"]))
         if row is None:
             entries.append(_rejection("membership", page["business_id"], page["url"], "no_scrape"))
+            continue
+        if (page["business_id"], source_url_key(page["url"])) in nameless:
+            # 库中该页面有缺少名称的会员行，无法判定写入的方案是否就是它
+            entries.append(_rejection("membership", page["business_id"], page["url"], "membership_without_identity"))
             continue
         if manifest is not None and _visibility_for(manifest, page["url"]) is None:
             entries.append(_rejection("membership", page["business_id"], page["url"], "not_in_visibility_manifest"))
@@ -64,8 +77,13 @@ def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, sc
                                       source_review=review))
             continue
         name_for = _cache_name("membership", row, evidence, schema=schema, prompt=MEMBERSHIP_TASK)
-        payload = _cached(cache_dir, name_for, llm, lambda: llm_extract(
-            llm, schema, task=MEMBERSHIP_TASK, source_url=page["url"], markdown=evidence))
+        try:
+            payload = _cached(cache_dir, name_for, llm, lambda: _membership_payload(llm_extract(
+                llm, schema, task=MEMBERSHIP_TASK, source_url=page["url"], markdown=evidence)))
+        except (LLMAnswerIncomplete, ExtractionPayloadInvalid):
+            entries.append(_rejection("membership", page["business_id"], page["url"], "llm_payload_invalid",
+                                      source_review=review))
+            continue
         items = payload.get("memberships") or []
         if not items:
             entries.append(_rejection("membership", page["business_id"], page["url"], "no_memberships"))
@@ -78,7 +96,11 @@ def _plan_memberships(pages: list[dict[str, Any]], *, scrapes, existing, llm, sc
             offered_only_elsewhere([claim for plan in review["memberships"] for claim in plan["source_claims"]], city)
         for item in items:
             name = str(item.get("membership_name") or "").strip()
-            matches = [plan for plan in review["memberships"] if comparison_key(plan["name"]) == comparison_key(name)]
+            if (page["business_id"], key, name.casefold()) in conflicting:
+                entries.append(_rejection("membership", page["business_id"], page["url"],
+                                          "duplicate_membership_identity", membership_name=name))
+                continue
+            matches =[plan for plan in review["memberships"] if comparison_key(plan["name"]) == comparison_key(name)]
             if len(matches) > 1:
                 # 来源清单中同名计划不止一个，会员身份有歧义，进入复核
                 entries.append(_rejection("membership", page["business_id"], page["url"],

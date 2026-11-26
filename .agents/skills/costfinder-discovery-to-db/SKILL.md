@@ -10,7 +10,7 @@ description: 当需要把新商家、新发现的促销页、会员页从发现�
 ## 约束
 
 - 数据库读写全部经 Supabase MCP（`execute_sql`，项目 `kdlpkjzcnbkjcvwsvlwn`）。Python 不连库、不使用 `DB_URL`，直接写库路径会被 `utils/pipeline_run.py` 拒绝。
-- 写库命令两步：`plan` 自动写 read.sql 并用 Supabase CLI（`--linked`）执行得到同目录 `snapshot.json`，据此生成 plan.json（`--snapshot` 重放已有快照）→ `apply-sql --plan plan.json` 生成 apply.sql → 用 MCP 执行（单个 DO 块，失败整体回滚）。
+- 写库命令两步：`plan` 自动写 read.sql 并用 Supabase CLI（`--linked`）执行得到同目录 `snapshot.json`，据此生成 plan.json（`--snapshot` 重放已有快照）→ `apply-sql --plan plan.json` 生成 SQL → 用 MCP 执行。`extract-pages`、`extract-offers`、`link-services` 写出 `apply/*.sql`，每个来源页面（服务关联为每个商家）一个文件、一个事务，一个文件失败只回滚该页；其余命令生成单个 apply.sql（一个 DO 块，失败整体回滚）。
 - 不新增表和列；硬约束放在数据库触发器、函数、约束与索引中（`supabase/migrations/20261103043251_promotion_identity_guards.sql`）。
 - 未确认项直接进入 ego-lite 渲染核验，不向用户询问是否核验。
 - 抓取使用自托管 Firecrawl（`FIRECRAWL_SELF_HOSTED_API_URL`）。每个批次通过 `COSTFINDER_RAW_DIR` 隔离原始抓取文件。
@@ -33,7 +33,7 @@ description: 当需要把新商家、新发现的促销页、会员页从发现�
 `COSTFINDER_RAW_DIR=output/discovery_raw/<批次> python scripts/promo_pipeline.py crawl` 抓取决定为 add 的页面。
 
 ### 4. 促销与会员
-`extract-pages` 按两步执行（plan 需 `--raw-dir <批次>`，并自动完成可见性核验，清单写在同一运行目录）；检查计划中的 rejected 原因后再生成 apply.sql。代码强制：一页一行（hub 子页面并入 hub）、标题取页面 `<title>`、价目页无折扣证据不写、过期活动不写、同一句的 markdown 变体合并为一行。
+`extract-pages` 按两步执行（plan 需 `--raw-dir <批次>`，并自动完成可见性核验，清单写在同一运行目录）；检查计划中的 rejected 原因后再生成 `apply/*.sql`。代码强制：一页一行（hub 子页面并入 hub）、标题取页面 `<title>`、价目页无折扣证据不写、过期活动不写、同一句的 markdown 变体合并为一行。
 
 可见性清单由 `visibility-manifest` 生成：先不带清单运行 `extract-pages plan`，再 `visibility-manifest --plan <plan.json>`（分片、ego-lite 渲染与重新渲染、OCR 与清单生成在一个命令内完成），最后带 `--visibility-manifest <目录>/visibility_manifest.json` 重新 plan 与 apply-sql。清单格式：
 

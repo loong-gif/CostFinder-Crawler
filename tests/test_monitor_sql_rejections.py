@@ -1,0 +1,164 @@
+"""数据库拒绝过的监控写入：记录、按部署版本失效、失败计数，以及重新规划时不再原样提交。"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from monitor_price_writer_support import insert_plan, plan_for
+from scripts import run_monitor_price_sync as runner
+from utils.monitor_event_selection import select_events
+from utils.monitor_pending_sql import recorded_rejections, render_pending
+from utils.monitor_price_retry import RetryLimits
+from utils.monitor_price_store import atomic_json, read_json
+from utils.pending_sql import mark_applied, mark_rejected, read_header
+from utils.state_db import all_records
+
+URL = "https://clinic.example/specials"
+
+
+def database_error(message: str) -> str:
+    """pending-sql 保存的错误原文：Supabase MCP 的返回。"""
+    return json.dumps({"error": {"name": "HttpException", "message": "Failed to run sql query: ERROR:  " + message}})
+
+
+# 已有 offer 20 违反 CHECK；新建 offer（计划内 -1）的 item 被触发器拒绝；证据过期不属内容拒绝
+EXISTING_OFFER = database_error(
+    '23514: new row for relation "promo_offer_master" violates check constraint "chk_promo_has_discount"\n'
+    'CONTEXT:  SQL statement "update public.promo_offer_master set is_active = true where id = 20"\n'
+    "PL/pgSQL function inline_code_block line 212 at SQL statement\n")
+NEW_OFFER = database_error(
+    "23514: item_rejected:price_or_discount_words: offer 19780 item 15% off\n"
+    "CONTEXT:  PL/pgSQL function fn_guard_offer_item() line 10 at RAISE\n"
+    'SQL statement "insert into public.promo_offer_items (offer_item_id, item_name, service_id, delivered_units, '
+    "unit_price, offer_id) values (v_item_1, '15% off', NULL, NULL, NULL, v_offer_1)\"\n"
+    "PL/pgSQL function inline_code_block line 49 at SQL statement\n")
+EXPIRED = database_error("P0001: evidence_expired: captured 2026-11-24T00:00:00+00:00\n"
+                         "CONTEXT:  PL/pgSQL function inline_code_block line 3 at RAISE\n")
+
+
+@pytest.fixture(autouse=True)
+def deployed(tmp_path, monkeypatch):
+    path = tmp_path / "DEPLOYED_AT"
+    path.write_text("2026-11-26T00:00:00+00:00\n")
+    monkeypatch.setattr("utils.deployed_version.DEPLOYED_AT_PATH", path)
+    return path
+
+
+def ready_plan(build=plan_for):
+    return {**build(), "event_id": "evt1", "image_policy": {"version": 1, "depends_on_images": False},
+            "prepared_at": datetime.now(timezone.utc).isoformat()}
+
+
+def submitted(root, event_id="evt1", plan=None, created_at="1"):
+    """一个已生成待执行 SQL 的事件，返回 (事件路径, SQL 路径)。"""
+    plan = plan or ready_plan()
+    plan_path = root / "sync" / event_id / "plan.json"
+    atomic_json(plan_path, plan)
+    receipt = render_pending(plan, {}, root)
+    path = root / "events" / f"{event_id}.json"
+    atomic_json(path, {"event_id": event_id, "status": receipt["status"], "url": URL, "created_at": created_at,
+                       "plan_path": str(plan_path), "receipt": receipt})
+    return path, Path(receipt["sql_paths"][0])
+
+
+def select(root):
+    return select_events(root, RetryLimits(root), retryable_only=False, configured_urls=None, probes=set())[1]
+
+
+def failures(root):
+    return RetryLimits(root).get("processing", URL).get("consecutive_failures", 0)
+
+
+def test_content_rejection_is_recorded_and_the_event_is_replanned(tmp_path):
+    path, sql = submitted(tmp_path)
+    digest = read_header(sql)[1].removeprefix("plan sha256 ")
+    mark_rejected(sql, EXISTING_OFFER)
+    assert select(tmp_path) == [path]
+    event = read_json(path)
+    assert event["status"] == "retryable" and event["retry_reason"] == "pending_sql_rejected"
+    assert event["db_rejected"] is True and "receipt" not in event
+    assert recorded_rejections(tmp_path, URL) == [
+        {"deployed_at": "2026-11-26T00:00:00+00:00", "business_id": 7, "sql_sha256": digest,
+         "guard": "chk_promo_has_discount", "scope": "offer", "offer_key": "facial 100", "offer_id": 20}]
+    assert failures(tmp_path) == 1
+    # 同一条拒绝只结算一次
+    select(tmp_path)
+    assert failures(tmp_path) == 1 and len(all_records(tmp_path, "pending_sql_rejection")) == 1
+
+
+def test_rejections_accumulate_and_expire_with_a_new_deployment(tmp_path, deployed):
+    _, first = submitted(tmp_path)
+    mark_rejected(first, EXISTING_OFFER)
+    select(tmp_path)
+    _, second = submitted(tmp_path, "evt2", ready_plan(insert_plan), created_at="2")
+    mark_rejected(second, NEW_OFFER)
+    select(tmp_path)
+    entries = recorded_rejections(tmp_path, URL)
+    assert [(entry["offer_key"], entry["offer_id"]) for entry in entries] == [("facial 100", 20), ("facial 50", None)]
+    deployed.write_text("2026-11-27T00:00:00+00:00\n")
+    assert recorded_rejections(tmp_path, URL) == []
+    assert render_pending(ready_plan(), {}, tmp_path)["status"] == "pending_sql"
+
+
+def test_records_survive_when_the_rejected_event_is_superseded(tmp_path):
+    path, sql = submitted(tmp_path)
+    event = read_json(path)
+    atomic_json(path, {**event, "status": "retryable"})
+    atomic_json(tmp_path / "events/evt2.json", {"event_id": "evt2", "status": "pending", "url": URL, "created_at": "2"})
+    # 文件仍在队列时旧事件被取代，拒绝发生在其后
+    select(tmp_path)
+    assert read_json(path)["status"] == "superseded"
+    mark_rejected(sql, EXISTING_OFFER)
+    select(tmp_path)
+    assert read_json(path)["status"] == "superseded" and "receipt" not in read_json(path)
+    assert [entry["offer_id"] for entry in recorded_rejections(tmp_path, URL)] == [20]
+    assert failures(tmp_path) == 0
+
+
+def test_expired_evidence_is_replanned_without_a_record(tmp_path):
+    path, sql = submitted(tmp_path)
+    mark_rejected(sql, EXPIRED)
+    select(tmp_path)
+    event = read_json(path)
+    assert event["status"] == "retryable" and event["retry_reason"] == "pending_sql_missing"
+    assert recorded_rejections(tmp_path, URL) == [] and failures(tmp_path) == 0
+
+
+def test_resubmitting_the_same_body_is_blocked_and_failures_accumulate_to_the_pause(tmp_path, monkeypatch):
+    path = tmp_path / "events/evt1.json"
+    plan_path = tmp_path / "sync/evt1/plan.json"
+    atomic_json(path, {"event_id": "evt1", "status": "pending", "url": URL, "created_at": "1",
+                       "plan_path": str(plan_path)})
+
+    def prepare(*args):
+        plan = ready_plan()
+        atomic_json(plan_path, plan)
+        return plan
+
+    monkeypatch.setattr(runner, "prepare_event", prepare)
+    [row] = runner.process_events(tmp_path, {})["sources"]
+    mark_rejected(Path(row["sql_paths"][0]), EXISTING_OFFER)
+    [row] = runner.process_events(tmp_path, {})["sources"]
+    assert row["category"] == "rejected_plan_repeated" and failures(tmp_path) == 2
+    runner.process_events(tmp_path, {})
+    assert failures(tmp_path) == 3 and RetryLimits(tmp_path).paused("processing", URL)
+    assert read_json(path)["retry_reason"] == "rejected_plan_repeated"
+    assert all_records(tmp_path, "dispatch_request") == []
+
+
+def test_failures_are_cleared_only_after_the_replacement_sql_is_applied(tmp_path, monkeypatch, deployed):
+    path, sql = submitted(tmp_path)
+    mark_rejected(sql, EXISTING_OFFER)
+    select(tmp_path)
+    # 部署新版本后重新生成：生成 SQL 不清零，执行成功才清零
+    deployed.write_text("2026-11-27T00:00:00+00:00\n")
+    monkeypatch.setattr(runner, "prepare_event", lambda *a: ready_plan())
+    [row] = runner.process_events(tmp_path, {})["sources"]
+    assert row["status"] == "pending_sql" and failures(tmp_path) == 1
+    mark_applied(Path(row["sql_paths"][0]))
+    assert select(tmp_path) == []
+    event = read_json(path)
+    assert event["status"] == "completed" and "db_rejected" not in event and failures(tmp_path) == 0

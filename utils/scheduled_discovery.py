@@ -6,29 +6,27 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, time, timezone
 from pathlib import Path
-from typing import Callable
 
+from utils import failure_report
 from utils.crawl_schedule_state import load_state, save_state
+from utils.discovery_failures import paused, record
+from utils.discovery_parallel import run_parallel
 from utils.discovery_scrapes import scrapes_dir
+from utils.discovery_sql import NEXT, ids_args, prepare_sql, settle_sql
 from utils.monitor_price_store import atomic_json, read_json
-from utils.offer_stage import snapshot_tables as offer_tables
 from utils.page_discovery_run import finished
-from utils.page_extraction_snapshot import load_decision_pages, snapshot_tables_for_pages
-from utils.pipeline_db import fresh_snapshot
 from utils.pipeline_run import PROJECT_ROOT
 from utils.promo_value_review import different_page_cities
 from utils.run_deadline import TIMEOUT_EXIT, fits, item_limit, run_group
 from utils.scheduled_discovery_registration import run_registration
-from utils.service_linking import snapshot_tables as service_tables
 
 ROOT = PROJECT_ROOT / "state" / "scheduled_discovery"
 PENDING = PROJECT_ROOT / "state" / "pending_sql"
 COMMAND = PROJECT_ROOT / "scripts" / "promo_pipeline.py"
-NEXT = {"pages": "offers", "offers": "link", "link": "activate", "activate": "finish"}
 MAX_CITIES_PER_DAY = 5
 # 一个批次一次推进的上限；正常整轮运行最长 54 分钟且包含多个批次
 BATCH_LIMIT_SECONDS = 40 * 60
@@ -40,15 +38,6 @@ REGISTRATION_CLAIM = "registration"
 EXTRACTION_COMMANDS = frozenset({"extract-pages", "extract-offers"})
 EXTRACTION_LLM_ENV = {"LLM_BACKEND": "cpa", "LLM_MODEL": "claude-sonnet-5-5"}
 BATCH_KILL_GRACE_SECONDS = 60
-
-
-def pending_status(directory: Path, name: str) -> str:
-    paths = {key: directory / folder / name for key, folder in (("applied", "applied"), ("rejected", "rejected"))}
-    paths["waiting"] = directory / name
-    found = [key for key, path in paths.items() if path.is_file()]
-    if len(found) > 1:
-        raise RuntimeError(f"duplicate pending SQL state: {name}: {found}")
-    return found[0] if found else "missing"
 
 
 def save(batch: Path, state: dict) -> None:
@@ -66,11 +55,10 @@ def command(*args: str, raw: Path | None = None) -> None:
         env["COSTFINDER_RAW_DIR"] = str(raw)
     if args[0] in EXTRACTION_COMMANDS:
         env.update(EXTRACTION_LLM_ENV)
+    if failure_report.ENV in env:
+        # 清空上一个子命令留下的报告：批次失败时文件里只有最后一个子命令与批次进程的异常
+        Path(env[failure_report.ENV]).write_text("")
     subprocess.run([sys.executable, str(COMMAND), *map(str, args)], cwd=PROJECT_ROOT, env=env, check=True)
-
-
-def ids_args(ids: list[int]) -> list[str]:
-    return [value for business_id in ids for value in ("--business-id", str(business_id))]
 
 
 def next_raw_directory(batch: Path, state: dict) -> Path:
@@ -79,70 +67,6 @@ def next_raw_directory(batch: Path, state: dict) -> Path:
     state["raw_dir"] = str(directory)
     save(batch, state)
     return directory
-
-
-def prepare_sql(batch: Path, state: dict) -> None:
-    stage = state["stage"]
-    ids = state["business_ids"]
-    attempt = state.get("attempt", 0)
-    cycle = state.get("cycle", 0)
-    work = batch / "plans" / str(cycle) / stage / str(attempt)
-    work.mkdir(parents=True, exist_ok=True)
-    decisions = batch / "pages" / "decisions.json"
-    if stage == "pages":
-        pages = load_decision_pages(json.loads(decisions.read_text()), business_ids=set(ids))
-        tables = snapshot_tables_for_pages(pages)
-        arguments = ["extract-pages", "plan", "--decisions", str(decisions), "--raw-dir", state["raw_dir"]]
-    elif stage in ("offers", "activate"):
-        tables = offer_tables(business_ids=ids)
-        arguments = ["extract-offers", "plan", "--state-dir", str(batch)]
-    else:
-        tables = service_tables(ids)
-        arguments = ["link-services", "plan", "--state-dir", str(batch)]
-    snapshot = fresh_snapshot(work, tables)
-    command(*arguments, *ids_args(ids), "--snapshot", str(snapshot))
-    plan = work / "plan.json"
-    command(arguments[0], "apply-sql", "--plan", str(plan))
-    name = f"{batch.name}_{stage}_{cycle}_{attempt}.sql"
-    state.update(stage=f"{stage}_wait", pending=name, sql=str(work / "apply.sql"))
-    if stage == "pages":
-        state["page_plan"] = str(plan)
-    save(batch, state)
-
-
-def queue_sql(directory: Path, state: dict) -> None:
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / state["pending"]
-    temporary = target.with_suffix(".new")
-    shutil.copyfile(state["sql"], temporary)
-    temporary.replace(target)
-    for folder in ("applied", "rejected"):
-        completed = directory / folder / target.name
-        if completed.exists():
-            if completed.read_bytes() != target.read_bytes():
-                raise RuntimeError(f"conflicting pending SQL: {target.name}")
-            target.unlink()
-
-
-def settle_sql(batch: Path, state: dict, directory: Path) -> bool:
-    phase = state["stage"].removesuffix("_wait")
-    status = pending_status(directory, state["pending"])
-    if status == "missing":
-        queue_sql(directory, state)
-        return False
-    if status == "waiting":
-        return False
-    if status == "rejected":
-        error = directory / "rejected" / (state["pending"] + ".error.txt")
-        if phase == "pages" and "evidence_expired" in error.read_text(encoding="utf-8"):
-            # 页面抓取已超过证据时长：重新抓取后再规划，沿用旧抓取结果只会再次过期
-            state.update(stage="crawl", attempt=state["attempt"] + 1)
-        else:
-            state.update(stage=phase, attempt=state["attempt"] + 1)
-    else:
-        state.update(stage=NEXT[phase], attempt=0)
-    save(batch, state)
-    return True
 
 
 # 批次一轮结束后按顺序检查：还有未完成的发现、抓取失败的页面时重新发现，待核验的页面重新渲染，抽取时缺抓取结果的页面重新抓取
@@ -221,7 +145,7 @@ def run_batch(batch: Path) -> str:
             state["stage"] = {"review": "render", "render": "crawl", "crawl": "pages"}[stage]
             save(batch, state)
         elif stage in NEXT:
-            prepare_sql(batch, state)
+            prepare_sql(batch, state, command)
         elif stage.endswith("_wait"):
             if not settle_sql(batch, state, PENDING):
                 return "waiting"
@@ -305,8 +229,10 @@ def batch_sql(batch: Path, directory: Path = PENDING) -> list[dict]:
 
 
 def batch_status(batch: Path, directory: Path = PENDING) -> dict:
-    stage = load(batch)["stage"]
-    status = {"batch": batch.name, "stage": stage, "sql": batch_sql(batch, directory)}
+    state = load(batch)
+    status = {"batch": batch.name, "stage": state["stage"], "sql": batch_sql(batch, directory)}
+    if "failure" in state:
+        status.update(failure=state["failure"], paused=paused(state, datetime.now(timezone.utc)))
     report = batch / "topic" / "report.json"
     if report.exists():
         summary = json.loads(report.read_text())
@@ -320,13 +246,19 @@ def stage_of(batch: Path) -> str:
 
 def run_isolated(batch: Path) -> int:
     """批次在独立进程组中推进：报错只终止这个批次的进程（完整报错写入日志），其余批次照常推进。
-    超过 BATCH_LIMIT_SECONDS 即结束整组（含批次派生的子进程）并记为失败，阶段已写在 state.json，下次从该阶段继续。"""
+    超过 BATCH_LIMIT_SECONDS 即结束整组（含批次派生的子进程）并记为失败，阶段已写在 state.json，下次从该阶段继续。
+    批次进程与子命令把异常写入本次的报告文件，结束后据此更新批次的失败记录（utils/discovery_failures）。"""
+    handle, name = tempfile.mkstemp(prefix=".failure_", suffix=".jsonl", dir=batch)
+    os.close(handle)
+    report = Path(name)
     code, timed_out = run_group([sys.executable, str(COMMAND), "scheduled-discovery", "batch", str(batch)],
                                 item_limit(BATCH_LIMIT_SECONDS), BATCH_KILL_GRACE_SECONDS, cwd=PROJECT_ROOT,
-                                line_prefix=f"[{batch.name}] ")
+                                env={**os.environ, failure_report.ENV: str(report)}, line_prefix=f"[{batch.name}] ")
     if timed_out:
         print(json.dumps({"phase": "batch_timeout", "batch": batch.name}), flush=True)
-        return code or TIMEOUT_EXIT
+        code = code or TIMEOUT_EXIT
+    record(batch, failure_report.read(report), code, timed_out)
+    report.unlink()
     return code
 
 
@@ -340,11 +272,20 @@ def run() -> None:
             print("scheduled_discovery_already_running", flush=True)
             return
         batches = sorted(path for path in ROOT.iterdir() if path.is_dir())
-        active = [batch for batch in batches if stage_of(batch) not in ("done", "idle")]
-        # 登记阶段的批次还没完成（SQL 未执行或登记报错）时不开始新城市：同时登记会让两份 SQL 的快照互相过期
-        if (not any(stage_of(batch) == "registration" for batch in active)
-                and city_check_due(batches, datetime.now().astimezone())):
-            batch = ROOT / batch_name(datetime.now(timezone.utc))
+        unfinished = [batch for batch in batches if stage_of(batch) not in ("done", "idle")]
+        now = datetime.now(timezone.utc)
+        held = [batch for batch in unfinished if paused(load(batch) or {}, now)]
+        active = [batch for batch in unfinished if batch not in held]
+        if held:
+            print(json.dumps({"phase": "discovery_batches_paused", "batches": [batch.name for batch in held]}),
+                  flush=True)
+        # 登记阶段的批次还没完成（SQL 未执行或登记报错）时不开始新城市：同时登记会让两份 SQL 的快照互相过期。
+        # 暂停的主题批次与区域批次不阻止新城市；暂停的城市批次阻止：它的城市仍然到期，新批次选中的还是这个城市
+        registering = any(stage_of(batch) == "registration"
+                          and (batch not in held or not _commanded(load_state("registration", batch)))
+                          for batch in unfinished)
+        if not registering and city_check_due(batches, datetime.now().astimezone()):
+            batch = ROOT / batch_name(now)
             batch.mkdir()
             active.append(batch)
         failed, not_started = run_parallel(active, claims, run_isolated, MAX_PARALLEL_BATCHES,
@@ -352,7 +293,8 @@ def run() -> None:
         if not_started:
             print(json.dumps({"phase": "discovery_budget_exhausted", "remaining_batches": not_started}), flush=True)
         if failed:
-            raise SystemExit(f"failed batches: {failed}")
+            # 批次失败记在各自的 state.json，调度器本身完整运行即以 0 退出
+            print(json.dumps({"phase": "discovery_batches_failed", "batches": failed}), flush=True)
 
 
 def claims(batch: Path) -> frozenset[str]:
@@ -362,30 +304,3 @@ def claims(batch: Path) -> frozenset[str]:
     if state["stage"] == "registration":
         return frozenset({REGISTRATION_CLAIM})
     return frozenset(f"business:{business_id}" for business_id in state.get("business_ids", []))
-
-
-def run_parallel(batches: list[Path], claims_of: Callable[[Path], frozenset[str]], run_one: Callable[[Path], int],
-                 max_parallel: int, can_start: Callable[[], bool]) -> tuple[list[str], list[str]]:
-    """按顺序推进批次，最多 max_parallel 个同时进行；与进行中的批次改动对象有交集的批次等它们结束再开始。
-    can_start 为假时不再开始新的批次。返回 (失败的批次, 没有开始的批次)。"""
-    queue, failed, running = list(batches), [], {}
-    with ThreadPoolExecutor(max_workers=max_parallel) as pool:
-        while queue or running:
-            held = frozenset().union(*(claimed for _, claimed in running.values()))
-            for batch in list(queue):
-                if len(running) >= max_parallel or not can_start():
-                    break
-                claimed = claims_of(batch)
-                if claimed & held:
-                    continue
-                queue.remove(batch)
-                running[pool.submit(run_one, batch)] = (batch, claimed)
-                held |= claimed
-            if not running:
-                break
-            finished, _ = wait(running, return_when=FIRST_COMPLETED)
-            for future in finished:
-                batch, _ = running.pop(future)
-                if future.result():
-                    failed.append(batch.name)
-    return failed, [batch.name for batch in queue]

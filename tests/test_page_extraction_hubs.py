@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import pytest
+
 from page_extraction_support import (
     BOTOX,
     BOTOX_PAGE,
     HUB,
+    FailingLLM,
     entry_for,
     hub_state,
     page,
@@ -13,7 +16,31 @@ from page_extraction_support import (
     promo_review,
     scrape,
 )
+from utils.llm_http_clients import LLMAnswerIncomplete, LLMAnswerNotJson
 from utils.page_title import TitleUnavailable
+
+
+@pytest.mark.parametrize("answer", [
+    # 回答缺少结构要求的字段
+    {"explanation": "x", "promotions": [{"promotion_title": "Filler Friday"}]},
+    LLMAnswerIncomplete("llm_answer_incomplete: finish_reason=MAX_TOKENS"),
+    LLMAnswerNotJson("llm_answer_not_json: 'Filler'"),
+])
+def test_invalid_answer_rejects_only_its_page_and_keeps_its_stored_hub_card(tmp_path, answer):
+    botox, filler = f"{HUB}/botox", f"{HUB}/filler"
+    card = "Filler Friday\nSave $100 on filler."
+    llm = promo_llm({botox: BOTOX_PAGE,
+                     filler: ([], promo_review(("Filler Friday", ["Save $100 on filler."])))})
+    if isinstance(answer, dict):
+        llm.payloads[filler] = answer
+    else:
+        llm = FailingLLM(llm, filler, answer)
+    scrapes = [scrape(botox, BOTOX, "Botox"), scrape(filler, card, "Filler"),
+               scrape(HUB, "links", "Specials | Glow Clinic")]
+    plan = plan_for([page(botox), page(filler)], scrapes, llm, tmp_path, state=hub_state(card))
+    assert entry_for(plan, source_url=filler)["reason"] == "llm_payload_invalid"
+    row = entry_for(plan, kind="promotion", action="update")
+    assert row["content"] == [card, BOTOX] and row["source_pages"] == [botox]
 
 
 def test_hub_children_merge_into_hub_row_with_hub_page_title(tmp_path):

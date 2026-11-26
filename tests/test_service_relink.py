@@ -101,7 +101,7 @@ def test_quality_relink_items_are_redecided_by_link_services(tmp_path, monkeypat
 def test_relink_apply_sql_checks_the_current_mapping(tmp_path, monkeypatch):
     g = graph()
     plan, _, _ = run_link_services_plan(tmp_path, monkeypatch, g, audit_snapshot(g, at=AT))
-    text = render_apply(plan)
+    (text,) = render_apply(plan).values()
     link = next(line for line in text.splitlines() if "set service_id = v_ref" in line)
     assert "i.service_id is not distinct from r.current_id" in link
     assert '[[102, "14", 13]]' in text

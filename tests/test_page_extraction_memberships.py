@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import pytest
+import requests
+
 from page_extraction_support import (
     BUSINESS,
     EMPTY_STATE,
     UPDATED_AT,
+    FailingLLM,
     FakeLLM,
+    apply_text,
     entry_for,
     membership_item,
     membership_llm,
@@ -163,14 +168,13 @@ def _stored_membership_plan(tmp_path, stored_status):
 
 
 def test_stored_benefits_not_visible_in_the_render_are_cleared(tmp_path):
-    from utils.page_extraction import render_apply
     from utils.visibility_manifest import build_shard
 
     plan, manifest = _stored_membership_plan(tmp_path, "not_visible")
     row = entry_for(plan, kind="membership")
     assert (row["action"], row["benefits"], row["clear_benefits"]) == ("update", None, True)
     assert row["benefits_reason"] == "membership_benefits_unverified"
-    text = render_apply(plan, manifest)
+    text = apply_text(plan, manifest)
     assert "benefits = excluded.benefits" in text and "coalesce(excluded.benefits" not in text
     # 库中已有的权益进入可见性分片，由渲染核验
     lines = [c["line"] for item in build_shard(plan, "run")["items"] for c in item["claims"]]
@@ -189,3 +193,24 @@ def test_membership_fee_not_supported_is_rejected(tmp_path):
     plan = plan_for([page(url, "membership")], [scrape(url, "Glow Club\nno prices here", "Members")],
                     membership_llm(url, [membership_item("Glow Club", 99)], review), tmp_path)
     assert entry_for(plan, action="rejected")["reason"] == "membership_fee_not_supported_by_named_evidence"
+
+
+def test_invalid_membership_answer_rejects_only_its_page_and_is_not_cached(tmp_path):
+    good, bad = "https://glow.example/membership", "https://glow.example/club"
+    review = membership_review(("Glow Club", []))
+    llm = FakeLLM({good: {"explanation": "x", "memberships": [membership_item("Glow Club", 99)]},
+                   bad: {"explanation": "x"}}, {good: review, bad: review})
+    scrapes = [scrape(url, "Glow Club $99 per month\n", "Members") for url in (good, bad)]
+    plan = plan_for([page(good, "membership"), page(bad, "membership")], scrapes, llm, tmp_path)
+    assert entry_for(plan, source_url=bad)["reason"] == "llm_payload_invalid"
+    assert entry_for(plan, source_url=good)["action"] == "insert"
+    assert len(list((tmp_path / "cache").glob("membership-*.json"))) == 1
+
+
+@pytest.mark.parametrize("error", [requests.exceptions.ReadTimeout("read timed out"),
+                                   requests.exceptions.ConnectionError("connection refused")])
+def test_service_failure_during_membership_extraction_fails_the_command(tmp_path, error):
+    url = "https://glow.example/membership"
+    llm = FailingLLM(membership_llm(url, [], membership_review(("Glow Club", []))), url, error)
+    with pytest.raises(type(error)):
+        plan_for([page(url, "membership")], [scrape(url, "Glow Club $99 per month\n", "Members")], llm, tmp_path)

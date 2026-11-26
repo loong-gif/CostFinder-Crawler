@@ -199,30 +199,37 @@ def _iso_or_none(value: Any) -> str | None:
     return None if value is None else value.isoformat()
 
 
+def source_entry(table: str, row: dict[str, Any], existing_offers: list[dict[str, Any]],
+                 existing_items: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
+    """一个来源的计划条目：记录计划时的状态，offers 与 rejected 为空。"""
+    spec = SOURCE_SPEC[table]
+    return {"table": table, "id": row[spec["id"]], "business_id": row["business_id"],
+            "source_url": row["source_url"], "content_hash": content_hash(table, row),
+            "source_updated_at": _iso_or_none(row["updated_at"]),
+            "existing_state": {str(o["id"]): _iso_or_none(o["updated_at"]) for o in existing_offers},
+            "existing_item_ids": {str(o["id"]): sorted(i["offer_item_id"] for i in existing_items.get(o["id"], []))
+                                  for o in existing_offers},
+            "rejected": [], "offers": []}
+
+
 def plan_source(table: str, row: dict[str, Any], payload: dict[str, Any] | None, evidence: str,
                 existing_offers: list[dict[str, Any]], existing_items: dict[int, list[dict[str, Any]]],
                 valid_service_ids: set[int]) -> dict[str, Any]:
-    spec = SOURCE_SPEC[table]
-    result = {"table": table, "id": row[spec["id"]], "business_id": row["business_id"],
-              "source_url": row["source_url"], "content_hash": content_hash(table, row),
-              "source_updated_at": _iso_or_none(row["updated_at"]),
-              "existing_state": {str(o["id"]): _iso_or_none(o["updated_at"]) for o in existing_offers},
-              "existing_item_ids": {str(o["id"]): sorted(i["offer_item_id"] for i in existing_items.get(o["id"], []))
-                                    for o in existing_offers},
-              "rejected": [], "offers": []}
+    result = source_entry(table, row, existing_offers, existing_items)
     # 内容为空（payload 为 None）或抽取为空时同样按 plan_offers 的规则处理：原文仍在内容中的旧 offer 保留，其余停用
     candidates, rejected = candidates_from_payload(payload, table, row, evidence) if payload is not None else ([], [])
     actions, kept = plan_offers(candidates, existing_offers, existing_items, valid_service_ids, evidence)
-    # 批次门禁 G 在执行时整份 SQL 回滚：写入前按同一规则检查，不满足时只拒绝这个页面，已有 offer 保持原样
+    # 批次门禁 G 在执行时整份 SQL 回滚：写入前按同一规则检查，只去掉违反的 offer 动作；
+    # 页面有违反时本次的停用动作一并去掉，其余写入保留
+    violating = [(a, units) for a in actions if a["action"] in ("insert", "update", "unchanged")
+                 if (units := units_not_delivered(a["master"], a["items"]))]
+    if violating:
+        dropped = [a for a, _ in violating]
+        actions = [a for a in actions if a["action"] != "deactivate" and a not in dropped]
     violations = [{"reason": "G_units_in_text_not_delivered", "offer_raw_text": a["master"]["offer_raw_text"],
-                   "units": sorted(units)}
-                  for a in actions if a["action"] in ("insert", "update", "unchanged")
-                  if (units := units_not_delivered(a["master"], a["items"]))]
-    if violations:
-        actions, kept = [], []
-        rejected = rejected + violations
+                   "units": sorted(units)} for a, units in violating]
     result["offers"] = actions
-    result["rejected"] = rejected + kept
+    result["rejected"] = rejected + violations + kept
     return result
 
 

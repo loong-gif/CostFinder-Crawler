@@ -12,6 +12,7 @@ from utils.db_write_rules import offer_text_problem, stored_item_name_problem
 from utils.decision_questions import (
     MEMBER_BENEFITS, answers, new_customer_question, offer_kind, requires_new_customer, terms_paragraphs)
 from utils.extraction_persist_pricing import build_master_from_offer, route_offer
+from utils.llm_http_clients import ExtractionPayloadInvalid
 from utils.llm_quota_fallback import ANSWER_CACHE_VERSION, answering_model
 from utils.offer_conditions import card_condition_questions, card_conditions, section_context
 from utils.offer_evidence_validator import validate_offer_evidence
@@ -49,8 +50,9 @@ def extract_source(client: Any, schema: dict[str, Any], table: str, row: dict[st
     if path.exists():
         return json.loads(path.read_text())
     payload = client.create_json_response(messages, json_schema=schema)
-    if not isinstance(payload, dict) or not isinstance(payload.get("offers"), list):
-        raise RuntimeError(f"llm_payload_invalid:{table}:{row[SOURCE_SPEC[table]['id']]}")
+    if (not isinstance(payload, dict) or not isinstance(payload.get("offers"), list)
+            or not all(isinstance(offer, dict) for offer in payload["offers"])):
+        raise ExtractionPayloadInvalid(f"llm_payload_invalid:{table}:{row[SOURCE_SPEC[table]['id']]}")
     cache_dir.mkdir(parents=True, exist_ok=True)
     # 存在实际回答的模型名下：主模型额度用尽时由备用模型回答，额度恢复后主模型重新抽取
     path_for(answering_model(client)).write_text(json.dumps(payload, ensure_ascii=False, indent=2))

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 from typing import Any, Mapping
 
 from utils.offer_stage_spec import MASTER_COLUMNS, PROMOTIONS, SOURCE_SPEC
-from utils.pipeline_db import do_block, expect_updated_at, literal, plan_digest, raise_exception
+from utils.pipeline_db import body_digest, do_block, expect_updated_at, literal, raise_exception, write_text
 from utils.promo_offer_items_db import BLANKET_CHECK_SQL
 from utils.sql_checks import raise_if as _raise_if
 
@@ -188,11 +190,27 @@ def _branch_source_statements(sources: list[Mapping[str, Any]]) -> list[str]:
     return statements
 
 
-def render_apply(plan: Mapping[str, Any]) -> str:
-    """有 offer 动作的源渲染为单个 DO 块：逐源核对未变化、先停用再写入、写后核对激活状态（is_offer_extracted 由数据库触发器维护），
-    块末对本批 offer 执行 blanket 检查；任一不符即 raise exception 整体回滚。没有 offer 动作的源无需写入。
-    连锁分店内容相同的全新来源合并为一个循环写入。"""
-    ready = [s for s in plan["sources"] if s["offers"]]
+def render_apply(plan: Mapping[str, Any]) -> dict[str, str]:
+    """有 offer 动作的源按来源 source_url 分组，返回 {source_url: sql}，每个 DO 块是独立事务。没有 offer 动作的源无需写入。"""
+    pages: dict[str, list[Mapping[str, Any]]] = {}
+    for source in plan["sources"]:
+        if source["offers"]:
+            pages.setdefault(source["source_url"], []).append(source)
+    return {url: _page_block(sources) for url, sources in pages.items()}
+
+
+def write_apply_files(plan_dir: Path, files: Mapping[Any, str]) -> list[Path]:
+    """每组写一个文件 <plan 目录>/apply/<分组键 sha256 前 16 位>.sql；目录中只保留本次渲染的 SQL。"""
+    directory = plan_dir / "apply"
+    for stale in directory.glob("*.sql"):
+        stale.unlink()
+    return [write_text(directory / f"{hashlib.sha256(str(key).encode()).hexdigest()[:16]}.sql", text)
+            for key, text in files.items()]
+
+
+def _page_block(ready: list[Mapping[str, Any]]) -> str:
+    """一个页面的来源渲染为单个 DO 块：逐源核对未变化、先停用再写入、写后核对激活状态（is_offer_extracted 由数据库触发器维护），
+    块末对本页 offer 执行 blanket 检查；任一不符即 raise exception 整体回滚。连锁分店内容相同的全新来源合并为一个循环写入。"""
     groups: dict[str, list[Mapping[str, Any]]] = {}
     for source in ready:
         key = _branch_key(source)
@@ -209,7 +227,7 @@ def render_apply(plan: Mapping[str, Any]) -> str:
     statements.append("select json_agg(t)::text into v_violations from ("
                       + BLANKET_CHECK_SQL.strip() + "\n  and m.id = any(v_touched)) t;")
     statements.append("if v_violations is not null then raise exception 'blanket_check_failed: %', v_violations; end if;")
-    header = (f"extract-offers apply\nplan sha256 {plan_digest(plan)}\nsources {len(ready)} of {len(plan['sources'])}")
-    return do_block(statements, declare=["v_offer bigint", "v_new bigint[]", "v_touched bigint[] := '{}'::bigint[]",
-                                         "v_violations text", "v_row jsonb", "v_source bigint", "v_business bigint"],
-                    header=header)
+    declare = ["v_offer bigint", "v_new bigint[]", "v_touched bigint[] := '{}'::bigint[]",
+               "v_violations text", "v_row jsonb", "v_source bigint", "v_business bigint"]
+    header = f"extract-offers apply\nplan sha256 {body_digest(statements, declare)}\nsources {len(ready)}"
+    return do_block(statements, declare=declare, header=header)
