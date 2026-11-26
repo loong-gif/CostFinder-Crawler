@@ -97,9 +97,10 @@ def test_main_restarts_the_dashboard_after_registering_tasks(monkeypatch, capsys
     calls = []
     monkeypatch.setattr("sys.argv", ["deploy"])
     monkeypatch.setattr(deploy, "require_deployable_commit", lambda root: "0" * 40)
+    monkeypatch.setattr(deploy, "require_no_rollback", lambda root, host, commit: calls.append("rollback_check"))
     monkeypatch.setattr(deploy, "deploy", lambda *args: calls.append("deploy"))
     monkeypatch.setattr(deploy, "ensure_host_tasks", lambda host: calls.append("tasks") or {})
     monkeypatch.setattr(deploy, "restart_qa_dashboard", lambda host: calls.append("restart") or "Running")
     deploy.main()
-    assert calls == ["deploy", "tasks", "restart"]
+    assert calls == ["rollback_check", "deploy", "tasks", "restart"]
     assert '{"qa_dashboard_restart": "Running"}' in capsys.readouterr().out

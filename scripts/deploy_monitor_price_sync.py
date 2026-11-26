@@ -147,6 +147,23 @@ def require_deployable_commit(root: Path) -> str:
     return head.stdout.strip()
 
 
+def require_no_rollback(root: Path, host: str, commit: str) -> None:
+    """主机上已部署的提交必须包含在本次部署的提交里。
+    GATE-REASON: 2026-11-26 一个会话的工作副本停在自己较早的提交上，另一个会话随后在 main 上追加提交并部署；
+    较早的提交仍是 main 的祖先，HEAD 包含在 main 中的检查照样通过，部署把主机代码退回旧版本，删除了新增的模块，
+    正在运行的定时发现随即失败。只有比对主机记录的 DEPLOYED_COMMIT 才能发现这种回退。"""
+    deployed = remote_python(
+        f"from pathlib import Path\npath = Path({BASE!r}) / 'DEPLOYED_COMMIT'\n"
+        "print(path.read_text().strip() if path.exists() else '')", host=host).strip()
+    if not deployed:
+        return
+    check = subprocess.run(["git", "merge-base", "--is-ancestor", deployed, commit], cwd=root,
+                           capture_output=True, text=True)
+    if check.returncode != 0:
+        raise SystemExit(f"主机已部署 {deployed}，它不包含在本次要部署的 {commit} 里（或本地没有这个提交）："
+                         "先把工作副本移到包含它的最新 main 上再部署")
+
+
 def code_files() -> list[Path]:
     files = (list((ROOT / "utils").glob("*.py")) + list((ROOT / "schema").glob("*.json"))
              + list((ROOT / "config").glob("*.py")) + list((ROOT / "templates" / "qa_dashboard").glob("*.html"))
@@ -262,6 +279,7 @@ def main():
         deploy_discovery_components(args.host, args.discovery_components)
         return
     commit = require_deployable_commit(ROOT)
+    require_no_rollback(ROOT, args.host, commit)
     deploy(args.host,args.include_credentials,commit)
     print(json.dumps(ensure_host_tasks(args.host)))
     print(json.dumps({"qa_dashboard_restart": restart_qa_dashboard(args.host)}))

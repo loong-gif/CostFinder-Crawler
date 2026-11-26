@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.deploy_monitor_price_sync import require_deployable_commit
+from scripts import deploy_monitor_price_sync
+from scripts.deploy_monitor_price_sync import require_deployable_commit, require_no_rollback
 
 
 def git(root: Path, *args: str) -> str:
@@ -31,6 +32,20 @@ def test_uncommitted_change_blocks_deploy(repo: Path):
     (repo / "a.py").write_text("x = 2\n")
     with pytest.raises(SystemExit, match="a.py"):
         require_deployable_commit(repo)
+
+
+def test_deploying_an_older_main_commit_than_the_host_has_is_refused(repo: Path, monkeypatch):
+    # 两个会话：一个停在较早的提交上，另一个已在 main 上追加提交并部署
+    older = git(repo, "rev-parse", "HEAD")
+    (repo / "a.py").write_text("x = 4\n")
+    git(repo, "commit", "-q", "-am", "newer")
+    newer = git(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(deploy_monitor_price_sync, "remote_python", lambda code, host: newer + "\n")
+    with pytest.raises(SystemExit, match="不包含在本次要部署"):
+        require_no_rollback(repo, "firecrawl", older)
+    require_no_rollback(repo, "firecrawl", newer)
+    monkeypatch.setattr(deploy_monitor_price_sync, "remote_python", lambda code, host: older + "\n")
+    require_no_rollback(repo, "firecrawl", newer)
 
 
 def test_commit_outside_main_blocks_deploy(repo: Path):
