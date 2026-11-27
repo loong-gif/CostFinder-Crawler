@@ -14,11 +14,14 @@ from utils.offer_scope_filter import short_item_label
 from utils.offer_evidence_validator import (
     stated_paid_and_delivered, validate_offer_evidence,
 )
+from utils.offer_bogo import _item_keys
+from utils.offer_price_context import narrow_offer_price_passage, unit_price_context_is_ambiguous
 from utils.decision_questions import requires_new_customer
 from utils.service_price_guard import infer_explicit_per_unit_price
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.offer_purchase_semantics import service_supported_by_source
 from utils.offer_price_normalize import discount_only_price_model
+
 
 
 def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[dict]:
@@ -68,12 +71,24 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
         _number(item.get("unit_price"), "unit_price")
         if offer.get("quantity_kind", "fixed") != "fixed":
             quantity = None
+        raw_text = str(offer.get("offer_raw_text") or "")
+        # 原文里没有写成数量的数字（年份、货号）先清掉，避免在 smallint 上限上翻转失败
+        if quantity is not None:
+            shown = re.escape(f"{quantity:g}")
+            counts = stated_paid_and_delivered(raw_text)
+            mentioned = bool(re.search(
+                rf"\b{shown}\s*(?:units?|vials?|syringes?|sessions?|treatments?|areas?|items?)\b",
+                raw_text, re.I))
+            if counts and quantity in (counts[0], counts[1] - counts[0], counts[1]):
+                mentioned = True
+            if not mentioned:
+                quantity = None
         if quantity is not None and (quantity != quantity.to_integral_value() or quantity > 32767):
             raise _Review("unrepresentable_delivered_quantity")
         items.append({"item_name": stored_name, "service_id": service_id,
                       "delivered_units": int(quantity) if quantity is not None else None,
                       "unit_price": None})
-    keys = [i["service_id"] if i["service_id"] is not None else _text(i["item_name"]) for i in items]
+    keys = _item_keys(items, offer)
     if len(keys) != len(set(keys)):
         raise _Review("duplicate_offer_service")
     return items
@@ -162,10 +177,15 @@ def _validated_offer(raw: dict, markdown: str, items: list[dict],
         if raw.get("price_model") != "per_unit" or raw.get("discount_price") is not None:
             item.pop("unit_price", None)
         candidate["items"].append(item)
-    if (raw.get("discount_price") is not None and not raw.get("is_package") and len(items) == 1
-            and infer_explicit_per_unit_price(str(raw.get("offer_raw_text") or "")) is None
-            and infer_explicit_per_unit_price(str(raw.get("offer_raw_text") or ""), prefer_first=True) is not None):
-        return None, "ambiguous_unit_price_context"
+    raw_text = str(raw.get("offer_raw_text") or "")
+    if (raw.get("discount_price") is not None and unit_price_context_is_ambiguous(raw_text)):
+        narrowed = narrow_offer_price_passage(raw_text, markdown, raw.get("discount_price"))
+        if narrowed:
+            raw = {**raw, "offer_raw_text": narrowed}
+            candidate["offer_raw_text"] = narrowed
+            raw_text = narrowed
+        elif not raw.get("is_package") and len(items) == 1:
+            return None, "ambiguous_unit_price_context"
     block = _offer_block(str(raw.get("offer_raw_text") or ""), markdown)
     decision = validate_offer_evidence(candidate, markdown, scope_text=block, section_text=section_context(
         raw.get("offer_raw_text"), markdown, page_title))

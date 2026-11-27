@@ -22,11 +22,13 @@ REASON_EXPLANATIONS = {
         "A condition's evidence is not quoted verbatim from the page. Quote the condition evidence exactly "
         "as written, or drop the condition."),
     "ambiguous_unit_price_context": (
-        "The offer price sits next to a per-unit rate that belongs to another context. Quote only the passage "
-        "whose price applies to this offer, or use the total price the page states."),
+        "The offer price sits next to a per-unit rate that belongs to another context. Quote only the contiguous "
+        "passage whose price applies to this offer (for a package total, omit the nearby per-unit rate; for a "
+        "per-unit offer, omit the nearby package total). Do not join both prices into one offer_raw_text."),
     "duplicate_offer_service": (
-        "Two items of this offer resolve to the same service. Give each distinct service its own item_name "
-        "taken from the page, and list each service once."),
+        "Two paid items of this offer resolve to the same service. A buy-one-get-one of the same service may "
+        "list one paid item and one complimentary item; otherwise give each distinct service its own item_name "
+        "and list each paid service once."),
     "empty": (
         "An item_name holds only a price or discount (for example '$350' or '20% off'). item_name is the treatment "
         "or product name as the page writes it; prices, percentages and discount wording stay in offer_raw_text "

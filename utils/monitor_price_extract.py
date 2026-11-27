@@ -13,6 +13,7 @@ from utils.monitor_review_policy import exception_service
 from utils.monitor_rendered_browser import render_page
 from utils.offer_extraction_llm import build_client_from_env
 from utils.offer_schema import base_offer_schema, with_service_enum
+from utils.related_product_sections import without_related_product_sections
 from utils.render_review import claim_matches
 from utils.rendered_visibility_gate import normalize_claim
 
@@ -107,7 +108,8 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     # Text extraction never receives image candidates; image facts bypass a third reinterpretation.
     variants = visible_variant_offers(browser)
     variant_text = "\n".join(offer["offer_raw_text"] for offer in variants)
-    source_text = visible_text + ("\n" + variant_text if variant_text else "")
+    source_text = without_related_product_sections(
+        visible_text + ("\n" + variant_text if variant_text else ""))
     schema = extraction_schema(service_names)
     verified_quotes = list(dict.fromkeys(browser.get("verified_quotes", [])))
     if verified_quotes:
@@ -180,6 +182,7 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
         image_complete=False
     if ocr["text"]:
         source_text += "\n" + ocr["text"]
+    source_text = without_related_product_sections(source_text)
     empty_quote = payload.get("no_current_offers_quote")
     explicitly_empty = bool(empty_quote and normalize_claim(empty_quote) in normalize_claim(visible_text)
                             and not offers)

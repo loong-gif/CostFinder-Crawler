@@ -101,13 +101,8 @@ def infer_unit_count(text: str, price: float | None = None) -> tuple[int | None,
     return count, upper_bound
 
 
-def infer_explicit_per_unit_price(text: str, *, prefer_first: bool = False) -> float | None:
-    """Return a source-stated sale rate when it is unambiguous.
-
-    Regular/list rates are excluded. When a membership-only offer states a
-    member rate followed by a non-member rate, the first rate is the sale rate;
-    callers opt into that interpretation with ``prefer_first``.
-    """
+def listed_sale_unit_rates(text: str) -> list[float]:
+    """Sale per-unit rates written in the text, excluding regular/list and savings amounts."""
     candidates: list[float] = []
     source = str(text or "")
     for match in _EXPLICIT_PER_UNIT_PRICE.finditer(source):
@@ -126,6 +121,17 @@ def infer_explicit_per_unit_price(text: str, *, prefer_first: bool = False) -> f
             continue
         if value > 0:
             candidates.append(value)
+    return candidates
+
+
+def infer_explicit_per_unit_price(text: str, *, prefer_first: bool = False) -> float | None:
+    """Return a source-stated sale rate when it is unambiguous.
+
+    Regular/list rates are excluded. When a membership-only offer states a
+    member rate followed by a non-member rate, the first rate is the sale rate;
+    callers opt into that interpretation with ``prefer_first``.
+    """
+    candidates = listed_sale_unit_rates(text)
     if not candidates:
         return None
     if all(abs(value - candidates[0]) <= 0.011 for value in candidates):

@@ -117,20 +117,25 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
         if navigation.get("errorText"):
             raise RuntimeError("rendered_page_failed")
         page.wait_loaded()
+        # 页面若一直停在 interactive（长轮询、分析脚本），仍应滚动；只要到底且高度稳定即视为滚完
         stable = page.evaluate("""(async()=>{
           const end=Date.now()+55000;
-          while(document.readyState!=='complete' && Date.now()<end) await new Promise(r=>setTimeout(r,200));
-          if(document.readyState!=='complete') return false;
-          let y=0, previous=-1;
+          const root=()=>document.scrollingElement||document.documentElement;
+          const pageHeight=()=>Math.max(root().scrollHeight,document.documentElement.scrollHeight,
+            document.body?document.body.scrollHeight:0);
+          while(document.readyState==='loading' && Date.now()<end) await new Promise(r=>setTimeout(r,200));
+          let y=0, previous=-1, reachedBottom=false;
           while(Date.now()<end) {
-            const height=document.documentElement.scrollHeight;
+            const height=pageHeight();
             window.scrollTo(0,y); await new Promise(r=>setTimeout(r,160));
-            if(y+innerHeight>=height) {
+            if(y+innerHeight>=height-2) {
               if(height===previous) {window.scrollTo(0,0); return true;}
-              previous=height;await new Promise(r=>setTimeout(r,500));
+              previous=height; reachedBottom=true; await new Promise(r=>setTimeout(r,500));
             } else y+=800;
           }
-          window.scrollTo(0,0); return false;
+          const height=pageHeight();
+          window.scrollTo(0,0);
+          return reachedBottom && height===previous;
         })()""")
         page.call("Runtime.enable")
         # This call drains executionContextCreated events before inspection.

@@ -1,5 +1,4 @@
-# 写入前的证据校验：保留有来源支持的事实，清除无依据的可选值；
-# 原文引用或促销事实得不到抓取页面支持时，整条 offer 隔离。不新增数据库字段，不改变抽取 schema。
+# 写入前的证据校验：无依据的可选值清除；原文或促销事实得不到页面支持时整条隔离。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,10 +10,11 @@ from utils.clinic_service_extraction import is_promo_offer
 from utils.decision_questions import (
     requires_membership, requires_new_customer, section_requires_new_customer, states_promo_price)
 from utils.offer_conditions import OfferEvidenceIssue, _normalize_text, sanitize_conditions
-from utils.offer_quote_support import raw_text_supported
+from utils.offer_price_context import narrow_offer_price_passage, unit_price_context_is_ambiguous
+from utils.offer_quote_support import raw_text_supported, recover_contiguous_quote
 from utils.offer_price_evidence import extract_price_evidence
 from utils.offer_price_normalize import parse_price as _number
-from utils.service_price_guard import quantity_has_bound, infer_explicit_per_unit_price
+from utils.service_price_guard import quantity_has_bound
 from utils.offer_purchase_semantics import service_supported_by_source
 
 
@@ -313,27 +313,30 @@ def validate_offer_evidence(
     scope_text: str | None = None,
     section_text: str | None = None,
 ) -> OfferEvidenceDecision:
-    """Return an immutable evidence decision and a sanitized offer copy.
-
-    价格与折扣只按 offer 原文核验；新客、会员要求与最低数量是整张卡片的条件，按 scope_text（offer 所在的完整卡片，
-    含追加的条款段落）核验，未给出时同样按 offer 原文核验。新客限制还可以来自 section_text（页面标题与 offer 上方的
-    区块标题，见 offer_conditions.section_context）："First Time Specials" 下列出的 offer 继承这个限制。
-    """
+    """保留有页面依据的价格与条件；新客限制可继承 section 标题。"""
     candidate = dict(offer)
     source = str(evidence or "")
     raw_text = str(candidate.get("offer_raw_text") or "").strip()
-    scope = f"{raw_text}\n{scope_text}" if scope_text else raw_text
     if not source.strip():
         return OfferEvidenceDecision(False, "missing_source_evidence", candidate)
+    if raw_text and not raw_text_supported(raw_text, source):
+        recovered = recover_contiguous_quote(raw_text, source)
+        if recovered:
+            raw_text = recovered
+            candidate["offer_raw_text"] = recovered
     if not raw_text or not raw_text_supported(raw_text, source):
         return OfferEvidenceDecision(False, "offer_raw_text_not_supported", candidate)
     source_quote = candidate.get("source_offer_raw_text")
     if source_quote and (not raw_text_supported(str(source_quote), source)
                          or not raw_text_supported(raw_text, str(source_quote))):
         return OfferEvidenceDecision(False, "purchase_branch_not_supported", candidate)
-    if (candidate.get("discount_price") is not None
-            and infer_explicit_per_unit_price(raw_text) is None
-            and infer_explicit_per_unit_price(raw_text, prefer_first=True) is not None):
+    if unit_price_context_is_ambiguous(raw_text) and candidate.get("discount_price") is not None:
+        narrowed = narrow_offer_price_passage(raw_text, source, candidate.get("discount_price"))
+        if narrowed:
+            raw_text = narrowed
+            candidate["offer_raw_text"] = narrowed
+    scope = f"{raw_text}\n{scope_text}" if scope_text else raw_text
+    if unit_price_context_is_ambiguous(raw_text) and candidate.get("discount_price") is not None:
         return OfferEvidenceDecision(False, "ambiguous_unit_price_context", candidate)
     if re.search(r"\b(?:from|starting\s+at|starts?\s+(?:at|from))\s+\$", raw_text, re.I):
         candidate["price_model"] = "from"

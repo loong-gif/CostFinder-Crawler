@@ -50,3 +50,39 @@ def raw_text_supported(raw_text: str, evidence: str) -> bool:
         return True
     stripped = _without_ui_actions(raw_text)
     return bool(stripped) and stripped in _without_ui_actions(evidence)
+
+
+# 模型把相邻几行拼在一起、中间改了连接词时，用页面上涵盖这些片段的连续原文替换。
+_MAX_RECOVER_LINES = 8
+
+
+def recover_contiguous_quote(raw_text: str, evidence: str) -> str | None:
+    """原文已是页面连续引用时原样返回；否则在很近的行距内找回页面自己的连续片段。"""
+    if raw_text_supported(raw_text, evidence) and _normalize_text(raw_text) in _normalize_text(evidence):
+        return str(raw_text)
+    fragments = [_normalize_text(part) for part in re.split(r"[\n\r|•]+|(?<=[.!?])\s+", str(raw_text or "")) if _normalize_text(part)]
+    if not fragments:
+        return None
+    def _on_line(fragment: str, line: str) -> bool:
+        core = fragment.rstrip(" .")
+        return bool(core) and (fragment in line or core in line or fragment in line.rstrip(" ."))
+
+    lines = str(evidence or "").splitlines()
+    normalized = [_normalize_text(line) for line in lines]
+    starts = [index for index, line in enumerate(normalized) if fragments[0] and _on_line(fragments[0], line)]
+    for start in starts:
+        found = 0
+        last = start
+        for fragment in fragments:
+            hit = next((index for index in range(last, min(len(lines), start + _MAX_RECOVER_LINES + 1))
+                        if _on_line(fragment, normalized[index])), None)
+            if hit is None:
+                break
+            last = hit
+            found += 1
+        if found == len(fragments) and last - start <= _MAX_RECOVER_LINES:
+            recovered = "\n".join(lines[start:last + 1]).strip()
+            if recovered and raw_text_supported(recovered, evidence):
+                return recovered
+    return str(raw_text) if raw_text_supported(raw_text, evidence) else None
+

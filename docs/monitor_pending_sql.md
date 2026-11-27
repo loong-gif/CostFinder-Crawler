@@ -45,6 +45,21 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 `pending-sql --apply-reviewed <文件名>…` 执行，执行步骤与下面相同；`--apply` 让它们保持待执行。审阅不通过的文件用
 `pending-sql --reject-reviewed <文件名>… --reason <原因>` 移入 `rejected/`（错误原文为 `review_rejected: <原因>`），批次重新规划该阶段。
 
+自动审阅用 `pending-sql --auto-review`：只分类、打印，默认不执行、不拉取。同时满足以下条件才标为
+`auto_apply`（见 `utils/discovery_sql_review.py`）：
+
+1. 文件头的 plan sha256 与对应批次目录里仍在的 `plan.json` / `apply/*.sql`（或登记 SQL）一致；
+2. 类型是 pages 且 `writes` 为空（或只有 rejected/unchanged），DO 块无 DML；或 link / activate / offers 为零写入的空事务；
+3. pages 的 `evidence_at` 距分类时不超过 24 小时（过期为 `reject_and_replan`，不是放行）；
+4. 不是另一份待执行或已执行文件的全文重复（按正文哈希去重，只保留文件名排序后的第一份）；
+5. 登记 SQL 默认不自动放行；含 insert / promote 的一律 `human`。
+
+必须继续人工的包括：`master_business_info` 的 insert/promote、`clinic_promotions` / `clinic_memberships` 写入、
+offers 写入、link 新建 `clinic_services`、unlink 超过 2 条、源 URL 像过期季节页或价目表、未解析占比很高、
+以及重复文件的第二份。`pending-sql --apply-auto` 只执行分类为 `auto_apply` 的文件，事务闸门与
+`--apply-reviewed` 相同。launchd 的 `--apply` 仍然跳过发现批次，不会因为自动审阅而直接执行它们。
+
+
 1. 从 macOS 钥匙串读取可写访问令牌（服务名 `costfinder-supabase-write`）；缺少时立即终止并给出创建方法，不拉取、不执行。
 2. 经 ssh（主机别名 `firecrawl`，目录 `$BASE`，见 `utils/monitor_host.py`）把服务器 `$BASE/state/pending_sql/`
    里待执行的文件拉到 `output/self_hosted_monitor_state/pending_sql/`；本地已有或已登记执行的文件不再拉回，

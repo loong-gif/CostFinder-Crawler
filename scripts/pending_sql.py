@@ -2,7 +2,7 @@
 # 拉回第一个目录（自托管 Firecrawl 故障期间生成的文件不列出，见 utils.pending_sql.FIRECRAWL_OUTAGES）。
 # --apply 用钥匙串中的可写令牌经托管 Supabase MCP 的 execute_sql 按文件名顺序执行，文件自身报错的移入
 # rejected/ 并继续，只读令牌或非 SQL 报错时停止（见 utils.pending_sql_apply）。定时发现批次的文件先审阅计划，
-# --apply 跳过它们，审阅通过后用 --apply-reviewed 按文件名执行。
+# --apply 跳过它们。--auto-review 按规则分类（空写入可 auto_apply，其余 human 或 reject_and_replan），默认不执行；--apply-auto 只执行 auto_apply，闸门与 --apply-reviewed 相同。 人工通过后仍可用 --apply-reviewed 按文件名执行。
 # --mark-applied 把文件移入 applied/，拉回的文件同时在监控主机上移入 applied/，下一次 monitor 运行时事件即完成。
 from __future__ import annotations
 
@@ -15,7 +15,13 @@ from utils.pending_sql import list_pending, mark_applied
 from utils.launchd_agents import install_plist, load_agent
 from utils.pending_sql_apply import (LAUNCHD_LABEL, apply_pulled, automatic, is_discovery_sql, keychain_token,
                                     reject_pulled, reviewed, supabase_session)
+from utils.discovery_sql_review import auto_apply_names, format_decisions, peer_queue_files, review_files
 from utils.pipeline_run import PROJECT_ROOT
+
+DEFAULT_STATE_DIRS = (
+    PROJECT_ROOT / "output" / "self_hosted_monitor_state",
+    PROJECT_ROOT / "state",
+)
 
 PULL_DIR = PROJECT_ROOT / "output" / "self_hosted_monitor_state" / "pending_sql"
 DEFAULT_DIRS = (PULL_DIR, PROJECT_ROOT / "output" / "data_quality_state" / "pending_sql")
@@ -39,6 +45,12 @@ def _apply(pulled_dir: Path, base: str, host: str, select=automatic) -> int:
     return 1 if report["stopped"] else 0
 
 
+def _auto_review(directories: list[Path], state_dirs: list[Path]):
+    pending = [path for directory in directories if directory.is_dir()
+               for path, _ in list_pending(directory) if is_discovery_sql(path)]
+    return review_files(pending, state_dirs=state_dirs, peer_paths=peer_queue_files(directories))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="列出待执行的 SQL 文件；--apply 经 Supabase MCP 执行；--mark-applied 登记已执行的文件；--install-schedule 安装每 5 分钟运行 --apply 的 launchd 定时任务")
     parser.add_argument("--dir", type=Path, action="append",
@@ -56,6 +68,15 @@ def main() -> int:
     parser.add_argument("--reject-reviewed", nargs="+", metavar="FILE",
                         help="move these discovery batch files to rejected/ after their plans failed review; "
                              "the batch plans the stage again (needs --reason)")
+    parser.add_argument("--auto-review", action="store_true",
+                        help="classify discovery batch SQL in the pending directories (auto_apply / human / "
+                             "reject_and_replan) and print the result; does not execute or pull")
+    parser.add_argument("--apply-auto", action="store_true",
+                        help="classify, then execute only auto_apply discovery files through the same "
+                             "transaction gates as --apply-reviewed; launchd --apply still skips discovery files")
+    parser.add_argument("--state-dir", type=Path, action="append",
+                        help="directory that contains scheduled_discovery/<batch>/ (repeatable); "
+                             "used by --auto-review and --apply-auto to locate plan.json")
     parser.add_argument("--reason", help="why the reviewed plan is wrong, stored as the rejection error")
     parser.add_argument("--install-schedule", action="store_true",
                         help="install and load the launchd agent that runs --apply every 5 minutes")
@@ -64,6 +85,20 @@ def main() -> int:
     args = parser.parse_args()
     directories = args.dir or list(DEFAULT_DIRS)
     pulled_dir = directories[0].resolve()
+    state_dirs = [path.resolve() for path in (args.state_dir or DEFAULT_STATE_DIRS)]
+    if args.auto_review or args.apply_auto:
+        decisions = _auto_review(directories, state_dirs)
+        print(format_decisions(decisions), end="")
+        if not args.apply_auto:
+            return 0
+        names = auto_apply_names(decisions)
+        if not names:
+            return 0
+        waiting = {path.name for path, _ in list_pending(pulled_dir)}
+        names = [name for name in names if name in waiting]
+        if not names:
+            return 0
+        return _apply(pulled_dir, args.remote_base, args.host, select=reviewed(names))
     if args.install_schedule:
         path = install_plist(LAUNCHD_LABEL)
         load_agent(LAUNCHD_LABEL, path)
