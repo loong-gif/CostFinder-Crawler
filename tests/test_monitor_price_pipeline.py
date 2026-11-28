@@ -12,7 +12,7 @@ from utils.monitor_event_queue import enqueue_expired_campaign_checks, retry_fai
 from utils.monitor_price_extract import _text_with_variant_evidence, extract_evidence
 from utils import state_docs
 from utils.monitor_price_store import atomic_json, manual_protections, read_json, run_lock
-from utils.monitor_rendered_checks import resources_complete
+from utils.monitor_rendered_checks import promotion_images, resources_complete
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Others"]
 # Firecrawl 监控判定的一次变化（utils/monitor_changes 的变化说明）
@@ -223,32 +223,36 @@ def test_prior_verified_records_are_recognized_without_replaying_or_hiding_new_d
     assert result["changed_records"] == [{"group":"offers","id":4,"fields":["discount_price"]}]
 
 
-def test_images_matter_only_when_text_has_no_promotion():
+def test_offer_image_is_required_even_when_text_also_has_a_promotion():
     frame={"ready":True,"unreviewed_regions":0,"backgrounds":[{"decoded":False,"network_failed":True}],
            "images":[{"alt":"Office lobby","loaded":False},{"alt":"","loaded":False}]}
-    assert resources_complete([frame])
-    frame["images"].append({"alt":"Black Friday Botox special","loaded":False})
-    assert not resources_complete([frame],"Contact us")
-    assert resources_complete([frame],"Botox $10 off per unit")
-    frame["images"][-1]["loaded"]=True
-    assert resources_complete([frame],"Contact us")
+    assert resources_complete([frame], promotion_images([frame]))
+    poster = {"alt": "", "src": "https://clinic.example/black-friday-botox-special.jpg", "loaded": False}
+    frame["images"].append(poster)
+    offer_images = promotion_images([frame])
+    assert offer_images == [poster]
+    assert not resources_complete([frame], offer_images)
+    assert not resources_complete([frame], offer_images, has_text_promotion=True)
+    poster["loaded"] = True
+    assert resources_complete([frame], offer_images)
     frame["unreviewed_regions"]=1
-    assert not resources_complete([frame],"Contact us")
-    assert resources_complete([frame],"Save $50 today")
+    assert not resources_complete([frame], offer_images)
+    assert resources_complete([frame], offer_images, has_text_promotion=True)
 
 
 def test_failed_visual_resource_allows_text_update_but_never_removal(tmp_path):
     from monitor_price_plan_support import SOURCE, _graph, _offer, _evidence
     from utils.monitor_price_plan import build_plan
     frame={"ready":True,"unreviewed_regions":0,"images":[{"alt":"Botox special","loaded":False}],"backgrounds":[]}
-    assert not resources_complete([frame])
+    complete = resources_complete([frame], promotion_images([frame]))
+    assert not complete
     graph=_graph()
     extra=dict(graph["offers"][0],id=9)
     graph["offers"].append(extra)
     # A distinct old image offer must remain active when visual resources fail.
     graph["items"].append(dict(graph["items"][0],offer_item_id=10,offer_id=9,service_id=13,item_name="Dysport"))
     graph["services"].append({"service_id":13,"business_id":7,"service_name":"Dysport","service_area":None})
-    evidence=_evidence([_offer()],complete=resources_complete([frame]))
+    evidence=_evidence([_offer()],complete=complete)
     plan=build_plan(SOURCE,graph,evidence,{})
     assert plan["status"] == "ready",plan
     assert not any(op["values"].get("is_active") is False for op in plan["operations"])

@@ -9,7 +9,7 @@ from urllib.parse import urljoin
 import requests
 from tinycss2.bytes import decode_stylesheet_bytes
 
-from utils.crawler_visibility_sheets import document_sheets, parse_document, parse_sheet, sheet_imports
+from utils.crawler_visibility_sheets import Stylesheet, document_sheets, parse_document, parse_sheet, sheet_imports
 from utils.egress_proxy import clinic_proxies
 from utils.url_safety import crawl_entry_url_error
 
@@ -57,37 +57,37 @@ def _get_guarded(url: str, timeout: float) -> Optional[requests.Response]:
 
 
 @functools.lru_cache(maxsize=4096)
-def _fetch_css(url: str, timeout: float) -> Optional[str]:
-    """样式表文本；取不到（安全检查拒绝、连接失败、超时、其他非 2xx 状态）时返回 None。
-
-    404/410 在 Chrome 中按空样式表处理，返回 ""。
-    """
+def _fetch_css(url: str, timeout: float) -> tuple[str, str] | None:
+    """样式表文本与最终 URL；取不到时返回 None，404/410 按空样式表处理。"""
     response = _get_guarded(url, timeout)
     if response is not None and response.status_code in EMPTY_SHEET_STATUSES:
-        return ""
+        return "", response.url
     if response is None or not 200 <= response.status_code < 300:
         return None
     declared = "charset=" in response.headers.get("Content-Type", "").lower()
     text, _ = decode_stylesheet_bytes(response.content, protocol_encoding=response.encoding if declared else None)
-    return text
+    return text, response.url
 
 
-def fetch_stylesheets(page_url: str, raw_html: Optional[str], *, timeout: float = 15.0) -> Dict[str, Optional[str]]:
-    """抓取页面引用的全部外部样式表（含递归 @import），返回 {绝对地址: 文本}；取不到的为 None。"""
+def fetch_stylesheets(page_url: str, raw_html: Optional[str], *, timeout: float = 15.0) -> Dict[str, Stylesheet]:
+    """按请求 URL 返回样式表文本；重定向时附最终 URL，取不到时为 None。"""
     pending: List[str] = []
     for ref in document_sheets(parse_document(raw_html or ""), page_url):
         if ref.url:
             pending.append(ref.url)
         else:
             pending.extend(url for url, _ in sheet_imports(parse_sheet(ref.css), ref.base_url))
-    fetched: Dict[str, Optional[str]] = {}
+    fetched: Dict[str, Stylesheet] = {}
     # 同一层引用的样式表并发抓取，再抓取它们 @import 的下一层
     with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         while pending:
             batch = [url for url in dict.fromkeys(pending) if url not in fetched]
             pending = []
-            for url, text in zip(batch, pool.map(lambda target: _fetch_css(target, timeout), batch)):
-                fetched[url] = text
-                if text is not None:
-                    pending.extend(target for target, _ in sheet_imports(parse_sheet(text), url))
+            for url, result in zip(batch, pool.map(lambda target: _fetch_css(target, timeout), batch)):
+                if result is None:
+                    fetched[url] = None
+                    continue
+                css, final_url = result
+                fetched[url] = css if final_url == url else result
+                pending.extend(target for target, _ in sheet_imports(parse_sheet(css), final_url))
     return fetched

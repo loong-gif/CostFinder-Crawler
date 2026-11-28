@@ -8,7 +8,7 @@ import tinycss2
 from utils.crawler_visibility_media import (
     media_matches, media_text_matches, significant, split_commas, supports_matches,
 )
-from utils.crawler_visibility_sheets import document_sheets, parse_sheet, sheet_imports
+from utils.crawler_visibility_sheets import Stylesheet, document_sheets, parse_sheet, sheet_imports
 
 # 与隐藏有关的属性；overflow 简写展开为两个方向
 HIDING_PROPERTIES = frozenset({
@@ -101,7 +101,7 @@ def _expand(item) -> List[Declaration]:
 class RuleCollector:
     """按层叠顺序收集作者样式与浏览器默认样式中的相关规则。"""
 
-    def __init__(self, stylesheets: Mapping[str, Optional[str]], width: float) -> None:
+    def __init__(self, stylesheets: Mapping[str, Stylesheet], width: float) -> None:
         self.stylesheets = stylesheets
         self.width = width
         self.rules: List[Rule] = []
@@ -125,7 +125,9 @@ class RuleCollector:
         if css is None:
             self.reasons.add(STYLESHEET_UNAVAILABLE)
         elif url not in visiting:
-            self._sheet(css, url, undecided, visiting | {url})
+            text, base_url = css if isinstance(css, tuple) else (css, url)
+            if base_url not in visiting:
+                self._sheet(text, base_url, undecided, visiting | {url, base_url})
 
     def _sheet(self, css: str, base_url: str, undecided: bool, visiting: Set[str]) -> None:
         rules = parse_sheet(css)

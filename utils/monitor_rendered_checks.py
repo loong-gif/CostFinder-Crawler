@@ -12,19 +12,24 @@ def text_has_promotion(text: str) -> bool:
 
 
 def promotion_images(frames: list[dict]) -> list[dict]:
-    """alt 文字表明是促销或会员图的图片；页面文字没有促销时才检查它们。"""
-    images = [image for frame in frames for image in frame.get("images", []) if str(image.get("alt") or "").strip()]
-    kinds = image_kinds([(image["alt"], None, None) for image in images])
+    """由决策模型按 alt、网址和 title 识别已显示的促销或会员图。"""
+    images, hints = [], []
+    for frame in frames:
+        for image in frame.get("images", []):
+            url = str(image.get("src") or "").strip()
+            hint = (str(image.get("alt") or "").strip(), "" if url.startswith("data:") else url,
+                    str(image.get("title") or "").strip())
+            if any(hint):
+                images.append(image)
+                hints.append(hint)
+    kinds = image_kinds(hints)
     return [image for image, kind in zip(images, kinds) if kind in OFFER_IMAGE_KINDS]
 
 
-def resources_complete(frames: list[dict], text: str = "") -> bool:
-    if not all(frame.get("ready") for frame in frames):
-        return False
-    if text_has_promotion(text):
-        return True
-    return (not any(frame.get("unreviewed_regions") for frame in frames)
-            and all(image.get("loaded") is True for image in promotion_images(frames)))
+def resources_complete(frames: list[dict], offer_images: list[dict], *, has_text_promotion: bool = False) -> bool:
+    return (all(frame.get("ready") for frame in frames)
+            and all(image.get("loaded") is True for image in offer_images)
+            and (has_text_promotion or not any(frame.get("unreviewed_regions") for frame in frames)))
 
 
 def confirmed_not_found(browser: dict) -> bool:

@@ -71,6 +71,7 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/scrape_markdown.py", "utils/offer_extraction_llm.py", "utils/offer_evidence_validator.py",
     "utils/service_price_guard.py", "utils/extraction_persist_pricing.py", "utils/promo_page_discovery.py",
     "utils/discovery_retry.py", "utils/crawler_visibility.py", "utils/price_decisions.py",
+    "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",
     "utils/deployed_version.py", "utils/db_rejection.py", "utils/failure_report.py", "utils/dispatch_requests.py",
     "utils/discovery_sql.py", "utils/discovery_failures.py", "utils/discovery_parallel.py",
     "utils/monitor_sql_rejections.py", "utils/monitor_price_plan_promotion.py", "utils/monitor_review_policy.py",

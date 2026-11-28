@@ -7,6 +7,8 @@ from urllib.parse import urljoin
 import tinycss2
 from bs4 import BeautifulSoup
 
+Stylesheet = str | tuple[str, str] | None
+
 
 @dataclass(frozen=True)
 class SheetRef:

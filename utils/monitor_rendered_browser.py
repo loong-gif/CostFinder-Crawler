@@ -189,9 +189,11 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
                      and event["params"].get("type") == "Document" and event["params"].get("frameId") == frame_tree["frame"]["id"]]
         status = int(responses[-1]["status"]) if responses else 0
         blocked = re.search(r"access denied|verify you are human|checking your browser|just a moment|captcha",str(title)+text[:1000],re.I)
-        # 内嵌框架的内容不在主文档文字里：有 embedded 区域时无论主文档是否含促销都要读图
-        has_visual = bool(embedded) or (not text_has_promotion(text) and (bool(promotion_images(scans))
-            or any(f.get("canvas") or f.get("generated_content") or f.get("obscured") for f in scans)))
+        # 内嵌框架和促销图可能包含独立优惠，正文已有促销时仍要读图
+        offer_images = promotion_images(scans)
+        has_text_promotion = text_has_promotion(text)
+        has_visual = bool(embedded or offer_images) or (not has_text_promotion
+            and any(f.get("canvas") or f.get("generated_content") or f.get("obscured") for f in scans))
         accessible = 200<=status<400 and bool(text.strip() or has_visual or any(f.get("images") or f.get("backgrounds") for f in scans)) and not blocked
         if any(f.get("obscured") for f in scans): failures.append("image_obscured")
         shot = page_screenshot(base64.b64decode(capture["data"],validate=True), directory, tiles=has_visual or force_ocr)
@@ -205,7 +207,8 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
             "image_capture_mode":"full_page",
             "image_tiles":tiles,"visual_digest":visual_digest,"context_digest":digest(text),
             "image_seconds_remaining":max(0,300-(time.monotonic()-started)),"scroll_complete":bool(stable),
-            "complete":bool(accessible and stable and not failures and resources_complete(scans,text)),
+            "complete":bool(accessible and stable and not failures
+                            and resources_complete(scans, offer_images, has_text_promotion=has_text_promotion)),
             "image_review_required":force_ocr or has_visual,
             "failures":failures,"screenshot_path":shot["screenshot_path"]}
         report["product_links"] = page.evaluate(PRODUCT_LINKS)

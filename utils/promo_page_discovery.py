@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlparse
 
 from utils import promotion_rules
 from utils.crawler_visibility import CSS_UNCERTAIN_REASONS, assess_page
+from utils.crawler_visibility_sheets import Stylesheet
 from utils.firecrawl_scrape_raw_db import canonical_scrape_url
 from utils.promo_paths import normalized_host
 from utils.price_decisions import holds, promotion_text_question
@@ -129,7 +130,7 @@ def _amounts(text: str) -> List[float]:
 
 
 def assess_offer_page(markdown: str, raw_html: Optional[str], *, page_url: str,
-                      stylesheets: Mapping[str, Optional[str]], kind_hint: str) -> OfferAssessment:
+                      stylesheets: Mapping[str, Stylesheet], kind_hint: str) -> OfferAssessment:
     """页面有效：决策模型判定页面的可见文字写了促销（每页问一次）；会员页写了月费、价目页写了单价也算。
     kind_hint 是 URL 路径判定的页面种类。
 

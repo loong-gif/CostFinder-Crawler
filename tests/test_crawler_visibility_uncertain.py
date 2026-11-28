@@ -64,7 +64,8 @@ def test_redirects_are_followed_only_to_addresses_the_guard_accepts(css_site) ->
     css_site.add("sneaky.css", css_site.loopback_url("private.css"), status=302)
     html = _page('<link rel="stylesheet" href="moved.css"><link rel="stylesheet" href="sneaky.css">', "")
     sheets = fetch_stylesheets(css_site.url("page.html"), html)
-    assert sheets == {css_site.url("moved.css"): ".a{display:none}", css_site.url("sneaky.css"): None}
+    assert sheets == {css_site.url("moved.css"): (".a{display:none}", css_site.url("target.css")),
+                      css_site.url("sneaky.css"): None}
     assert css_site.hit_count("target.css") == 1 and css_site.hit_count("private.css") == 0
     for hop in range(6):
         css_site.add(f"hop{hop}.css", f"hop{hop + 1}.css", status=307)
@@ -73,7 +74,8 @@ def test_redirects_are_followed_only_to_addresses_the_guard_accepts(css_site) ->
     chained = fetch_stylesheets(css_site.url("page.html"), _page(
         '<link rel="stylesheet" href="hop1.css"><link rel="stylesheet" href="hop0.css">'
         '<link rel="stylesheet" href="choices.css">', ""))
-    assert chained == {css_site.url("hop1.css"): ".c{display:none}", css_site.url("hop0.css"): None,
+    assert chained == {css_site.url("hop1.css"): (".c{display:none}", css_site.url("hop6.css")),
+                       css_site.url("hop0.css"): None,
                        css_site.url("choices.css"): None}
     css_site.add("loop.css", "loop.css", status=302)
     assert fetch_stylesheets(css_site.url("page.html"), _page('<link rel="stylesheet" href="loop.css">', "")) == {

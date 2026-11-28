@@ -13,7 +13,7 @@ from utils.crawler_visibility_cascade import Cascade
 from utils.crawler_visibility_rules import (
     CONDITION_UNDECIDABLE, SELECTOR_UNDECIDABLE, STYLESHEET_UNAVAILABLE, RuleCollector,
 )
-from utils.crawler_visibility_sheets import parse_document
+from utils.crawler_visibility_sheets import Stylesheet, parse_document
 from utils.crawler_visibility_values import VALUE_UNDECIDABLE, Box, compute_boxes
 from utils.price_decisions import OFFER_IMAGE_KINDS, image_kinds
 
@@ -104,12 +104,11 @@ def _numeric_tokens(fact: str) -> List[str]:
 
 
 def assess_page(markdown: str, raw_html: Optional[str], facts: Iterable[str] = (), *, page_url: str,
-                stylesheets: Mapping[str, Optional[str]], width: float = DESKTOP_WIDTH,
+                stylesheets: Mapping[str, Stylesheet], width: float = DESKTOP_WIDTH,
                 classify_images: bool = True) -> PageAssessment:
     """Decide whether crawler evidence is enough or the page must go to the browser.
 
-    ``stylesheets`` maps absolute stylesheet URLs to their text (``None`` when unavailable), as returned by
-    ``utils.crawler_visibility_fetch.fetch_stylesheets``.
+    ``stylesheets`` is the result of ``utils.crawler_visibility_fetch.fetch_stylesheets``.
     """
     reasons: Set[str] = set()
     if not (markdown or "").strip():

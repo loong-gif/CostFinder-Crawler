@@ -108,6 +108,19 @@ def test_imported_stylesheets_are_applied_before_the_importer(css_site) -> None:
     assert "Reshown $25" in result.visible_text and "Narrow $26" in result.visible_text
 
 
+def test_redirected_stylesheet_resolves_imports_from_its_final_location(css_site) -> None:
+    css_site.add("base.css", ".y{display:none}")
+    css_site.add("deep/base.css", '@import "nested/base.css";')
+    css_site.add("deep/nested/base.css", ".x{display:none}")
+    css_site.add("deep/main.css", '@import "base.css";')
+    css_site.add("main.css", "deep/main.css", status=302)
+    html = _page('<link rel="stylesheet" href="main.css">',
+                 '<p class="x">Imported $24</p><p class="y">Reshown $25</p>')
+    result = css_site.assess(html)
+    assert "Imported $24" not in result.visible_text
+    assert "Reshown $25" in result.visible_text
+
+
 def test_descendant_of_display_none_stays_hidden(css_site) -> None:
     result = _linked(css_site, ".panel{display:none}\n.panel p{display:block}",
                      '<div class="panel"><p>Nested $27</p></div>')

@@ -39,7 +39,7 @@
   const elements = roots.flatMap(root=>[...root.querySelectorAll('*')]);
   const bounds = el => {const r=el.getBoundingClientRect();return {x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height};};
   const images = elements.filter(el=>el.tagName==='IMG').filter(visible)
-    .map(el => ({src:el.currentSrc,alt:el.alt,loaded:el.complete && el.naturalWidth > 0,
+    .map(el => ({src:el.currentSrc || el.src,alt:el.alt,title:el.title,loaded:el.complete && el.naturalWidth > 0,
       bounds:bounds(el),natural_width:el.naturalWidth,natural_height:el.naturalHeight}));
   const regions=images.map(i=>({kind:'image',src:i.src,...i.bounds}));
   const backgroundUrls=new Set();
