@@ -9,11 +9,12 @@ import pytest
 import requests
 
 import scripts.run_monitor_price_sync as runner
+from utils.llm_http_clients import LLMAnswerIncomplete, LLMAnswerNotJson
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
 from utils.monitor_price_writer_plan import WriterError
 from utils.monitor_rendered_checks import confirmed_not_found
-from utils.monitor_review_policy import event_status, gate_status, unexpected
+from utils.monitor_review_policy import event_status, failure_item, gate_status, unexpected
 from utils.monitor_source_binding import bind_source, not_found_plan
 
 URL = "https://a.test/specials"
@@ -205,6 +206,17 @@ def test_failure_item_records_step_and_service_without_credentials():
     except RuntimeError as outer:
         assert failure_item(outer)["service"] == "https://api.test:8443/v1/models/x:generate"
     assert failure_item(KeyError("x")) == {"reason": "KeyError", "detail": "'x'"}
+
+
+@pytest.mark.parametrize("error,reason", [
+    (LLMAnswerIncomplete("llm_answer_incomplete: finish_reason=MAX_TOKENS"), "llm_answer_incomplete"),
+    (LLMAnswerNotJson("llm_answer_not_json: ''"), "llm_answer_not_json"),
+])
+def test_bad_model_answer_requires_fresh_evidence_without_dispatch(error, reason):
+    item = failure_item(error, "extract")
+    assert item["reason"] == reason and item["blocking"] is True
+    assert event_status({"status": "review", "review": [item]}) == ("retryable", True)
+    assert not unexpected(item)
 
 
 def open_unreadable(path):

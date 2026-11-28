@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +12,7 @@ import pytest
 from monitor_price_writer_support import insert_plan, plan_for
 from scripts import run_monitor_price_sync as runner
 from scripts import state_retention
+from utils import state_docs
 from utils import state_retention as retention_rules
 from utils.monitor_event_selection import select_events
 from utils.monitor_pending_sql import recorded_rejections, render_pending
@@ -145,6 +146,33 @@ def test_retention_keeps_the_plan_of_a_superseded_event_still_holding_its_receip
     select(root)
     assert "receipt" not in read_json(path)
     assert [entry["offer_id"] for entry in recorded_rejections(root, URL)] == [20]
+
+
+def test_superseded_event_with_pruned_plan_settles_without_a_rejection_record(tmp_path):
+    path, sql = submitted(tmp_path)
+    event = read_json(path)
+    atomic_json(path, {**event, "status": "superseded"})
+    mark_rejected(sql, EXISTING_OFFER)
+    state_docs.delete(Path(event["plan_path"]))
+
+    assert select(tmp_path) == []
+    assert read_json(path)["status"] == "superseded" and "receipt" not in read_json(path)
+    assert recorded_rejections(tmp_path, URL) == [] and failures(tmp_path) == 0
+
+
+def test_rejected_sql_from_a_replaced_plan_settles_without_a_rejection_record(tmp_path):
+    path, sql = submitted(tmp_path)
+    event = read_json(path)
+    plan_path = Path(event["plan_path"])
+    prepared_at = datetime.fromisoformat(read_json(plan_path)["prepared_at"]) + timedelta(seconds=1)
+    atomic_json(path, {**event, "status": "retryable", "retry_reason": "image_capture_incomplete"})
+    atomic_json(plan_path, {"status": "review", "source": {"url": URL}, "operations": [],
+                            "prepared_at": prepared_at.isoformat()})
+    mark_rejected(sql, EXISTING_OFFER)
+
+    assert select(tmp_path) == [path]
+    assert read_json(path)["status"] == "retryable" and "receipt" not in read_json(path)
+    assert recorded_rejections(tmp_path, URL) == [] and failures(tmp_path) == 0
 
 
 def test_expired_evidence_is_replanned_without_a_record(tmp_path):

@@ -13,6 +13,7 @@ from pathlib import Path
 import requests
 import urllib3
 
+from utils.llm_http_clients import LLMAnswerIncomplete, LLMAnswerNotJson
 from utils.monitor_price_store import digest
 from utils.monitor_price_writer_plan import WriterError
 
@@ -107,6 +108,9 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
         category = {402: "extraction_quota_exhausted", 429: "extraction_rate_limited",
                     401: "extraction_credentials_rejected", 403: "extraction_credentials_rejected"}.get(
                         exc.response.status_code, category)
+    unfinished = isinstance(exc, LLMAnswerIncomplete)
+    if unfinished:
+        category = "llm_answer_not_json" if isinstance(exc, LLMAnswerNotJson) else "llm_answer_incomplete"
     service = exception_service(exc)
     # 先清理地址再截断：截断后的地址可能认不出 userinfo
     detail = URL_IN_TEXT.sub(lambda match: clean_url(match.group()), str(exc))[:DETAIL_LIMIT]
@@ -119,7 +123,8 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
             filename = str(exc.filename)
             os_fields["filename"] = clean_url(filename) if "://" in filename else filename
     location = exception_location(exc)
-    return {"reason": category, **({"transient": True} if isinstance(exc, NETWORK_ERRORS) else {}),
+    return {"reason": category, **({"blocking": True} if unfinished else {}),
+            **({"transient": True} if isinstance(exc, NETWORK_ERRORS) else {}),
             **({"step": step} if step is not None else {}), **({"service": service} if service is not None else {}),
             "detail": detail, **os_fields, **({"location": location} if location is not None else {})}
 

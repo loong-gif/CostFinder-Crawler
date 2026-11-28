@@ -33,10 +33,10 @@ def offer_reference(branch: dict, location: dict) -> tuple[str, int | None]:
     return normalize_offer_raw_text(previous), ref
 
 
-def rejection_entry(branch: dict, path: Path, parsed: dict) -> dict:
+def rejection_entry(branch: dict, header: list[str], parsed: dict) -> dict:
     location = db_rejection.localize(parsed, branch)
     offer_key, offer_id = offer_reference(branch, location) if location["scope"] == "offer" else (None, None)
-    digest = next(line.removeprefix(DIGEST_PREFIX) for line in read_header(path) if line.startswith(DIGEST_PREFIX))
+    digest = next(line.removeprefix(DIGEST_PREFIX) for line in header if line.startswith(DIGEST_PREFIX))
     entry = {"deployed_at": deployed_at(), "business_id": branch["source"]["business_id"], "sql_sha256": digest,
              "guard": parsed["guard"], "scope": location["scope"], "offer_key": offer_key, "offer_id": offer_id}
     if db_rejection.is_extraction_rejection(parsed):
@@ -55,9 +55,19 @@ def rejected_entries(root: Path, event: dict, receipt: dict) -> list[dict]:
         parsed = db_rejection.parse(path.with_name(path.name + ".error.txt").read_text(encoding="utf-8"))
         if not db_rejection.is_content_rejection(parsed):
             continue
-        branches = branch_plans(read_json(Path(event["plan_path"])))
+        plan_path = Path(event["plan_path"])
+        plan = read_json(plan_path)
+        if plan is None:
+            if event.get("status") in {"superseded", "excluded"}:
+                continue
+            raise FileNotFoundError(plan_path)
+        header = read_header(path)
+        # 旧回执可能指向已替换的计划。SQL 写入时把计划的 prepared_at 记录为 evidence_at。
+        if f"evidence_at {plan['prepared_at']}" not in header:
+            continue
+        branches = branch_plans(plan)
         index = int(BRANCH_SUFFIX.search(path.stem).group(1)) - 1 if len(branches) > 1 else 0
-        entries.append(rejection_entry(branches[index], path, parsed))
+        entries.append(rejection_entry(branches[index], header, parsed))
     return entries
 
 
