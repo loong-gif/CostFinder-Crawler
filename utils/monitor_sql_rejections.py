@@ -36,8 +36,12 @@ def rejection_entry(branch: dict, path: Path, parsed: dict) -> dict:
     location = db_rejection.localize(parsed, branch)
     offer_key, offer_id = offer_reference(branch, location) if location["scope"] == "offer" else (None, None)
     digest = next(line.removeprefix(DIGEST_PREFIX) for line in read_header(path) if line.startswith(DIGEST_PREFIX))
-    return {"deployed_at": deployed_at(), "business_id": branch["source"]["business_id"], "sql_sha256": digest,
-            "guard": parsed["guard"], "scope": location["scope"], "offer_key": offer_key, "offer_id": offer_id}
+    entry = {"deployed_at": deployed_at(), "business_id": branch["source"]["business_id"], "sql_sha256": digest,
+             "guard": parsed["guard"], "scope": location["scope"], "offer_key": offer_key, "offer_id": offer_id}
+    if db_rejection.is_extraction_rejection(parsed):
+        entry["error"] = parsed["message"]
+        entry["reextract_attempts"] = 0
+    return entry
 
 
 def rejected_entries(root: Path, event: dict, receipt: dict) -> list[dict]:

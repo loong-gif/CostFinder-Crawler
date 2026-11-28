@@ -96,7 +96,7 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 `retryable`、`retry_reason=fresh_scrape_required`，由下一次抓取（Firecrawl 取不到正文时用 ego-lite）取得新证据后重新处理。
 代码未预料的异常（含生成 SQL 时的拦截与处理子进程异常退出）保持 `retryable` 原样重试，同一原因与代码位置只登记一条
 失败分派请求（`dispatch_request` 记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）。
-数据库拒绝过的写入见 [`monitor_pending_sql.md`](monitor_pending_sql.md)「被拒写入的记录与单条排除」。
+数据库拒绝过的写入见 [`monitor_pending_sql.md`](monitor_pending_sql.md)「被拒写入的记录与单条排除」。抽取结构或文案导致的数据库/闸门报错会把报错原文送回模型再抽一次，然后重新规划；证据过期、快照过期、过期活动与审阅拒绝不会送回重抽。
 确认 404（文档请求返回 404 且渲染出截图）时停用该来源的全部有效促销及其 offer，没有有效促销则不改动。
 跳转到商家自己登记的网站（`master_business_info.website`）按网站迁移继续处理。
 已有促销或服务行指向同一页面的多家商家各出一份计划；没有对应商家的来源标为 `excluded`。

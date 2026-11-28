@@ -88,7 +88,7 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
         items.append({"item_name": stored_name, "service_id": service_id,
                       "delivered_units": int(quantity) if quantity is not None else None,
                       "unit_price": None})
-    keys = _item_keys(items, offer)
+    keys = _item_keys(items, offer, raw_items)
     if len(keys) != len(set(keys)):
         raise _Review("duplicate_offer_service")
     return items

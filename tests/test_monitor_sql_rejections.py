@@ -181,3 +181,16 @@ def test_failures_are_cleared_only_after_the_replacement_sql_is_applied(tmp_path
     assert select(tmp_path) == []
     event = read_json(path)
     assert event["status"] == "completed" and "db_rejected" not in event and failures(tmp_path) == 0
+
+
+def test_extraction_rejection_stores_the_error_text(tmp_path):
+    path, sql = submitted(tmp_path, "evt2", ready_plan(insert_plan))
+    mark_rejected(sql, NEW_OFFER)
+    select(tmp_path)
+    [entry] = recorded_rejections(tmp_path, URL)
+    assert entry["guard"] == "item_rejected:price_or_discount_words"
+    assert "item_rejected:price_or_discount_words" in entry["error"]
+    assert entry["reextract_attempts"] == 0
+    from utils.monitor_offer_reextract import prior_errors_for_extract, exclusions_for_plan
+    assert prior_errors_for_extract([entry]) == [entry]
+    assert exclusions_for_plan([entry]) == []

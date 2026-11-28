@@ -1,7 +1,7 @@
 # 错误原文取自生产 pending_sql/rejected/ 下的 .error.txt
 import pytest
 
-from utils.db_rejection import is_content_rejection, localize, parse
+from utils.db_rejection import is_content_rejection, is_extraction_rejection, localize, parse
 
 PRICE_WORDS = r"""{"error":{"name":"HttpException","message":"Failed to run sql query: ERROR:  23514: item_rejected:price_or_discount_words: offer 18964 item $20 off your next visit\nCONTEXT:  PL/pgSQL function fn_guard_offer_item() line 10 at RAISE\nSQL statement \"insert into public.promo_offer_items (offer_item_id, item_name, service_id, delivered_units, unit_price, offer_id) values (v_item_1, '$20 off your next visit', NULL, NULL, NULL, v_offer_1)\"\nPL/pgSQL function inline_code_block line 52 at SQL statement\n"}}
 """
@@ -34,6 +34,8 @@ EVIDENCE_EXPIRED = r"""{"error":{"name":"HttpException","message":"Failed to run
 STALE_BEFORE = r"""{"error":{"name":"HttpException","message":"Failed to run sql query: ERROR:  P0001: stale_before: services membership\nCONTEXT:  PL/pgSQL function inline_code_block line 18 at RAISE\n"}}
 """
 STALE_PLAN = r"""{"error":{"name":"HttpException","message":"Failed to run sql query: ERROR:  P0001: stale_plan: promotion https://beautyboostmedspa.com/packages\nCONTEXT:  PL/pgSQL function inline_code_block line 12 at RAISE\n"}}
+"""
+UNIQUE_SERVICE = r"""{"error":{"name":"HttpException","message":"Failed to run sql query: ERROR:  23505: duplicate key value violates unique constraint \"idx_offer_items_unique_offer_service\"\nDETAIL:  Key (offer_id, service_id)=(10, 21) already exists.\n"}}
 """
 REVIEW_REJECTED = ("review_rejected: inserts biorevivespa.com/pages/black-friday-deals whose cards show regular price "
                    "equal to sale price and a gift card (no discount); planned by gemini-2.5-flash-lite seconds before "
@@ -136,3 +138,23 @@ def test_batch_gate_row_of_a_new_offer_is_matched_by_text():
                  _offer(-2, offer_raw_text="Get your first 15 units of Tox for $150"))
     assert localize(parse(BATCH_GATE), plan) == _at("offer", -2, -2)
     assert localize(parse(BATCH_GATE), _plan(_offer(-1, offer_raw_text="Facial $100"))) == _at("file")
+
+
+@pytest.mark.parametrize("text, expected", [
+    (PRICE_WORDS, True),
+    (UNIQUE_SERVICE, True),
+    (PARENTHESIS, True),
+    (BATCH_GATE, True),
+    (NO_DISCOUNT_EXISTING, False),
+    (FINGERPRINT, False),
+    (HUB_CHILD, False),
+    (EVIDENCE_EXPIRED, False),
+    (STALE_BEFORE, False),
+    (STALE_PLAN, False),
+    (REVIEW_REJECTED, False),
+    (BODY_TOO_LARGE, False),
+    (REQUESTED_OFFER, False),
+    (DUPLICATE_SOURCE, False),
+])
+def test_extraction_rejections_are_the_ones_sent_back_to_the_model(text, expected):
+    assert is_extraction_rejection(parse(text)) is expected

@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from utils.db_rejection import is_extraction_guard
 from utils.monitor_image_evidence import _norm, offer_identity
 from utils.monitor_price_plan_offer import offer_rejection
 from utils.monitor_price_store import atomic_json
+from utils.offer_fingerprint import normalize_offer_raw_text
 
 # 拒绝原因的英文说明：告诉模型重新抽取时该怎么改
 REASON_EXPLANATIONS = {
@@ -26,9 +28,10 @@ REASON_EXPLANATIONS = {
         "passage whose price applies to this offer (for a package total, omit the nearby per-unit rate; for a "
         "per-unit offer, omit the nearby package total). Do not join both prices into one offer_raw_text."),
     "duplicate_offer_service": (
-        "Two paid items of this offer resolve to the same service. A buy-one-get-one of the same service may "
-        "list one paid item and one complimentary item; otherwise give each distinct service its own item_name "
-        "and list each paid service once."),
+        "Two items of this offer resolve to the same service. Keep exactly one promo_offer_items row per service. "
+        "For a buy-X-get-Y of the same service, put the paid and complimentary quantities on that single item "
+        "(both counts on the same row, or quantity null when there is no single delivered count) and leave the "
+        "complimentary wording in offer_raw_text; do not split a paid row and a complimentary row."),
     "empty": (
         "An item_name holds only a price or discount (for example '$350' or '20% off'). item_name is the treatment "
         "or product name as the page writes it; prices, percentages and discount wording stay in offer_raw_text "
@@ -39,9 +42,30 @@ REASON_EXPLANATIONS = {
 }
 
 
-def _explanation(reason: str) -> str:
-    return REASON_EXPLANATIONS.get(
+def _explanation(reason: str, error_text: str | None = None) -> str:
+    base = REASON_EXPLANATIONS.get(
         reason, "The validator rejected this offer. Re-quote the page text verbatim and fill only facts the page states.")
+    if not error_text:
+        return base
+    return (
+        base + " A previous planned write of this offer was rejected by the database or a write gate. "
+        "Re-extract the offer so that error cannot recur. The database or gate error was:\n" + error_text
+    )
+
+
+def _offer_key(offer: dict) -> str:
+    return normalize_offer_raw_text(str(offer.get("offer_raw_text") or ""))
+
+
+def _prior_by_key(prior_errors: list[dict]) -> dict[str, dict]:
+    matched = {}
+    for entry in prior_errors:
+        if not entry.get("error") or not is_extraction_guard(entry.get("guard")):
+            continue
+        key = entry.get("offer_key")
+        if key and key not in matched:
+            matched[key] = entry
+    return matched
 
 
 def _correction_schema(schema: dict) -> dict:
@@ -63,23 +87,36 @@ def _same_fact(first: dict, second: dict) -> bool:
 
 
 def second_chance(client, schema: dict, system_prompt: str, source_text: str, markdown: str,
-                  offers: list[dict], directory: Path) -> tuple[list[dict], dict]:
+                  offers: list[dict], directory: Path, prior_errors: list[dict] | None = None) -> tuple[list[dict], dict]:
     if not source_text.strip():
         # 没有可见文本（遮罩清空等）时无从重新引用，也不把模型自己的输出回送给模型
-        return offers, {"rejected": 0, "recovered": 0}
-    reasons = {index: offer_rejection(offer, markdown) for index, offer in enumerate(offers)}
-    rejected = {index: reason for index, reason in reasons.items() if reason}
+        return offers, {"rejected": 0, "recovered": 0, "prior_errors_used": []}
+    prior_errors = list(prior_errors or [])
+    priors = _prior_by_key(prior_errors)
+    reasons, errors = {}, {}
+    for index, offer in enumerate(offers):
+        reason = offer_rejection(offer, markdown)
+        prior = priors.get(_offer_key(offer))
+        if reason or prior:
+            reasons[index] = reason or (prior.get("guard") or "database_rejected")
+            if prior and prior.get("error"):
+                errors[index] = prior["error"]
+    rejected = reasons
     if not rejected:
-        return offers, {"rejected": 0, "recovered": 0}
+        return offers, {"rejected": 0, "recovered": 0, "prior_errors_used": []}
     request = {"content": source_text,
-               "rejected_offers": [{"index": index, "offer": offers[index], "rejection_reason": reason,
-                                    "reason_explanation": _explanation(reason)}
-                                   for index, reason in rejected.items()],
+               "rejected_offers": [
+                   {**{"index": index, "offer": offers[index], "rejection_reason": reason,
+                       "reason_explanation": _explanation(reason, errors.get(index))},
+                    **({"database_error": errors[index]} if index in errors else {})}
+                   for index, reason in rejected.items()],
                "instruction": (
-                   "Each rejected offer failed validation. For each one, re-extract it from the page content: quote one "
-                   "contiguous passage verbatim as offer_raw_text and fill only numbers the page states. Return one "
-                   "correction per fixed offer with rejected_index set to that offer's index; omit an offer you cannot "
-                   "make satisfy the explanation. Do not return offers that were not rejected.")}
+                   "Each rejected offer failed validation or a previous database/gate write. For each one, re-extract it "
+                   "from the page content: quote one contiguous passage verbatim as offer_raw_text and fill only numbers "
+                   "the page states. The same service may appear only once in items[]. If database_error is present, "
+                   "change the offer structure or wording so that error cannot recur. Return one correction per fixed "
+                   "offer with rejected_index set to that offer's index; omit an offer you cannot make satisfy the "
+                   "explanation. Do not return offers that were not rejected.")}
     response = client.create_json_response([
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": json.dumps(request, ensure_ascii=False)}], json_schema=_correction_schema(schema))
@@ -98,7 +135,17 @@ def second_chance(client, schema: dict, system_prompt: str, source_text: str, ma
             continue
         result[index] = candidate
         replaced.add(index)
-    stats = {"rejected": len(rejected), "recovered": len(replaced)}
+    used = []
+    seen = set()
+    for index in rejected:
+        prior = priors.get(_offer_key(offers[index]))
+        if not prior:
+            continue
+        token = prior.get("offer_key") or prior.get("offer_id")
+        if token is not None and token not in seen:
+            used.append(token)
+            seen.add(token)
+    stats = {"rejected": len(rejected), "recovered": len(replaced), "prior_errors_used": used}
     atomic_json(directory / "extraction_second_chance.json",
                 {"rejected": [{"index": index, "reason": reason} for index, reason in rejected.items()],
                  "response": response, "result": result, "stats": stats})

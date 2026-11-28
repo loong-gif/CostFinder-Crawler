@@ -59,6 +59,10 @@ def extraction_system_prompt() -> str:
         "Touch-up fees, monthly fees and membership monthly fees are not charged per unit: do not use price_model=per_unit for them. "
         "price_model=per_unit only when the page states a price per unit ($X/unit, per unit, each); a package or single-treatment total uses price_model=total. "
         "Different services inside one offer each get their own item_name. "
+        "The same service appears only once in items[] of one offer. "
+        "A buy-X-get-Y of the same service is one item: put the paid and complimentary quantities on that "
+        "single row (or leave quantity null if there is no single delivered count) and keep the complimentary "
+        "wording in offer_raw_text; do not split paid and free into two items. "
         "Conditions are extra restrictions with exact evidence; a member-only or new-customer-only restriction is set in is_membership_required / is_new_customer_required and not written into conditions. "
         "Never invent service IDs. Missing service mapping or year is not extraction ambiguity: retain the offer and use null. "
         "A minimum purchase (20+, at least, minimum) is NOT fixed delivered quantity: quantity=null, quantity_kind=minimum. "
@@ -77,7 +81,7 @@ def extraction_system_prompt() -> str:
         "Use only the rendered visible text supplied here; older scrape text is not evidence.")
 
 
-def extract_evidence(artifact: dict, browser: dict, directory: Path, client, service_names: list[str]) -> dict:
+def extract_evidence(artifact: dict, browser: dict, directory: Path, client, service_names: list[str], prior_errors: list | None = None) -> dict:
     client = client or build_client_from_env()
     if client is None:
         raise RuntimeError("extraction_credentials_missing")
@@ -126,7 +130,8 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     # 校验文本与计划使用的 evidence["markdown"] 相同，即页面文本 source_text
     text_offers, second_chance_stats = second_chance(
         client, schema, system_prompt, source_text, source_text,
-        [o for o in payload.get("offers", []) if isinstance(o, dict)], directory)
+        [o for o in payload.get("offers", []) if isinstance(o, dict)], directory,
+        prior_errors=prior_errors)
     claims = []
     offers = []
     for offer in text_offers:

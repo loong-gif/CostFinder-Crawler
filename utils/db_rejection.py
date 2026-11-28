@@ -13,6 +13,18 @@ CONSTRAINT_NAME = re.compile(r'violates [a-z ]*constraint "([^"]+)"')
 GUARD_PREFIX = re.compile(r"((?:item|promotion|offer|membership)_rejected:[a-z_]+|[a-z_]+)(?=:|$)")
 # 这些 P0001 来自执行时机（证据过期、快照过期、序列落后），重新生成计划即可通过
 TIMING_GUARDS = frozenset({"evidence_expired", "stale_before", "stale_plan", "sequence_lag"})
+# 抽取结构或文案导致的内容拒绝：把报错原文送回模型再抽。过期活动、审阅拒绝、促销身份类拒绝不在此列。
+EXTRACTION_GUARDS = frozenset({
+    "batch_gate_failed",
+    "idx_offer_items_unique_offer_service",
+})
+EXTRACTION_PREFIXES = ("item_rejected:", "offer_rejected:", "blanket_offer_rejected:")
+NEVER_REEXTRACT_GUARDS = TIMING_GUARDS | {
+    "review_rejected",
+    "request_body_too_large",
+    "pending_sql_already_applied",
+    "promotion_rejected:expired_campaign",
+}
 # 消息里直接带表名与 plan 操作 id 的核对
 ROW_GUARD = re.compile(r"(?:requested_fields_changed|unexpected_deactivation|ownership_changed): (\w+) (-?\d+)")
 # CONTEXT 中紧邻写入 DO 块那一行的 SQL statement 是写入块自己执行的语句
@@ -45,6 +57,21 @@ def is_content_rejection(parsed: dict) -> bool:
     if state.startswith("23") or state == "42501":
         return True
     return state == "P0001" and parsed["guard"] not in TIMING_GUARDS
+
+
+def is_extraction_guard(guard: str | None) -> bool:
+    """是否属于抽取结构或文案类的核对名。"""
+    text = guard or ""
+    if not text or text in NEVER_REEXTRACT_GUARDS or text.startswith("promotion_rejected:"):
+        return False
+    if text in EXTRACTION_GUARDS or text.startswith(EXTRACTION_PREFIXES):
+        return True
+    return "idx_offer_items_unique" in text
+
+
+def is_extraction_rejection(parsed: dict) -> bool:
+    """拒绝由模型抽出的优惠结构或文案引起，应把报错原文送回模型再抽；不是内容拒绝或时机/审阅/过期活动拒绝时为 False。"""
+    return is_content_rejection(parsed) and is_extraction_guard(parsed.get("guard"))
 
 
 def localize(parsed: dict, plan: dict) -> dict:

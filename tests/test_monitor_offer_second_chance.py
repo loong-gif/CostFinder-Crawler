@@ -2,6 +2,7 @@ import json
 
 from monitor_price_plan_support import RAW, _offer
 from utils.monitor_offer_second_chance import second_chance
+from utils.offer_fingerprint import normalize_offer_raw_text
 from utils.monitor_price_plan_offer import offer_rejection
 
 
@@ -32,7 +33,7 @@ def test_all_valid_offers_do_not_call_the_model(tmp_path):
     assert offer_rejection(offers[0], RAW) is None
     client = ScriptedClient()
     result, stats = _run(client, offers, tmp_path)
-    assert result == offers and stats == {"rejected": 0, "recovered": 0}
+    assert result == offers and stats == {"rejected": 0, "recovered": 0, "prior_errors_used": []}
     assert client.calls == []
 
 
@@ -42,7 +43,7 @@ def test_rejected_offer_is_replaced_by_the_compliant_answer(tmp_path):
     fixed = _extracted()
     client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": fixed}]})
     result, stats = _run(client, [rejected], tmp_path)
-    assert result == [fixed] and stats == {"rejected": 1, "recovered": 1}
+    assert result == [fixed] and stats == {"rejected": 1, "recovered": 1, "prior_errors_used": []}
     request = json.loads(client.calls[0][1]["content"])
     assert request["rejected_offers"][0]["offer"] == rejected and request["rejected_offers"][0]["index"] == 0
     assert request["rejected_offers"][0]["rejection_reason"] and request["rejected_offers"][0]["reason_explanation"]
@@ -62,7 +63,7 @@ def test_valid_offer_returned_again_is_not_duplicated(tmp_path):
                                              {"rejected_index": 1, "offer": fixed},
                                              {"rejected_index": 1, "offer": _extracted()}]})
     result, stats = second_chance(client, {"type": "object"}, "system", page, page, [valid, rejected], tmp_path)
-    assert result == [valid, fixed] and stats == {"rejected": 1, "recovered": 1}
+    assert result == [valid, fixed] and stats == {"rejected": 1, "recovered": 1, "prior_errors_used": []}
 
 
 def test_correction_that_renames_the_item_replaces_its_rejected_offer(tmp_path):
@@ -73,7 +74,7 @@ def test_correction_that_renames_the_item_replaces_its_rejected_offer(tmp_path):
     fixed = _extracted()
     client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": fixed}]})
     result, stats = _run(client, [rejected], tmp_path)
-    assert result == [fixed] and stats == {"rejected": 1, "recovered": 1}
+    assert result == [fixed] and stats == {"rejected": 1, "recovered": 1, "prior_errors_used": []}
 
 
 def test_correction_duplicating_a_kept_offer_is_not_used(tmp_path):
@@ -81,7 +82,7 @@ def test_correction_duplicating_a_kept_offer_is_not_used(tmp_path):
     rejected = _extracted(offer_raw_text="Botox 50 units special $350 for new guests")
     client = ScriptedClient({"corrections": [{"rejected_index": 1, "offer": _extracted()}]})
     result, stats = _run(client, [valid, rejected], tmp_path)
-    assert result == [valid, rejected] and stats == {"rejected": 1, "recovered": 0}
+    assert result == [valid, rejected] and stats == {"rejected": 1, "recovered": 0, "prior_errors_used": []}
 
 
 def test_same_offer_of_another_campaign_is_not_dropped_as_duplicate(tmp_path):
@@ -96,5 +97,65 @@ def test_offer_still_rejected_after_the_second_answer_keeps_the_original(tmp_pat
     still_bad = _extracted(offer_raw_text="Botox 50 units special $300")
     client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": still_bad}]})
     result, stats = _run(client, [rejected], tmp_path)
-    assert result == [rejected] and stats == {"rejected": 1, "recovered": 0}
+    assert result == [rejected] and stats == {"rejected": 1, "recovered": 0, "prior_errors_used": []}
     assert len(client.calls) == 1
+
+
+def test_same_service_items_are_rejected_and_the_explanation_asks_for_one_row(tmp_path):
+    from utils.monitor_offer_second_chance import REASON_EXPLANATIONS
+    page = "Buy 100 units of Xeomin, get 40 units free for $699."
+    rejected = _extracted(
+        offer_raw_text=page, regular_price=None, discount_price=699, is_package=True,
+        items=[{"item_name": "Xeomin", "service_name": "Xeomin", "service_id": 21, "delivered_units": 100,
+                "unit_price": None, "quantity": 100},
+               {"item_name": "Complimentary Xeomin", "service_name": "Xeomin", "service_id": 21,
+                "delivered_units": 40, "unit_price": None, "quantity": 40, "is_free": True}],
+    )
+    assert offer_rejection(rejected, page) == "duplicate_offer_service"
+    explanation = REASON_EXPLANATIONS["duplicate_offer_service"]
+    assert "one promo_offer_items row" in explanation
+    assert "do not split a paid row and a complimentary row" in explanation
+    fixed = _extracted(
+        offer_raw_text=page, regular_price=None, discount_price=699, is_package=False,
+        items=[{"item_name": "Xeomin", "service_name": "Xeomin", "service_id": 21, "delivered_units": 100,
+                "unit_price": None, "quantity": 100}],
+    )
+    assert offer_rejection(fixed, page) is None
+    client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": fixed}]})
+    result, stats = second_chance(client, {"type": "object"}, "system", page, page, [rejected], tmp_path)
+    assert result == [fixed] and stats["rejected"] == 1 and stats["recovered"] == 1
+    request = json.loads(client.calls[0][1]["content"])
+    assert request["rejected_offers"][0]["rejection_reason"] == "duplicate_offer_service"
+    assert "one promo_offer_items row" in request["rejected_offers"][0]["reason_explanation"]
+
+
+def test_reextract_request_includes_the_database_error(tmp_path):
+    error = (
+        "Failed to run sql query: ERROR:  P0001: batch_gate_failed: "
+        "{\"G_units_in_text_not_delivered\": [{\"id\": 1, \"offer_raw_text\": \"Botox 50 units Regular $450 Special $350\"}]}"
+    )
+    offer = _extracted()
+    assert offer_rejection(offer, RAW) is None
+    prior = [{"guard": "batch_gate_failed", "offer_key": normalize_offer_raw_text(RAW),
+              "offer_id": None, "error": error, "reextract_attempts": 0, "scope": "offer"}]
+    fixed = _extracted(items=[{"item_name": "Botox", "service_id": 12, "delivered_units": 50,
+                               "unit_price": 7, "quantity": 50}])
+    client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": fixed}]})
+    result, stats = second_chance(client, {"type": "object"}, "system", RAW, RAW, [offer], tmp_path,
+                                  prior_errors=prior)
+    assert result == [fixed] and stats["prior_errors_used"] == [prior[0]["offer_key"]]
+    request = json.loads(client.calls[0][1]["content"])
+    assert request["rejected_offers"][0]["database_error"] == error
+    assert error in request["rejected_offers"][0]["reason_explanation"]
+
+
+def test_evidence_expired_prior_error_does_not_trigger_reextract(tmp_path):
+    offer = _extracted()
+    prior = [{"guard": "evidence_expired", "offer_key": normalize_offer_raw_text(RAW),
+              "offer_id": 20, "error": "P0001: evidence_expired: captured 2026-11-24T00:00:00+00:00",
+              "reextract_attempts": 0, "scope": "offer"}]
+    client = ScriptedClient()
+    result, stats = second_chance(client, {"type": "object"}, "system", RAW, RAW, [offer], tmp_path,
+                                  prior_errors=prior)
+    assert result == [offer] and stats == {"rejected": 0, "recovered": 0, "prior_errors_used": []}
+    assert client.calls == []

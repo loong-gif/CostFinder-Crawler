@@ -123,13 +123,38 @@ offers 写入、link 新建 `clinic_services`、unlink 超过 2 条、源 URL �
 
 | `scope` | 下一次规划与生成 SQL |
 | --- | --- |
-| `offer` | 按归一化原文 `offer_key` 或已有 `offer_id` 排除这一条（`database_rejected`），同页其他 offer 照常写入，旧 offer 不停用 |
+| `offer` | 按归一化原文 `offer_key` 或已有 `offer_id` 排除这一条（`database_rejected`），同页其他 offer 照常写入，旧 offer 不停用。抽取结构/文案类拒绝在首次重抽完成前先不排除，见下文 |
 | `promotion` | 已有促销只写启用状态，新促销不写 |
 | `file` | 规划不排除内容，只按正文哈希阻止 |
 
 生成 SQL 时正文哈希与记录相同的分店不写文件，回执的 `blocked_branches` 记下这些分店；其余分店执行完后事件仍为
 `retryable` 并计一次失败。全部分店被阻止时事件为 `retryable`（`retry_reason: rejected_plan_repeated`）并计一次失败。
 连续 3 次失败即暂停小时重试（[`monitor_price_sync.md`](monitor_price_sync.md)）。
+
+### 抽取报错送回模型再抽
+
+抽取刚结束时，校验没过的 offer 会把失败原因送回模型再抽一次（`utils/monitor_offer_second_chance.py`）。同一服务拆成两行
+（包括买赠拆成付费项与赠送项）视为抽错，原因是 `duplicate_offer_service`：必须合并成一条 `promo_offer_items`。
+
+执行 SQL 时，若拒绝由抽取结构或文案引起，结算会把**报错原文**记在条目的 `error` 上（不只是原因码）。该来源下次处理时，
+把原文送回同一轮二次抽取，再重新规划；每种优惠身份只重抽一次，避免死循环。用尽次数后，仍按上表排除该 offer。
+
+会送回重抽的核对：
+
+- `item_rejected:`*（如 `too_long`、`price_or_discount_words`）
+- `offer_rejected:`*
+- `blanket_offer_rejected:`*
+- `batch_gate_failed`
+- `idx_offer_items_unique_offer_service`（同一优惠下同一服务两行明细）
+
+不会送回重抽的核对（即使文件被移入 `rejected/`）：
+
+- `evidence_expired`、`stale_before`、`stale_plan`、`sequence_lag`（时机问题，应重新规划或重抓，不是抽错）
+- `promotion_rejected:expired_campaign` 及其他 `promotion_rejected:`*（过期活动不得激活、促销身份规则）
+- `review_rejected`（人工或自动审阅拒绝）
+- 只读令牌（SQLSTATE 25006）、请求过大、非 SQL 报错
+
+相同 SQL 正文哈希仍会被阻止，不会把同一份失败文件反复提交。
 
 ## Variant 对账与批次闸门 F–I
 

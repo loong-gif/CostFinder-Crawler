@@ -1,4 +1,4 @@
-"""误伤真实优惠的抽取/校验：BOGO 同行、单价语境收窄、数量原文稳定。不放宽硬规则。"""
+"""误伤真实优惠的抽取/校验：同一服务买赠不得拆行、单价语境收窄、数量原文稳定。不放宽硬规则。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,7 +20,8 @@ XEOMIN = (
 PAGE = XEOMIN + "\n\n## Related products\nDermal filler $800\nLip booster $250\n"
 
 
-def test_bogo_same_service_items_are_not_duplicate_offer_service():
+def test_bogo_same_service_items_are_duplicate_offer_service():
+    # 买赠同一服务拆成两行是抽错，不是合法的两条明细
     offer = {
         "offer_raw_text": XEOMIN,
         "discount_price": None,
@@ -37,9 +38,18 @@ def test_bogo_same_service_items_are_not_duplicate_offer_service():
         ],
     }
     services = [{"service_id": 21, "business_id": 1, "service_name": "Xeomin", "service_area": None}]
-    items = _resolve_items(offer, services, 1)
-    assert [item["service_id"] for item in items] == [21, 21]
-    assert [item["delivered_units"] for item in items] == [100, 100]
+    try:
+        _resolve_items(offer, services, 1)
+    except _Review as exc:
+        assert str(exc) == "duplicate_offer_service"
+    else:
+        raise AssertionError("expected duplicate_offer_service")
+    from utils.monitor_price_plan_offer import offer_rejection
+    extracted = {
+        **offer,
+        "items": [{**item, "quantity": item["quantity"], "delivered_units": item["quantity"]} for item in offer["items"]],
+    }
+    assert offer_rejection(extracted, XEOMIN) == "duplicate_offer_service"
 
 
 def test_two_paid_items_of_the_same_service_are_still_rejected():
