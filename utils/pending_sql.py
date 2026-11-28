@@ -51,6 +51,16 @@ def read_header(path: Path) -> list[str]:
     return header
 
 
+def text_header(text: str) -> list[str]:
+    """与 read_header 相同，但取自已读入的文本（read_text 已把换行统一为 \\n），审阅不再二次读文件。"""
+    header = []
+    for line in str(text).split("\n"):
+        if not line.startswith("--"):
+            break
+        header.append(line[2:].strip())
+    return header
+
+
 def _from_outage(path: Path) -> bool:
     """文件名开头的 UTC 时间戳落在自托管 Firecrawl 串页故障期间：这些计划的抓取内容不可信，不列为待执行。"""
     name = path.parent.name if path.name == "apply.sql" else path.name

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -11,12 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
-from pglast import ast as pgast
-from pglast import parse_plpgsql, parse_sql
-
-from utils.pending_sql import read_header
-from utils.pending_sql_apply import is_discovery_sql
-from utils.pipeline_db import DO_TAG, EVIDENCE_MAX_AGE
+from utils.discovery_sql_shape import (  # noqa: F401  形态核对的公开函数仍可从本模块导入
+    dml_in_text, generated_empty_shape, generated_source, matches_generated, single_do_body,
+)
+from utils.pending_sql import APPLIED_DIR_NAME, REJECTED_DIR_NAME, text_header
+from utils.pending_sql_apply import is_discovery_sql, sql_snapshot
+from utils.pipeline_db import EVIDENCE_MAX_AGE
 
 AUTO_APPLY = "auto_apply"
 HUMAN = "human"
@@ -41,7 +40,6 @@ _SEASONAL_OR_LIST = re.compile(
 )
 _URL = re.compile(r"https?://[^\s'\"\\]+", re.I)
 _IDLE_WRITE = frozenset({"rejected", "unchanged"})
-_DML = (pgast.InsertStmt, pgast.UpdateStmt, pgast.DeleteStmt)
 
 
 @dataclass(frozen=True)
@@ -62,6 +60,15 @@ class ReviewDecision:
     reasons: tuple[str, ...]
     stage: str | None
     plan_path: str | None = None
+    # 审阅读到的内容的 sql_sha256（与执行时 guarded_sql 的已执行登记同口径），--apply-auto 用它绑定执行内容
+    sql_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class QueuePeer:
+    """待执行队列里的一份文件：kind 为 pending、applied 或 rejected。"""
+    path: Path
+    kind: str
 
 
 def parse_discovery_name(name: str) -> DiscoveryRef | None:
@@ -81,9 +88,9 @@ def parse_discovery_name(name: str) -> DiscoveryRef | None:
     return DiscoveryRef(match["batch"], stage, None, None, rest, match.string)
 
 
-def parse_header(path: Path) -> dict:
+def header_from_text(text: str) -> dict:
     """解析文件头：plan sha256、writes、link 计数、登记 actions、evidence_at。"""
-    lines = read_header(path)
+    lines = text_header(text)
     data: dict = {"lines": lines, "plan_sha256": None, "writes": None, "actions": None,
                   "evidence_at": None, "links": None, "unlinks": None, "services": None, "sources": None}
     for line in lines:
@@ -104,9 +111,13 @@ def parse_header(path: Path) -> dict:
     return data
 
 
+def parse_header(path: Path) -> dict:
+    return header_from_text(sql_snapshot(path)[1])
+
+
 def file_digest(path: Path) -> str:
-    """全文哈希，用来识别待执行/已执行队列里的重复文件。"""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    """全文哈希（与已执行登记的 sql_sha256 同口径），用来识别待执行/已执行队列里的重复文件。"""
+    return sql_snapshot(path)[2]
 
 
 def writes_are_idle(writes: Mapping[str, int] | None) -> bool:
@@ -116,37 +127,8 @@ def writes_are_idle(writes: Mapping[str, int] | None) -> bool:
     return all(key.rsplit(":", 1)[-1] in _IDLE_WRITE or not count for key, count in writes.items())
 
 
-def _queries(node: object) -> list[str]:
-    found: list[str] = []
-    if isinstance(node, dict):
-        expr = node.get("PLpgSQL_expr")
-        if isinstance(expr, dict) and expr.get("query"):
-            found.append(expr["query"])
-        for value in node.values():
-            found.extend(_queries(value))
-    elif isinstance(node, list):
-        for value in node:
-            found.extend(_queries(value))
-    return found
-
-
 def has_dml(path: Path) -> bool:
-    """DO 块里是否有 INSERT/UPDATE/DELETE。解析失败时当作有写入，避免误放行。"""
-    text = Path(path).read_text(encoding="utf-8")
-    if f"do {DO_TAG}" not in text:
-        return True
-    body = text.split(f"do {DO_TAG}", 1)[1].rsplit(f"{DO_TAG};", 1)[0]
-    try:
-        parsed = parse_plpgsql(
-            f"create function discovery_sql_review_dml() returns void language plpgsql "
-            f"as {DO_TAG}{body}{DO_TAG};")
-        for query in _queries(parsed):
-            for raw in parse_sql(query if query.rstrip().endswith(";") else query + ";"):
-                if isinstance(raw.stmt, _DML):
-                    return True
-    except Exception:
-        return True
-    return False
+    return dml_in_text(sql_snapshot(path)[1])
 
 
 def evidence_expired(stamp: str | None, now: datetime) -> bool:
@@ -159,7 +141,7 @@ def evidence_expired(stamp: str | None, now: datetime) -> bool:
 
 
 def source_urls(path: Path) -> list[str]:
-    return _URL.findall(Path(path).read_text(encoding="utf-8"))
+    return _URL.findall(sql_snapshot(path)[1])
 
 
 def seasonal_or_pricelist_urls(urls: Iterable[str]) -> list[str]:
@@ -195,42 +177,6 @@ def find_plan(state_dirs: Sequence[Path], ref: DiscoveryRef) -> Path | None:
     return plan if plan.is_file() else None
 
 
-def plan_digest_matches(path: Path, header: Mapping[str, object], plan_path: Path | None) -> bool:
-    """文件头的 plan sha256 与批次目录里仍在的 apply/登记 SQL 一致。"""
-    digest = header.get("plan_sha256")
-    if not digest or plan_path is None or not Path(plan_path).exists():
-        return False
-    sources = []
-    if plan_path.name == "plan.json":
-        parent = plan_path.parent
-        sources.extend(sorted(parent.joinpath("apply").glob("*.sql")))
-        # 无分片的空事务有时写在计划目录的 apply.sql
-        for sibling in (parent / "apply.sql", parent / "apply" / "apply.sql"):
-            if sibling.is_file():
-                sources.append(sibling)
-    elif plan_path.suffix == ".sql":
-        sources.append(plan_path)
-    elif plan_path.name == "registration.json":
-        sibling = plan_path.with_name("registration.sql")
-        if sibling.is_file():
-            sources.append(sibling)
-    if any(parse_header(source).get("plan_sha256") == digest for source in sources):
-        return True
-    # 空 pages：apply 已被收走时，计划摘要只有 rejected/unchanged 且可见性清单哈希一致也算对得上
-    if plan_path.name == "plan.json":
-        plan = _load_json(plan_path)
-        header_manifest = None
-        for line in header.get("lines") or []:
-            if str(line).startswith("visibility manifest sha256 "):
-                header_manifest = str(line).removeprefix("visibility manifest sha256 ").strip()
-        summary = (plan or {}).get("summary")
-        if (isinstance(summary, Mapping) and writes_are_idle(summary)
-                and writes_are_idle(header.get("writes") if isinstance(header.get("writes"), Mapping) else None)
-                and header_manifest and header_manifest == (plan or {}).get("visibility_manifest_sha256")):
-            return True
-    return False
-
-
 def _link_counts(header: Mapping[str, object], plan: Mapping[str, object] | None) -> dict[str, int]:
     counts = {"links": header.get("links") or 0, "unlinks": header.get("unlinks") or 0,
               "services": header.get("services") or 0, "unresolved": 0, "create_and_link": 0}
@@ -253,8 +199,8 @@ def _load_json(path: Path | None) -> dict | None:
 
 
 def _empty_transaction(ref: DiscoveryRef, header: Mapping[str, object], dml: bool,
-                       plan: Mapping[str, object] | None) -> tuple[bool, list[str]]:
-    """是否为零写入事务。登记默认不算空（即使只有 refresh）。"""
+                       plan: Mapping[str, object] | None, generated_empty: bool) -> tuple[bool, list[str]]:
+    """是否为零写入事务。登记默认不算空（即使只有 refresh）。只有与生成器零写入输出逐字节相同的文件才算空。"""
     reasons: list[str] = []
     if ref.stage == "registration":
         actions = header.get("actions") or {}
@@ -264,12 +210,16 @@ def _empty_transaction(ref: DiscoveryRef, header: Mapping[str, object], dml: boo
             reasons.append("registration_requires_review")
         return False, reasons
     if ref.stage == "pages":
+        if not header.get("evidence_at"):
+            reasons.append("evidence_missing")
         if header.get("writes") is None:
             return False, ["missing_writes_header"]
         if not writes_are_idle(header.get("writes")):
             reasons.append("page_writes")
         if dml:
             reasons.append("dml_in_do_block")
+        if not reasons and not generated_empty:
+            reasons.append("not_generated_empty_shape")
         return not reasons, reasons
     if ref.stage == "link":
         counts = _link_counts(header, plan)
@@ -286,29 +236,52 @@ def _empty_transaction(ref: DiscoveryRef, header: Mapping[str, object], dml: boo
             reasons.append("high_unresolved_ratio")
         if dml and not reasons:
             reasons.append("dml_in_do_block")
-        return not reasons and not dml, reasons
+        if not reasons and not generated_empty:
+            reasons.append("not_generated_empty_shape")
+        return not reasons, reasons
     if ref.stage in {"offers", "activate"}:
         if dml:
             return False, ["offer_or_activate_writes"]
+        if not generated_empty:
+            return False, ["not_generated_empty_shape"]
         return True, []
     return False, ["unknown_stage"]
 
 
+def _duplicate_reasons(path: Path, name: str, peers: Sequence[QueuePeer]) -> list[str]:
+    """已执行的同内容文件（无论文件名，含同名）一律挡住；待执行的同内容文件按 (文件名, 路径) 排序只放行第一份；
+    rejected/ 里的同内容文件沿用原来的处理：不同名的参与排序，同名的不算重复（它不是已执行凭据）。"""
+    others = [peer for peer in peers if peer.path != path]
+    reasons = []
+    applied = sorted(peer.path.name for peer in others if peer.kind == "applied")
+    if applied:
+        reasons.append("duplicate_of_applied:" + applied[0])
+    competing = [peer.path for peer in others
+                 if peer.kind == "pending" or (peer.kind == "rejected" and peer.path.name != name)]
+    first = min([path, *competing], key=lambda item: (item.name, str(item)))
+    if first != path:
+        reasons.append("duplicate_of:" + first.name)
+    return reasons
+
+
 def review_file(path: Path, *, state_dirs: Sequence[Path] = (), now: datetime | None = None,
-                peer_digests: Mapping[str, list[str]] | None = None) -> ReviewDecision:
-    """对一个发现批次 SQL 给出 auto_apply / human / reject_and_replan 及原因。"""
-    path = Path(path)
+                peer_digests: Mapping[str, Sequence[QueuePeer]] | None = None) -> ReviewDecision:
+    """对一个发现批次 SQL 给出 auto_apply / human / reject_and_replan 及原因。文件只读一次，
+    分类与 sql_sha256 都来自这一次读取。"""
+    path = Path(path).resolve()
     ref = parse_discovery_name(path.name)
     if ref is None or not is_discovery_sql(path):
         return ReviewDecision(path, path.name, HUMAN, ("not_discovery_sql",), None)
-    header = parse_header(path)
+    data, text, digest = sql_snapshot(path)
+    header = header_from_text(text)
     plan_path = find_plan(list(state_dirs), ref)
     plan = _load_json(plan_path)
     reasons: list[str] = []
-    dml = has_dml(path)
-    empty, empty_reasons = _empty_transaction(ref, header, dml, plan)
+    generated_empty = generated_empty_shape(ref.stage, text, header)
+    dml = not generated_empty and dml_in_text(text)
+    empty, empty_reasons = _empty_transaction(ref, header, dml, plan, generated_empty)
     reasons.extend(empty_reasons)
-    if seasonal_or_pricelist_urls(source_urls(path)):
+    if seasonal_or_pricelist_urls(_URL.findall(text)):
         reasons.append("seasonal_or_pricelist_url")
         empty = False
     clock = now or datetime.now(timezone.utc)
@@ -319,39 +292,50 @@ def review_file(path: Path, *, state_dirs: Sequence[Path] = (), now: datetime | 
         reasons.append("plan_missing")
         matched = False
     else:
-        matched = plan_digest_matches(path, header, plan_path)
+        source, missing = generated_source(find_batch_dir(list(state_dirs), ref.batch), ref)
+        matched = matches_generated(data, header, source)
         if not matched:
+            if missing:
+                reasons.append(missing)
             reasons.append("plan_digest_mismatch")
-    digest = file_digest(path)
-    peers = [name for name in (peer_digests or {}).get(digest, []) if name != path.name]
-    # 按文件名排序后只保留第一份；第二份及以后不得自动放行
-    later_copy = bool(peers) and path.name != min([path.name, *peers])
-    if later_copy:
-        reasons.append("duplicate_of:" + min(peers))
+    duplicates = _duplicate_reasons(path, path.name, (peer_digests or {}).get(digest, []))
+    if duplicates:
+        reasons.extend(duplicates)
         empty = False
     if expired or (plan_path is not None and not matched):
         verdict = REJECT_AND_REPLAN
-    elif empty and matched and not expired and not later_copy:
+    elif empty and matched and not expired and not duplicates:
         verdict = AUTO_APPLY
         reasons = ["empty_transaction"]
     else:
         verdict = HUMAN
     return ReviewDecision(path, path.name, verdict, tuple(dict.fromkeys(reasons)), ref.stage,
-                          str(plan_path) if plan_path else None)
+                          str(plan_path) if plan_path else None, digest)
 
 
-def collect_peer_digests(paths: Sequence[Path]) -> dict[str, list[str]]:
-    grouped: dict[str, list[str]] = {}
+def _peer_kind(path: Path) -> str:
+    folder = path.parent.name
+    if path.name == "apply.sql" and folder not in {APPLIED_DIR_NAME, REJECTED_DIR_NAME}:
+        folder = path.parent.parent.name
+    return "applied" if folder == APPLIED_DIR_NAME else "rejected" if folder == REJECTED_DIR_NAME else "pending"
+
+
+def collect_peer_digests(paths: Sequence[Path]) -> dict[str, list[QueuePeer]]:
+    grouped: dict[str, list[QueuePeer]] = {}
+    seen: set[Path] = set()
     for path in paths:
-        if path.is_file():
-            grouped.setdefault(file_digest(path), []).append(path.name)
+        path = Path(path).resolve()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        grouped.setdefault(file_digest(path), []).append(QueuePeer(path, _peer_kind(path)))
     return grouped
 
 
 def review_files(paths: Sequence[Path], *, state_dirs: Sequence[Path] = (),
                  now: datetime | None = None, peer_paths: Sequence[Path] = ()) -> list[ReviewDecision]:
-    """按文件名顺序分类；peer_paths 用于与待执行/已执行文件去重。"""
-    ordered = sorted((Path(path) for path in paths), key=lambda path: path.name)
+    """按 (文件名, 路径) 顺序分类；peer_paths 用于与待执行/已执行文件去重。"""
+    ordered = sorted((Path(path).resolve() for path in paths), key=lambda path: (path.name, str(path)))
     peers = collect_peer_digests([*ordered, *[Path(path) for path in peer_paths]])
     return [review_file(path, state_dirs=state_dirs, now=now, peer_digests=peers) for path in ordered]
 
@@ -361,9 +345,10 @@ def peer_queue_files(directories: Sequence[Path]) -> list[Path]:
     found: list[Path] = []
     for directory in directories:
         root = Path(directory)
-        for folder in (root, root / "applied", root / "rejected"):
+        for folder in (root, root / APPLIED_DIR_NAME, root / REJECTED_DIR_NAME):
             if folder.is_dir():
                 found.extend(sorted(folder.glob("*.sql")))
+                found.extend(sorted(folder.glob("*/apply.sql")))
     return found
 
 
@@ -382,3 +367,11 @@ def format_decisions(decisions: Sequence[ReviewDecision]) -> str:
 
 def auto_apply_names(decisions: Sequence[ReviewDecision]) -> list[str]:
     return [item.name for item in decisions if item.verdict == AUTO_APPLY]
+
+
+def auto_apply_contents(decisions: Sequence[ReviewDecision], execution_dir: Path) -> dict[Path, str]:
+    """放行的文件中位于执行目录（第一个待执行目录）本层的：{解析后的路径: 审阅读到的 sql_sha256}。
+    其他目录里的同名文件不能为执行目录里的文件作担保。"""
+    root = Path(execution_dir).resolve()
+    return {item.path: item.sql_sha256 for item in decisions
+            if item.verdict == AUTO_APPLY and item.sql_sha256 and Path(item.path).parent == root}

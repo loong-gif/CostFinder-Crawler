@@ -93,6 +93,16 @@ def test_content_rejection_is_recorded_and_the_event_is_replanned(tmp_path):
     assert failures(tmp_path) == 1 and len(all_records(tmp_path, "pending_sql_rejection")) == 1
 
 
+def test_existing_offer_rejection_records_the_quote_in_the_write(tmp_path):
+    plan = ready_plan()
+    plan["operations"][0]["values"]["offer_raw_text"] = "Facial $80"
+    _, sql = submitted(tmp_path, plan=plan)
+    mark_rejected(sql, EXISTING_OFFER)
+    select(tmp_path)
+    [entry] = recorded_rejections(tmp_path, URL)
+    assert (entry["offer_key"], entry["offer_id"]) == ("facial 80", 20)
+
+
 def test_rejections_accumulate_and_expire_with_a_new_deployment(tmp_path, deployed):
     _, first = submitted(tmp_path)
     mark_rejected(first, EXISTING_OFFER)

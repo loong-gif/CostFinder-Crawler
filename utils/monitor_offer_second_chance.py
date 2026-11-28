@@ -5,9 +5,12 @@ from pathlib import Path
 
 from utils.db_rejection import is_extraction_guard
 from utils.monitor_image_evidence import _norm, offer_identity
-from utils.monitor_price_plan_offer import offer_rejection
+from utils.monitor_offer_reextract import CORRECTION_KEY, correction_identity
+from utils.monitor_price_plan_common import _Review
+from utils.monitor_price_plan_offer import _resolve_items, _validated_offer, offer_rejection
 from utils.monitor_price_store import atomic_json
 from utils.offer_fingerprint import normalize_offer_raw_text
+from utils.offer_purchase_semantics import normalize_purchase_offers
 
 # 拒绝原因的英文说明：告诉模型重新抽取时该怎么改
 REASON_EXPLANATIONS = {
@@ -57,15 +60,36 @@ def _offer_key(offer: dict) -> str:
     return normalize_offer_raw_text(str(offer.get("offer_raw_text") or ""))
 
 
-def _prior_by_key(prior_errors: list[dict]) -> dict[str, dict]:
-    matched = {}
+def _stored_keys(offer: dict, markdown: str) -> set[str]:
+    """抽取原文的键，加上计划会写入的原文键：与 offer_rejection 相同，先做购买语义拆分，再经 _validated_offer
+    清理与收窄原文。数据库拒绝记录的 offer_key 取自写入的原文（monitor_sql_rejections.offer_reference）。"""
+    keys = {_offer_key(offer)}
+    pieces, _ = normalize_purchase_offers([offer], markdown)
+    for piece in pieces:
+        try:
+            master, _ = _validated_offer(piece, markdown, _resolve_items(piece, [], None))
+        except _Review:
+            continue
+        if master is not None:
+            keys.add(normalize_offer_raw_text(master["offer_raw_text"]))
+    return {key for key in keys if key}
+
+
+def _prior_by_key(prior_errors: list[dict]) -> dict[str, list[dict]]:
+    matched: dict[str, list[dict]] = {}
     for entry in prior_errors:
         if not entry.get("error") or not is_extraction_guard(entry.get("guard")):
             continue
         key = entry.get("offer_key")
-        if key and key not in matched:
-            matched[key] = entry
+        if key:
+            matched.setdefault(key, []).append(entry)
     return matched
+
+
+def _match_prior(priors: dict[str, list[dict]], offer: dict, markdown: str) -> list[dict]:
+    """与这条抽取 offer 原文键或写入键相同的拒绝记录（可能是连锁各分店各一条）。命中不止一个不同的键时不猜，返回空。"""
+    keys = [key for key in _stored_keys(offer, markdown) if key in priors]
+    return list(priors[keys[0]]) if len(keys) == 1 else []
 
 
 def _correction_schema(schema: dict) -> dict:
@@ -93,10 +117,13 @@ def second_chance(client, schema: dict, system_prompt: str, source_text: str, ma
         return offers, {"rejected": 0, "recovered": 0, "prior_errors_used": []}
     prior_errors = list(prior_errors or [])
     priors = _prior_by_key(prior_errors)
-    reasons, errors = {}, {}
+    reasons, errors, matched_priors = {}, {}, {}
     for index, offer in enumerate(offers):
         reason = offer_rejection(offer, markdown)
-        prior = priors.get(_offer_key(offer))
+        entries = _match_prior(priors, offer, markdown) if priors else []
+        prior = entries[0] if entries else None
+        if entries:
+            matched_priors[index] = entries
         if reason or prior:
             reasons[index] = reason or (prior.get("guard") or "database_rejected")
             if prior and prior.get("error"):
@@ -133,19 +160,30 @@ def second_chance(client, schema: dict, system_prompt: str, source_text: str, ma
         if any(_same_fact(candidate, kept) for position, kept in enumerate(result) if position != index
                and (position not in rejected or position in replaced)):
             continue
+        if index in matched_priors:
+            # 改正它所替换的拒绝记录身份写回改正本身：计划只让这一条改正越过这些记录，原件与其他同键 offer 照常排除
+            candidate = {**candidate, CORRECTION_KEY: {
+                "identities": [correction_identity(entry) for entry in matched_priors[index]]}}
         result[index] = candidate
         replaced.add(index)
-    used = []
-    seen = set()
+    used, identities = [], []
+    seen, seen_identities = set(), []
     for index in rejected:
-        prior = priors.get(_offer_key(offers[index]))
-        if not prior:
-            continue
-        token = prior.get("offer_key") or prior.get("offer_id")
-        if token is not None and token not in seen:
-            used.append(token)
-            seen.add(token)
+        for prior in matched_priors.get(index, []):
+            token = prior.get("offer_key") or prior.get("offer_id")
+            if token is not None and token not in seen:
+                used.append(token)
+                seen.add(token)
+            identity = correction_identity(prior)
+            if identity not in seen_identities:
+                identities.append(identity)
+                seen_identities.append(identity)
     stats = {"rejected": len(rejected), "recovered": len(replaced), "prior_errors_used": used}
+    if identities:
+        stats["prior_identities_used"] = identities
+        stats["accepted_corrections"] = [
+            {"index": index, "identities": result[index][CORRECTION_KEY]["identities"]}
+            for index in sorted(replaced) if CORRECTION_KEY in result[index]]
     atomic_json(directory / "extraction_second_chance.json",
                 {"rejected": [{"index": index, "reason": reason} for index, reason in rejected.items()],
                  "response": response, "result": result, "stats": stats})

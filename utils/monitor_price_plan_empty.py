@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from utils.decision_questions import offer_kinds
-from utils.monitor_price_plan_common import _text
+from utils.monitor_price_plan_common import OFFERS, PROMOTIONS, _text
 
 # 不作为 offer 收录的内容：会员档与会员权益、礼品卡与积分项目。页面上仍保留时随页面一起停用。
 # 会员专享的治疗优惠（is_membership_required）仍是 offer，只按决策模型判定的种类区分，不看标志位
@@ -32,3 +32,21 @@ def without_offers_verified(evidence: dict, markdown: str, active_offers: list[d
     not_offers = _not_offer_quotes(active_offers, page, expired_quotes)
     return all(quote in expired_quotes or quote not in page or quote in not_offers
                for quote in (_text(o.get("offer_raw_text")) for o in active_offers))
+
+
+def deactivate_missing(emit, offers, promotions, *, complete, empty_verified, matched, selected, expired):
+    """证据完整时停用消失的记录。仅证实活动过期时，停用范围限于对应活动。"""
+    if complete:
+        for offer in offers:
+            if (offer.get("is_active") is True and offer["id"] not in matched
+                    and (expired is None or offer["promotion_id"] in expired)):
+                emit(OFFERS, {"is_active": False}, offer)
+        for promotion in promotions:
+            if (promotion.get("is_active") is True and promotion["promotion_id"] not in selected
+                    and (expired is None or promotion["promotion_id"] in expired)):
+                emit(PROMOTIONS, {"is_active": False}, promotion)
+    elif empty_verified:
+        for table, rows in ((OFFERS, offers), (PROMOTIONS, promotions)):
+            for row in rows:
+                if row.get("is_active") is True:
+                    emit(table, {"is_active": False}, row)

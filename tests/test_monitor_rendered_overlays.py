@@ -40,7 +40,7 @@ class FakePage:
              "params": {"type": "Document", "frameId": FRAME_ID,
                         "response": {"status": 200, "url": "https://clinic.example/offers"}}}]
 
-    def wait_loaded(self):
+    def wait_document_ready(self):
         pass
 
     def call(self, method, **params):

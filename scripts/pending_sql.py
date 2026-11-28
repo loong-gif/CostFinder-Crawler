@@ -13,9 +13,9 @@ from pathlib import Path
 from utils.monitor_host import BASE, HOST, mark_applied_remote, pull_pending
 from utils.pending_sql import list_pending, mark_applied
 from utils.launchd_agents import install_plist, load_agent
-from utils.pending_sql_apply import (LAUNCHD_LABEL, apply_pulled, automatic, is_discovery_sql, keychain_token,
-                                    reject_pulled, reviewed, supabase_session)
-from utils.discovery_sql_review import auto_apply_names, format_decisions, peer_queue_files, review_files
+from utils.pending_sql_apply import (LAUNCHD_LABEL, apply_pulled, approved, automatic, is_discovery_sql,
+                                    keychain_token, reject_pulled, reviewed, supabase_session)
+from utils.discovery_sql_review import auto_apply_contents, format_decisions, peer_queue_files, review_files
 from utils.pipeline_run import PROJECT_ROOT
 
 DEFAULT_STATE_DIRS = (
@@ -27,17 +27,19 @@ PULL_DIR = PROJECT_ROOT / "output" / "self_hosted_monitor_state" / "pending_sql"
 DEFAULT_DIRS = (PULL_DIR, PROJECT_ROOT / "output" / "data_quality_state" / "pending_sql")
 
 
-def _apply(pulled_dir: Path, base: str, host: str, select=automatic) -> int:
+def _apply(pulled_dir: Path, base: str, host: str, select=automatic, expected=None) -> int:
     token = keychain_token()
 
     async def run() -> dict:
         async with supabase_session(token) as client:
-            return await apply_pulled(pulled_dir, client, base=base, host=host, select=select)
+            return await apply_pulled(pulled_dir, client, base=base, host=host, select=select, expected=expected)
     report = asyncio.run(run())
     for path in report["applied"]:
         print(f"applied {path}")
     for path, guard in report["rejected"]:
         print(f"rejected {path} ({guard})")
+    for path, reason in report.get("skipped", []):
+        print(f"skipped {path} ({reason})")
     if report["stopped"]:
         print(f"stopped {report['stopped']}\n{report['error']}")
     print(f"summary: applied {len(report['applied'])}, rejected {len(report['rejected'])}, "
@@ -91,14 +93,11 @@ def main() -> int:
         print(format_decisions(decisions), end="")
         if not args.apply_auto:
             return 0
-        names = auto_apply_names(decisions)
-        if not names:
+        # 只执行第一个目录（执行目录）里被放行的那几个路径，且内容必须与审阅时读到的相同（guarded_sql 核对）
+        contents = auto_apply_contents(decisions, pulled_dir)
+        if not contents:
             return 0
-        waiting = {path.name for path, _ in list_pending(pulled_dir)}
-        names = [name for name in names if name in waiting]
-        if not names:
-            return 0
-        return _apply(pulled_dir, args.remote_base, args.host, select=reviewed(names))
+        return _apply(pulled_dir, args.remote_base, args.host, select=approved(contents), expected=contents)
     if args.install_schedule:
         path = install_plist(LAUNCHD_LABEL)
         load_agent(LAUNCHD_LABEL, path)

@@ -1,7 +1,8 @@
 import json
 
 from monitor_price_plan_support import RAW, _offer
-from utils.monitor_offer_second_chance import second_chance
+from utils.monitor_offer_reextract import CORRECTION_KEY
+from utils.monitor_offer_second_chance import _match_prior, _prior_by_key, second_chance
 from utils.offer_fingerprint import normalize_offer_raw_text
 from utils.monitor_price_plan_offer import offer_rejection
 
@@ -143,10 +144,29 @@ def test_reextract_request_includes_the_database_error(tmp_path):
     client = ScriptedClient({"corrections": [{"rejected_index": 0, "offer": fixed}]})
     result, stats = second_chance(client, {"type": "object"}, "system", RAW, RAW, [offer], tmp_path,
                                   prior_errors=prior)
-    assert result == [fixed] and stats["prior_errors_used"] == [prior[0]["offer_key"]]
+    identity = {"business_id": None, "offer_key": prior[0]["offer_key"], "offer_id": None}
+    # 改正带上它改正的拒绝记录身份，计划只放行这一条
+    assert result == [{**fixed, CORRECTION_KEY: {"identities": [identity]}}]
+    assert stats["prior_errors_used"] == [prior[0]["offer_key"]]
+    assert stats["prior_identities_used"] == [identity]
+    assert stats["accepted_corrections"] == [{"index": 0, "identities": [identity]}]
     request = json.loads(client.calls[0][1]["content"])
     assert request["rejected_offers"][0]["database_error"] == error
     assert error in request["rejected_offers"][0]["reason_explanation"]
+
+
+def test_prior_error_recorded_on_the_narrowed_stored_text_matches_the_raw_offer():
+    """数据库拒绝记录的 offer_key 取自写入的（收窄后的）原文；抽取原文更长时也要对上这条记录。"""
+    from utils.offer_price_context import narrow_offer_price_passage
+    raw = "New Patient Special 40 units for $499. New patients $12/unit; Spa members $11/unit."
+    page = "New Patient Specials\n" + raw + "\nBook now"
+    offer = _offer(offer_raw_text=raw, discount_price=499, regular_price=None, price_model="total",
+                   items=[{"item_name": "Botox", "quantity": 40, "unit_type": "unit", "unit_price": None}])
+    narrowed = narrow_offer_price_passage(raw, page, 499)
+    assert narrowed and normalize_offer_raw_text(narrowed) != normalize_offer_raw_text(raw)
+    prior = [{"guard": "batch_gate_failed", "business_id": 7, "offer_key": normalize_offer_raw_text(narrowed),
+              "offer_id": None, "error": "P0001: batch_gate_failed", "reextract_attempts": 0, "scope": "offer"}]
+    assert _match_prior(_prior_by_key(prior), offer, page) == prior
 
 
 def test_evidence_expired_prior_error_does_not_trigger_reextract(tmp_path):

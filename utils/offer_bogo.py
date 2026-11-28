@@ -15,19 +15,11 @@ def _core_service_name(name: str) -> str:
     return _text(_FULFILLMENT.sub(" ", name)) or _text(name)
 
 
-def _item_service_key(item: dict, raw: dict | None = None) -> tuple:
-    raw = raw or {}
+def _item_service_key(item: dict, accepted_name: str | None) -> tuple:
+    """一行的服务键：解析出的 service_id；没有时用已接受的服务名提示（原文支持的 service_name），再退回 item_name。
+    解析时丢掉的提示（原文不支持的 service_name、没有对上目录的 service_id）不参与判断。"""
     service_id = item.get("service_id")
-    if service_id is None:
-        service_id = raw.get("service_id")
     if service_id is not None:
         return ("id", service_id)
-    name = raw.get("service_name") or item.get("service_name") or item.get("item_name") or raw.get("item_name")
+    name = accepted_name or item["item_name"]
     return ("name", _core_service_name(str(name or "")))
-
-
-def _item_keys(items: list[dict], offer: dict, raw_items: list[dict] | None = None) -> list[tuple]:
-    raw_items = raw_items if raw_items is not None else offer.get("items") or []
-    if len(raw_items) != len(items):
-        raw_items = [{}] * len(items)
-    return [_item_service_key(item, raw) for item, raw in zip(items, raw_items)]

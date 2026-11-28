@@ -70,6 +70,29 @@ def test_two_paid_items_of_the_same_service_are_still_rejected():
         raise AssertionError("expected duplicate_offer_service")
 
 
+def test_dropped_service_hints_do_not_make_different_items_duplicates():
+    # 原文不支持的 service_name 提示、没有对上目录的 service_id 在解析时被丢掉，重复判断也不能用它们
+    text = "Botox 20 units and Dysport 50 units for $500"
+    unsupported_name = {"offer_raw_text": text, "quantity_kind": "fixed", "items": [
+        {"item_name": "Botox", "service_name": "Xeomin", "quantity": 20},
+        {"item_name": "Dysport", "service_name": "Xeomin", "quantity": 50}]}
+    assert [i["item_name"] for i in _resolve_items(unsupported_name, [], 1)] == ["Botox", "Dysport"]
+    unresolved_id = {"offer_raw_text": text, "quantity_kind": "fixed", "items": [
+        {"item_name": "Botox", "service_id": 99, "quantity": 20},
+        {"item_name": "Dysport", "service_id": 99, "quantity": 50}]}
+    assert [i["service_id"] for i in _resolve_items(unresolved_id, [], 1)] == [None, None]
+    # 原文支持的提示照样判重
+    accepted = {"offer_raw_text": "Buy 100 units of Xeomin, get 40 units free", "quantity_kind": "fixed", "items": [
+        {"item_name": "Xeomin", "service_name": "Xeomin", "quantity": 100},
+        {"item_name": "Bonus units", "service_name": "Xeomin", "quantity": 40}]}
+    try:
+        _resolve_items(accepted, [], 1)
+    except _Review as exc:
+        assert str(exc) == "duplicate_offer_service"
+    else:
+        raise AssertionError("expected duplicate_offer_service")
+
+
 def test_package_total_next_to_a_unit_rate_narrows_to_the_total_passage():
     raw = ("New Patient Special 40 units for $499. New patients $12/unit; Spa members $11/unit.")
     page = "New Patient Specials\n" + raw + "\nBook now"
@@ -113,6 +136,27 @@ def test_invented_quantity_is_cleared_but_an_evidenced_overflow_still_fails():
         assert str(exc) == "unrepresentable_delivered_quantity"
     else:
         raise AssertionError("expected unrepresentable_delivered_quantity")
+
+
+def test_quantity_uses_the_shared_evidence_rule_before_the_storage_limit():
+    # mL / mg 是核验器认可的数量单位：原文写明的数量保留，超出 smallint 的照样失败
+    kept = {"offer_raw_text": "Sculptra 2 mL special $900", "quantity_kind": "fixed",
+            "items": [{"item_name": "Sculptra", "quantity": 2}]}
+    assert _resolve_items(kept, [], 1)[0]["delivered_units"] == 2
+    overflow = {"offer_raw_text": "Bulk saline 40000 mL $10", "quantity_kind": "fixed",
+                "items": [{"item_name": "Saline", "quantity": 40000}]}
+    try:
+        _resolve_items(overflow, [], 1)
+    except _Review as exc:
+        assert str(exc) == "unrepresentable_delivered_quantity"
+    else:
+        raise AssertionError("expected unrepresentable_delivered_quantity")
+    # 买赠只认交付总数：付费数不是交付数量（与 offer 核验相同）
+    bogo = {"offer_raw_text": "Buy 100 units of Xeomin, get 40 units free for $699", "quantity_kind": "fixed",
+            "items": [{"item_name": "Xeomin", "quantity": 100}]}
+    assert _resolve_items(bogo, [], 1)[0]["delivered_units"] is None
+    delivered = {**bogo, "items": [{"item_name": "Xeomin", "quantity": 140}]}
+    assert _resolve_items(delivered, [], 1)[0]["delivered_units"] == 140
 
 
 def test_nearby_fragment_quote_is_recovered_as_the_page_passage():

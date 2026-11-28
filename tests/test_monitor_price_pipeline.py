@@ -9,7 +9,7 @@ import pytest
 from scripts.firecrawl_self_hosted_monitor import run_monitor
 from scripts.run_monitor_price_sync import prepare_event
 from utils.monitor_event_queue import enqueue_expired_campaign_checks, retry_failed_scrape_urls, verified_batch_results
-from utils.monitor_price_extract import extract_evidence
+from utils.monitor_price_extract import _text_with_variant_evidence, extract_evidence
 from utils import state_docs
 from utils.monitor_price_store import atomic_json, manual_protections, read_json, run_lock
 from utils.monitor_rendered_checks import resources_complete
@@ -169,6 +169,12 @@ def test_page_text_reaches_the_model_without_unicode_escapes(tmp_path):
         "text":"Buy 20 units of Xeomin® – We’re open"},tmp_path,Recorder([]),SERVICE_NAMES)
     # 转义成 ® 的原文让模型在抄写时陷入无尽的 \n
     assert "Xeomin® – We’re open" in sent[0] and "\\u00ae" not in sent[0]
+
+
+def test_selected_variant_text_survives_a_plain_recommended_section():
+    page_text = "Hydrafacial\nChoose a treatment\nYou may also like\nGift card $50"
+    quote = "Hydrafacial Deluxe Sale $199"
+    assert _text_with_variant_evidence(page_text, quote) == "Hydrafacial\nChoose a treatment\n" + quote
 
 
 def test_offer_text_may_summarize_but_its_amounts_must_be_on_the_page(tmp_path):

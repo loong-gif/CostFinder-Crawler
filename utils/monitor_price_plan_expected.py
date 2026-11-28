@@ -13,8 +13,10 @@ from utils.offer_stage_spec import BENIGN_REASONS
 def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, observed_date: str | None,
                             promotions: list[dict], services: list[dict], business_id: int,
                             plan: dict, warning, expired_campaigns: list,
-                            rejected_keys: set[str]) -> tuple[list, int, set[str]]:
-    """返回 (当前 offer, 不构成促销的条数, 已过期 offer 的原文)。rejected_keys 是数据库拒过的 offer 原文键。"""
+                            rejected_keys: set[str],
+                            index_keys: dict[int, set[str]] | None = None) -> tuple[list, int, set[str]]:
+    """返回 (当前 offer, 不构成促销的条数, 已过期 offer 的原文)。rejected_keys 是数据库拒过的 offer 原文键；
+    index_keys 为已采用改正的 offer 下标各自仍要排除的键（去掉了它改正的那条记录）。"""
     expected: list[tuple[dict, list[dict], dict, dict, int]] = []
     non_promo = 0
     expired_quotes: set[str] = set()
@@ -63,7 +65,8 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
             if units_not_delivered(master, [{**item, "action": "insert"} for item in resolved_items]):
                 warning("units_in_text_not_delivered", index)
                 continue
-            if normalize_offer_raw_text(master["offer_raw_text"]) in rejected_keys:
+            excluded = (index_keys or {}).get(index, rejected_keys)
+            if normalize_offer_raw_text(master["offer_raw_text"]) in excluded:
                 warning("database_rejected", index)
                 continue
             if master["price_model"] == "from":

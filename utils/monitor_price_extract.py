@@ -18,6 +18,12 @@ from utils.render_review import claim_matches
 from utils.rendered_visibility_gate import normalize_claim
 
 
+def _text_with_variant_evidence(page_text: str, variant_text: str) -> str:
+    # 纯文本的推荐区块可延伸到文本末尾，因此先过滤页面，再追加已核验的规格证据。
+    filtered = without_related_product_sections(page_text)
+    return "\n".join(text for text in (filtered, variant_text) if text)
+
+
 def extraction_schema(service_names: list[str]) -> dict:
     schema = with_service_enum(base_offer_schema(), service_names)
     offer = schema["properties"]["offers"]["items"]
@@ -112,8 +118,7 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     # Text extraction never receives image candidates; image facts bypass a third reinterpretation.
     variants = visible_variant_offers(browser)
     variant_text = "\n".join(offer["offer_raw_text"] for offer in variants)
-    source_text = without_related_product_sections(
-        visible_text + ("\n" + variant_text if variant_text else ""))
+    source_text = _text_with_variant_evidence(visible_text, variant_text)
     schema = extraction_schema(service_names)
     verified_quotes = list(dict.fromkeys(browser.get("verified_quotes", [])))
     if verified_quotes:
@@ -186,8 +191,8 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     if browser.get("image_review_required") and not image_write_enabled:
         image_complete=False
     if ocr["text"]:
-        source_text += "\n" + ocr["text"]
-    source_text = without_related_product_sections(source_text)
+        page_text = without_related_product_sections(visible_text)
+        source_text = _text_with_variant_evidence(page_text + "\n" + ocr["text"], variant_text)
     empty_quote = payload.get("no_current_offers_quote")
     explicitly_empty = bool(empty_quote and normalize_claim(empty_quote) in normalize_claim(visible_text)
                             and not offers)

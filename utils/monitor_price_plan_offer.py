@@ -12,9 +12,9 @@ from utils.db_write_rules import has_discount_value, offer_text_problem, stored_
 from utils.offer_conditions import _normalize_text, section_context
 from utils.offer_scope_filter import short_item_label
 from utils.offer_evidence_validator import (
-    stated_paid_and_delivered, validate_offer_evidence,
+    _quantity_supported, stated_paid_and_delivered, validate_offer_evidence,
 )
-from utils.offer_bogo import _item_keys
+from utils.offer_bogo import _item_service_key
 from utils.offer_price_context import narrow_offer_price_passage, unit_price_context_is_ambiguous
 from utils.decision_questions import requires_new_customer
 from utils.service_price_guard import infer_explicit_per_unit_price
@@ -30,11 +30,13 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
         raise _Review("missing_or_invalid_items")
     blanket = is_blanket_offer_text(offer.get("offer_raw_text"))
     items = []
+    keys = []
     for item in raw_items:
         candidate_name = item.get("service_name")
         invalid_hint = bool(candidate_name and _text(candidate_name) != "others" and not service_supported_by_source(candidate_name, offer.get("source_offer_raw_text", offer.get("offer_raw_text"))))
         if invalid_hint:
             candidate_name = None
+        accepted_name = candidate_name if candidate_name and _text(candidate_name) != "others" else None
         if not candidate_name or _text(candidate_name) == "others":
             candidate_name = item.get("item_name")
         name = str(candidate_name or "").strip()
@@ -72,23 +74,17 @@ def _resolve_items(offer: dict, services: list[dict], business_id: int) -> list[
         if offer.get("quantity_kind", "fixed") != "fixed":
             quantity = None
         raw_text = str(offer.get("offer_raw_text") or "")
-        # 原文里没有写成数量的数字（年份、货号）先清掉，避免在 smallint 上限上翻转失败
-        if quantity is not None:
-            shown = re.escape(f"{quantity:g}")
-            counts = stated_paid_and_delivered(raw_text)
-            mentioned = bool(re.search(
-                rf"\b{shown}\s*(?:units?|vials?|syringes?|sessions?|treatments?|areas?|items?)\b",
-                raw_text, re.I))
-            if counts and quantity in (counts[0], counts[1] - counts[0], counts[1]):
-                mentioned = True
-            if not mentioned:
-                quantity = None
+        # 原文里没有写成数量的数字（年份、货号）先清掉，避免在 smallint 上限上翻转失败；与 offer 核验同一个数量证据规则
+        # （含 mL、mg 等单位；买赠只认交付总数，不认付费数），原文写明的数量再按存储上限检查
+        if quantity is not None and not _quantity_supported(quantity, raw_text):
+            quantity = None
         if quantity is not None and (quantity != quantity.to_integral_value() or quantity > 32767):
             raise _Review("unrepresentable_delivered_quantity")
-        items.append({"item_name": stored_name, "service_id": service_id,
-                      "delivered_units": int(quantity) if quantity is not None else None,
-                      "unit_price": None})
-    keys = _item_keys(items, offer, raw_items)
+        resolved = {"item_name": stored_name, "service_id": service_id,
+                    "delivered_units": int(quantity) if quantity is not None else None,
+                    "unit_price": None}
+        items.append(resolved)
+        keys.append(_item_service_key(resolved, accepted_name))
     if len(keys) != len(set(keys)):
         raise _Review("duplicate_offer_service")
     return items

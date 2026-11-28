@@ -93,6 +93,8 @@ class EgoCdpPage:
         self.session.trust_env = False
         self.events: list[dict] = []
         self.deadline = deadline
+        # 最近一次 Page.navigate：loaderId（跨文档导航才有）与导航前事件列表的位置
+        self.navigation: dict | None = None
 
     def _send(self, message: dict, timeout: float):
         try:
@@ -118,9 +120,12 @@ class EgoCdpPage:
         remaining = min(65, self.deadline - time.monotonic())
         if remaining <= 0:
             raise RuntimeError("rendered_page_timeout")
+        mark = len(self.events)
         # ego 内部超时比本地 HTTP 超时早 2 秒，让浏览器端先返回错误原文
         value = self._send({"op":"cdp","method":method,"params":params,
                             "timeout":int(max(1, remaining - 2) * 1000)}, remaining)
+        if method == "Page.navigate":
+            self.navigation = {"loaderId": (value or {}).get("loaderId"), "mark": mark}
         self._drain_events()
         return value or {}
 
@@ -133,9 +138,26 @@ class EgoCdpPage:
             raise RuntimeError("rendered_frame_failed")
         return result.get("result",{}).get("value")
 
-    def wait_loaded(self):
+    def _navigation_committed(self) -> bool:
+        """跨文档导航等本次 loaderId 的主框架提交；同一文档导航沿用当前文档。"""
+        navigation = self.navigation or {}
+        loader = navigation.get("loaderId")
+        if not loader:
+            return True
+        for event in self.events[navigation.get("mark", 0):]:
+            method, params = event.get("method"), event.get("params") or {}
+            frame = params.get("frame") or {}
+            if method == "Page.frameNavigated" and frame.get("loaderId") == loader and not frame.get("parentId"):
+                return True
+        return False
+
+    def wait_document_ready(self):
+        """等到新导航的文档进入 interactive 或 complete 即返回，不等整页 load 事件（长轮询、分析脚本、
+        挂起的图片会让 load 一直不来）；滚动脚本自己再等 readyState 离开 loading。最多 60 秒。"""
         deadline = min(time.monotonic() + 60, self.deadline)
-        while not any(event.get("method") == "Page.loadEventFired" for event in self.events):
+        while True:
+            if self._navigation_committed() and self.evaluate("document.readyState") in ("interactive", "complete"):
+                return
             if time.monotonic() >= deadline:
                 raise RuntimeError("rendered_page_timeout")
             time.sleep(.3)

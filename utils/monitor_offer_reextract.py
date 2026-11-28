@@ -47,25 +47,75 @@ def prior_errors_for_extract(entries: list[dict]) -> list[dict]:
     return [entry for entry in entries if can_reextract(entries, entry)]
 
 
-def mark_reextract_used(root: Path, url: str, used: list) -> None:
-    """把本次已送回模型的优惠身份记一次重抽。used 为 offer_key 或已有 offer_id。"""
-    if not used:
+def mark_reextract_used(root: Path, url: str, used: list, identities: list[dict] | None = None) -> None:
+    """把本次已送回模型的优惠身份记一次重抽。identities 为送回模型的拒绝记录身份
+    （business_id、offer_key、offer_id），按商家与 offer 身份逐条对应；旧的调用只给 used（offer_key 或已有 offer_id）。"""
+    if not used and not identities:
         return
     subject = normalize_source_url(url)
     entries = latest_record(root, REJECTION_KIND, subject)
     if not entries:
         return
-    keys = set(used)
+    keys = set(used or [])
     changed = False
     for entry in entries:
         if not is_extraction_entry(entry):
             continue
-        offer_key, offer_id = entry.get("offer_key"), entry.get("offer_id")
-        if (offer_key and offer_key in keys) or (offer_id and offer_id in keys):
+        if identities is not None:
+            hit = any(_same_offer(entry, identity) for identity in identities)
+        else:
+            offer_key, offer_id = entry.get("offer_key"), entry.get("offer_id")
+            hit = bool((offer_key and offer_key in keys) or (offer_id and offer_id in keys))
+        if hit:
             entry["reextract_attempts"] = entry.get("reextract_attempts", 0) + 1
             changed = True
     if changed:
         add_record(root, REJECTION_KIND, entries, subject=subject)
+
+
+# 二次抽取里被采用的改正带上它所改正的拒绝记录身份（extract 写入 offer，计划读取），不写入数据库
+CORRECTION_KEY = "reextract_correction"
+
+
+def correction_identity(entry: dict) -> dict:
+    return {"business_id": entry.get("business_id"), "offer_key": entry.get("offer_key"),
+            "offer_id": entry.get("offer_id")}
+
+
+def accepted_corrections(raw_offers: list, rejected: list[dict], business_id: int) -> dict[int, list[dict]]:
+    """{offer 下标: 该 offer 作为已采用改正可以越过的拒绝记录}。只认本商家、抽取类且与改正所带身份为同一 offer 的
+    记录；同一条记录对应到不止一个 offer（购买语义拆分、重复抽取）时不猜，哪个都不放行。"""
+    claims: dict[int, set[int]] = {}
+    for index, raw in enumerate(raw_offers):
+        marker = raw.get(CORRECTION_KEY) if isinstance(raw, dict) else None
+        if not isinstance(marker, dict):
+            continue
+        for identity in marker.get("identities") or []:
+            if not isinstance(identity, dict) or identity.get("business_id") != business_id:
+                continue
+            for position, entry in enumerate(rejected):
+                if entry.get("scope") == "offer" and is_extraction_entry(entry) and _same_offer(entry, identity):
+                    claims.setdefault(position, set()).add(index)
+    found: dict[int, list[dict]] = {}
+    for position, indexes in sorted(claims.items()):
+        if len(indexes) == 1:
+            found.setdefault(next(iter(indexes)), []).append(rejected[position])
+    return found
+
+
+def correction_exemptions(raw_offers: list, rejected: list[dict],
+                          business_id: int) -> tuple[dict[int, set[str]], dict[int, frozenset]]:
+    """已采用改正在本轮规划中的放行范围：({offer 下标: 仍要排除的原文键}, {offer 下标: 可以写入的已有 offer id})。
+    只去掉它改正的那几条记录；同一键或同一 id 还有别的拒绝记录时照样排除。"""
+    keys: dict[int, set[str]] = {}
+    ids: dict[int, frozenset] = {}
+    for index, passed in accepted_corrections(raw_offers, rejected, business_id).items():
+        remaining = [entry for entry in rejected if not any(entry is item for item in passed)]
+        keys[index] = {entry["offer_key"] for entry in remaining if entry.get("offer_key")}
+        still = {entry.get("offer_id") for entry in remaining if entry.get("offer_id")}
+        ids[index] = frozenset(entry["offer_id"] for entry in passed
+                               if entry.get("offer_id") and entry["offer_id"] > 0 and entry["offer_id"] not in still)
+    return keys, ids
 
 
 def recorded_plan_exclusions(root: Path, url: str) -> list[dict]:

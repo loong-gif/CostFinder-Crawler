@@ -48,11 +48,20 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 自动审阅用 `pending-sql --auto-review`：只分类、打印，默认不执行、不拉取。同时满足以下条件才标为
 `auto_apply`（见 `utils/discovery_sql_review.py`）：
 
-1. 文件头的 plan sha256 与对应批次目录里仍在的 `plan.json` / `apply/*.sql`（或登记 SQL）一致；
-2. 类型是 pages 且 `writes` 为空（或只有 rejected/unchanged），DO 块无 DML；或 link / activate / offers 为零写入的空事务；
-3. pages 的 `evidence_at` 距分类时不超过 24 小时（过期为 `reject_and_replan`，不是放行）；
-4. 不是另一份待执行或已执行文件的全文重复（按正文哈希去重，只保留文件名排序后的第一份）；
+1. 文件与它自己的生成分片逐字节相同：入队名 `<批次>_<阶段>_<轮次>_<尝试>_<分片>.sql` 对应
+   `plans/<轮次>/<阶段>/<尝试>/apply/<分片>.sql`（`utils/discovery_sql.py` 的 `collect_sql`），批次 `state.json`
+   的 `pending` 记有该文件时须指向同一分片；同目录其他分片、计划目录旁的 `apply.sql` 或可见性清单哈希都不能代替；
+2. 整个文件经 pglast 解析恰好是一条 DO 语句，且与生成器为零条业务语句渲染的结果逐字节相同
+   （`do_block([], declare=…)`，文件头 plan sha256 为 `body_digest([], declare)`）。目前只有 pages 有这种零写入形态，
+   且 `writes` 为空（或只有 rejected/unchanged）；offers / activate / link 的生成器总会写入语句，一律不自动放行；
+3. pages 必须有 `evidence_at`，且距分类时不超过 24 小时（缺失为 `human`，过期为 `reject_and_replan`）；
+4. 不是重复文件：`applied/` 里有同内容文件（无论是否同名）一律挡住；待执行的同内容文件按 (文件名, 路径) 排序只放行第一份；
+   `rejected/` 里不同名的同内容文件参与排序，同名的不算重复；
 5. 登记 SQL 默认不自动放行；含 insert / promote 的一律 `human`。
+
+`--apply-auto` 只执行第一个 `--dir`（执行目录）里被放行的路径，并带上审阅那一次读取的 sql_sha256；执行时
+`guarded_sql` 对送去执行的同一次读取核对哈希，内容已变的文件不会提交给 `execute_sql`，打印为 `skipped … (changed_since_review)`
+并留在待执行，下次审阅重新分类。
 
 必须继续人工的包括：`master_business_info` 的 insert/promote、`clinic_promotions` / `clinic_memberships` 写入、
 offers 写入、link 新建 `clinic_services`、unlink 超过 2 条、源 URL 像过期季节页或价目表、未解析占比很高、

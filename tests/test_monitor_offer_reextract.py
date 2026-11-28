@@ -59,3 +59,16 @@ def test_mark_reextract_used_increments_only_the_matching_offer(tmp_path):
     entries = latest_record(tmp_path, REJECTION_KIND, normalize_source_url(URL))
     by_key = {entry["offer_key"]: entry["reextract_attempts"] for entry in entries}
     assert by_key[first["offer_key"]] == 1 and by_key[second["offer_key"]] == 0
+
+
+def test_mark_reextract_used_with_identities_counts_only_that_branch(tmp_path):
+    from utils.monitor_offer_reextract import correction_identity
+    from utils.state_db import latest_record
+    own, branch = _entry(), _entry(business_id=8, sql_sha256="def")
+    add_record(tmp_path, REJECTION_KIND, [own, branch], subject=normalize_source_url(URL))
+    mark_reextract_used(tmp_path, URL, [own["offer_key"]], [correction_identity(own)])
+    entries = latest_record(tmp_path, REJECTION_KIND, normalize_source_url(URL))
+    by_business = {entry["business_id"]: entry["reextract_attempts"] for entry in entries}
+    assert by_business == {7: 1, 8: 0}
+    # 用过的记录此后照常排除：这一轮由 build_plan 只放行带改正身份的那一条
+    assert exclusions_for_plan(entries) == [entry for entry in entries if entry["business_id"] == 7]

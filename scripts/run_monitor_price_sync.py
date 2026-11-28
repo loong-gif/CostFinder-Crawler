@@ -126,8 +126,10 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
             prior_errors = recorded_prior_errors(root, event["url"])
             evidence = timed("extract", extract_evidence, artifact, browser, directory, None, snapshot["service_names"],
                              prior_errors)
-            used = (evidence.get("second_chance") or {}).get("prior_errors_used") or []
-            mark_reextract_used(root, event["url"], used)
+            stats = evidence.get("second_chance") or {}
+            # 送回模型即用掉这次重抽；本轮被采用的改正带有它改正的记录身份，由 build_plan 单独放行，其余仍排除
+            mark_reextract_used(root, event["url"], stats.get("prior_errors_used") or [],
+                                stats.get("prior_identities_used"))
             page_digest = content_digest(evidence, browser)
             step = "plan"
             # 数据库拒绝过的 offer 与促销单独排除；仍可重抽的抽取报错先送回模型，本轮不排除。

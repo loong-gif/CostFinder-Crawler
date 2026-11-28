@@ -50,6 +50,41 @@ def test_database_rejected_offer_id_gets_no_operation_for_the_offer_or_its_item(
     assert ("promo_offer_master", 10 - offer_id) in touched
 
 
+def _extraction_rejection(business_id=7):
+    return {"scope": "offer", "business_id": business_id, "offer_key": normalize_offer_raw_text(RAW), "offer_id": 4,
+            "guard": "batch_gate_failed", "error": "P0001: batch_gate_failed: G_units_in_text_not_delivered",
+            "reextract_attempts": 1}
+
+
+def _correction(business_id=7):
+    from utils.monitor_offer_reextract import CORRECTION_KEY
+    return {**_repriced_offer(), CORRECTION_KEY: {"identities": [
+        {"business_id": business_id, "offer_key": normalize_offer_raw_text(RAW), "offer_id": 4}]}}
+
+
+def test_accepted_correction_alone_passes_the_rejection_it_corrected():
+    rejected = [_extraction_rejection()]
+    # 没有改正身份的同一 offer 仍被排除；带有本商家改正身份的那一条写入已有 offer 4
+    plain = build_plan(SOURCE, _graph(), _evidence([_repriced_offer()]), {}, rejected=rejected)
+    assert not any(op["table"] == "promo_offer_master" and op["id"] == 4 for op in plain["operations"])
+    plan = build_plan(SOURCE, _graph(), _evidence([_correction()]), {}, rejected=rejected)
+    assert plan["status"] == "ready", plan
+    assert _operation(plan, "promo_offer_master", 4)["values"]["discount_price"] == 400
+
+
+def test_correction_of_another_branch_or_ambiguous_correction_stays_excluded():
+    rejected = [_extraction_rejection()]
+    other = build_plan(SOURCE, _graph(), _evidence([_correction(business_id=8)]), {}, rejected=rejected)
+    assert not any(op["table"] == "promo_offer_master" and op["id"] == 4 for op in other["operations"])
+    # 两条 offer 都声称改正同一条记录：不猜，哪条都不放行
+    twice = build_plan(SOURCE, _graph(), _evidence([_correction(), _correction()]), {}, rejected=rejected)
+    assert not any(op["table"] == "promo_offer_master" and op["id"] == 4 for op in twice["operations"])
+    # 不是抽取类的拒绝（没有报错原文）不能被改正越过
+    content = [{"scope": "offer", "business_id": 7, "offer_key": None, "offer_id": 4}]
+    plan = build_plan(SOURCE, _graph(), _evidence([_correction()]), {}, rejected=content)
+    assert not any(op["table"] == "promo_offer_master" and op["id"] == 4 for op in plan["operations"])
+
+
 def test_database_rejected_promotion_only_reactivates_the_existing_row():
     rejected = [{"scope": "promotion", "offer_key": None, "offer_id": None}]
     graph = _graph()

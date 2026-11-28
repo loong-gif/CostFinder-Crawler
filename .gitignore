@@ -64,6 +64,7 @@ htmlcov/
 # 配置文件
 .env
 .env.backup*
+.env.bak-*
 *.local
 
 # OCR缓存

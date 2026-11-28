@@ -24,12 +24,13 @@ BRANCH_SUFFIX = re.compile(r"-b(\d+)$")
 def offer_reference(branch: dict, location: dict) -> tuple[str, int | None]:
     """(offer_key, 已有 offer 的 id)。负数是计划内新建 offer 的局部引用，重新规划后不再有效，只按原文识别。"""
     ref = location["offer_id"]
-    if ref < 0:
-        raw = next(op["values"]["offer_raw_text"] for op in branch["operations"]
-                   if op["table"] == "promo_offer_master" and op["id"] == ref)
-        return normalize_offer_raw_text(raw), None
-    raw = next(row["offer_raw_text"] for row in branch["before"]["offers"] if row["id"] == ref)
-    return normalize_offer_raw_text(raw), ref
+    written = next((op["values"]["offer_raw_text"] for op in branch["operations"]
+                    if op["table"] == "promo_offer_master" and op["id"] == ref
+                    and "offer_raw_text" in op["values"]), None)
+    if written is not None:
+        return normalize_offer_raw_text(written), ref if ref > 0 else None
+    previous = next(row["offer_raw_text"] for row in branch["before"]["offers"] if row["id"] == ref)
+    return normalize_offer_raw_text(previous), ref
 
 
 def rejection_entry(branch: dict, path: Path, parsed: dict) -> dict:

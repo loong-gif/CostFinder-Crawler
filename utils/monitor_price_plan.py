@@ -18,8 +18,9 @@ from utils.monitor_price_plan_campaign import _campaign, _campaign_key, _date
 from utils.monitor_price_plan_common import (
     ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _service_name_key, _text,
 )
-from utils.monitor_price_plan_empty import without_offers_verified as page_without_offers
+from utils.monitor_price_plan_empty import deactivate_missing, without_offers_verified as page_without_offers
 from utils.monitor_price_plan_expected import collect_expected_offers
+from utils.monitor_offer_reextract import correction_exemptions
 from utils.monitor_price_plan_identity import (
     _catalog_items, _identity, _nullable_item_match, _offer_match_key,
     check_protected_rows, identical_offers, match_existing_item, select_existing_promotion,
@@ -54,10 +55,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
     rejected_ids = {r["offer_id"] for r in rejected_offers if r["offer_id"] and r["offer_id"] > 0}
     promotion_rejected = any(r["scope"] == "promotion" for r in rejected)
 
-    def emit(table: str, values: dict, existing: dict | None = None) -> int:
-        # 数据库拒过的已有 offer 连同它的 item 与条款都不写
+    def emit(table: str, values: dict, existing: dict | None = None, allowed_ids: frozenset = frozenset()) -> int:
+        # 数据库拒过的已有 offer 连同它的 item 与条款都不写；allowed_ids 只放行本条已采用改正所改正的那个已有 offer
         offer_id = (existing or {}).get("id") if table == OFFERS else values.get("offer_id")
-        if offer_id in rejected_ids:
+        if offer_id in rejected_ids and offer_id not in allowed_ids:
             return offer_id
         pk = ("promotion_id" if table == PROMOTIONS else "offer_item_id" if table == ITEMS
               else "offer_id" if table == TERMS else "id")
@@ -153,9 +154,11 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
             warning("image_candidates_shadow_or_unresolved")
         existing_items = {o["id"]: [i for i in items if i["offer_id"] == o["id"]] for o in offers}
         expired_campaigns = list(page_expired_matches)
+        # 本轮二次抽取采用的改正：只让带有对应身份的那一条 offer 越过它改正的拒绝记录（本商家），其余照常排除
+        index_keys, passed_ids = correction_exemptions(raw_offers, rejected_offers, business_id)
         expected, non_promo, expired_quotes = collect_expected_offers(
             raw_offers, evidence, markdown, observed_date, promotions, services, business_id,
-            plan, warning, expired_campaigns, rejected_keys)
+            plan, warning, expired_campaigns, rejected_keys, index_keys)
         # A page whose only extracted lines are regular prices or expired campaigns carries no promotion: an empty page.
         if raw_offers and not expected and non_promo == len(raw_offers):
             if nothing_live:
@@ -252,38 +255,29 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
             if master_values["price_model"] == "per_unit" and master_values.get("discount_price") is None:
                 plan["notes"].append({"reason": "per_unit_price_missing", "offer_index": offer_index,
                                       "blocking": False})
-            offer_id = emit(OFFERS, master_values, existing_offer)
+            passed = passed_ids.get(offer_index, frozenset())
+            offer_id = emit(OFFERS, master_values, existing_offer, passed)
             if existing_offer:
                 matched.add(offer_id)
             for desired, existing_item in final_items:
-                emit(ITEMS, {**desired, "offer_id": offer_id}, existing_item)
+                emit(ITEMS, {**desired, "offer_id": offer_id}, existing_item, passed)
             current_term = next((t for t in graph.get("terms", []) if t.get("offer_id") == offer_id), None)
             term_payload = {**terms, "offer_id": offer_id}
             has_terms = bool(terms["raw_terms"] or terms["min_quantity"] is not None
                              or terms["is_one_per_patient"] or terms["is_new_customer_required"]
                              or terms["is_membership_required"])
             if current_term is not None or has_terms:
-                emit(TERMS, term_payload, current_term)
+                emit(TERMS, term_payload, current_term, passed)
         successful_promotion_ids = {selected_promotions[key] for key in successful_campaigns}
         operations[:] = [op for op in operations if op["table"] != PROMOTIONS
                          or op["id"] in successful_promotion_ids]
         if plan["review"]:
             complete = False
             plan["evidence_summary"]["complete"] = False
-        if complete:
-            for offer in offers:
-                if offer.get("is_active") is True and offer["id"] not in matched and (expected or not expired_page_verified or offer["promotion_id"] in expired_campaigns):
-                    emit(OFFERS, {"is_active": False}, offer)
-            for promotion in promotions:
-                if promotion.get("is_active") is True and promotion["promotion_id"] not in selected_promotions.values() and (expected or not expired_page_verified or promotion["promotion_id"] in expired_campaigns):
-                    emit(PROMOTIONS, {"is_active": False}, promotion)
-        elif page_empty_verified or explicitly_empty:
-            for offer in offers:
-                if offer.get("is_active") is True:
-                    emit(OFFERS, {"is_active": False}, offer)
-            for promotion in promotions:
-                if promotion.get("is_active") is True:
-                    emit(PROMOTIONS, {"is_active": False}, promotion)
+        deactivate_missing(emit, offers, promotions, complete=complete,
+                           empty_verified=page_empty_verified or explicitly_empty, matched=matched,
+                           selected=selected_promotions.values(),
+                           expired=expired_campaigns if not expected and expired_page_verified else None)
         check_protected_rows(operations, protections, offers, items, existing_items)
         if plan["review"] and not operations:
             plan["status"] = "review"

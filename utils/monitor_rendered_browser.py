@@ -116,7 +116,8 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
         navigation = page.call("Page.navigate",url=url)
         if navigation.get("errorText"):
             raise RuntimeError("rendered_page_failed")
-        page.wait_loaded()
+        # 新文档可交互即开始滚动，不以整页 load 事件为前提
+        page.wait_document_ready()
         # 页面若一直停在 interactive（长轮询、分析脚本），仍应滚动；只要到底且高度稳定即视为滚完
         stable = page.evaluate("""(async()=>{
           const end=Date.now()+55000;
