@@ -9,6 +9,17 @@ from scripts import deploy_monitor_price_sync
 from scripts.deploy_monitor_price_sync import require_deployable_commit, require_no_rollback
 
 
+def test_partial_deploy_keeps_stylesheet_components_together():
+    paths = {
+        "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",
+    }
+    for path in paths:
+        assert set(deploy_monitor_price_sync.discovery_component_paths([path])) == paths
+    assert set(deploy_monitor_price_sync.discovery_component_paths(["utils/crawler_visibility.py"])) == (
+        paths | {"utils/crawler_visibility.py"}
+    )
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 

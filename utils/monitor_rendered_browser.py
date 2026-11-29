@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from utils.monitor_price_store import atomic_json, digest, now
 from utils.monitor_rendered_cdp import ROOT, ego_cdp_page, frame_regions
-from utils.monitor_rendered_checks import promotion_images, resources_complete, text_has_promotion
+from utils.monitor_rendered_checks import images_to_review, resources_complete, text_has_promotion
 from utils.monitor_rendered_variants import (
     _dedupe_variant_captures, _product_variant_reconciliation, capture_product_variants)
 from utils.monitor_screenshot_tiles import page_screenshot, variant_tiles
@@ -189,14 +189,16 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
                      and event["params"].get("type") == "Document" and event["params"].get("frameId") == frame_tree["frame"]["id"]]
         status = int(responses[-1]["status"]) if responses else 0
         blocked = re.search(r"access denied|verify you are human|checking your browser|just a moment|captcha",str(title)+text[:1000],re.I)
-        # 内嵌框架和促销图可能包含独立优惠，正文已有促销时仍要读图
-        offer_images = promotion_images(scans)
-        has_text_promotion = text_has_promotion(text)
-        has_visual = bool(embedded or offer_images) or (not has_text_promotion
-            and any(f.get("canvas") or f.get("generated_content") or f.get("obscured") for f in scans))
-        accessible = 200<=status<400 and bool(text.strip() or has_visual or any(f.get("images") or f.get("backgrounds") for f in scans)) and not blocked
+        # 404 的下架证据只依赖状态、滚动和截图；错误页上的图片不需要模型判定。
+        can_review = 200 <= status < 400 and not blocked
+        review_images = images_to_review(scans) if can_review else []
+        has_text_promotion = can_review and text_has_promotion(text)
+        has_visual = can_review and (bool(embedded or review_images) or (not has_text_promotion
+            and any(f.get("canvas") or f.get("generated_content") or f.get("obscured") for f in scans)))
+        accessible = can_review and bool(text.strip() or has_visual or any(f.get("images") or f.get("backgrounds") for f in scans))
         if any(f.get("obscured") for f in scans): failures.append("image_obscured")
-        shot = page_screenshot(base64.b64decode(capture["data"],validate=True), directory, tiles=has_visual or force_ocr)
+        image_review_required = can_review and (has_visual or force_ocr)
+        shot = page_screenshot(base64.b64decode(capture["data"],validate=True), directory, tiles=image_review_required)
         tiles = shot["image_tiles"]
         if embedded_unread(embedded, tiles):
             failures.append("embedded_region_unread")
@@ -208,14 +210,14 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
             "image_tiles":tiles,"visual_digest":visual_digest,"context_digest":digest(text),
             "image_seconds_remaining":max(0,300-(time.monotonic()-started)),"scroll_complete":bool(stable),
             "complete":bool(accessible and stable and not failures
-                            and resources_complete(scans, offer_images, has_text_promotion=has_text_promotion)),
-            "image_review_required":force_ocr or has_visual,
+                            and resources_complete(scans, review_images, has_text_promotion=has_text_promotion)),
+            "image_review_required":image_review_required,
             "failures":failures,"screenshot_path":shot["screenshot_path"]}
-        report["product_links"] = page.evaluate(PRODUCT_LINKS)
-        if "/collections/" in urlsplit(url).path and page.evaluate("""(()=>[...document.querySelectorAll('a[rel="next"],.pagination a[href*="page="],.pagination__item--next')].some(a=>a.getClientRects().length&&a.href&&a.href!==location.href))()"""):
+        report["product_links"] = page.evaluate(PRODUCT_LINKS) if accessible else []
+        if accessible and "/collections/" in urlsplit(url).path and page.evaluate("""(()=>[...document.querySelectorAll('a[rel="next"],.pagination a[href*="page="],.pagination__item--next')].some(a=>a.getClientRects().length&&a.href&&a.href!==location.href))()"""):
             report["complete"] = False
             report["failures"].append("collection_pagination_unchecked")
-        if collect_variants:
+        if accessible and collect_variants:
             variant_result = capture_product_variants(page, directory, width)
             report.update(variant_result)
             report["complete"] = report["complete"] and variant_result["variants_complete"]

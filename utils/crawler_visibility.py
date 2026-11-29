@@ -15,7 +15,7 @@ from utils.crawler_visibility_rules import (
 )
 from utils.crawler_visibility_sheets import Stylesheet, parse_document
 from utils.crawler_visibility_values import VALUE_UNDECIDABLE, Box, compute_boxes
-from utils.price_decisions import OFFER_IMAGE_KINDS, image_kinds
+from utils.price_decisions import SITE_GRAPHIC, image_kinds
 
 DESKTOP_WIDTH = 1440
 # 轮播组件在加载时由 JavaScript 重排、克隆和隐藏幻灯片，层叠计算回答不了它们的静止状态
@@ -79,10 +79,10 @@ def _image_hint(element) -> Tuple[str, str, str]:
 
 def _markup_reasons(elements: List, boxes: Dict[int, Box], classify_images: bool) -> Set[str]:
     reasons: Set[str] = set()
-    # 可见图片由决策模型按 alt、title 与网址判断是否是促销或会员图，一次请求；页面发现只看可见文字，不问图片
-    hints = [hint for element in elements if not boxes[id(element)].hidden and element.name in ("img", "source")
-             and any(hint := _image_hint(element))] if classify_images else []
-    if hints and OFFER_IMAGE_KINDS & set(image_kinds(hints)):
+    # 页面发现只判定可见文字；监控还要检查用途未能确认的图片。
+    hints = [_image_hint(element) for element in elements if not boxes[id(element)].hidden
+             and element.name in ("img", "source")] if classify_images else []
+    if any(not any(hint) for hint in hints) or any(kind != SITE_GRAPHIC for kind in image_kinds(hints)):
         reasons.add("image_promo_candidate")
     for element in elements:
         box = boxes[id(element)]

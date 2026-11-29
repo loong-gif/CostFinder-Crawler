@@ -104,7 +104,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
                 event.get("retry_reason") in {"image_capture_incomplete","image_stage_timeout","image_tiles_missing"}):
             browser = timed("render", render_page, event["url"], directory, business_id=render_business)
         ocr_forced = any(p.get("is_ocr_required") is True for graph in graphs for p in graph["promotions"])
-        if ocr_forced and not browser.get("image_review_required"):
+        if ocr_forced and not browser.get("image_review_required") and not confirmed_not_found(browser):
             browser = timed("render", render_page, event["url"], directory, force_ocr=True, business_id=render_business)
         browser["ocr_forced"] = ocr_forced
         browser["dual_cache_path"] = str(root / "visual_cache" / (digest(normalize_source_url(event["url"]))+".json"))

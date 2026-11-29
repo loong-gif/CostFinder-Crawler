@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Iterable, Sequence
+from urllib.parse import urlsplit
 
 from utils.decision_model import UNTRUSTED
 from utils.decision_questions import answers as _answers
@@ -114,7 +115,12 @@ def bare_price_question(text: Any) -> dict[str, Any]:
 
 
 def image_kind_question(alt: Any = None, url: Any = None, title: Any = None) -> dict[str, Any]:
-    shown = [f"{label}: {_quote(value)}" for label, value in (("Alt text", alt), ("Title", title), ("Image URL", url))
+    try:
+        source = urlsplit(str(url or ""))
+        path = source.path if source.scheme in ("", "http", "https") else ""
+    except ValueError:
+        path = ""
+    shown = [f"{label}: {_quote(value)}" for label, value in (("Alt text", alt), ("Title", title), ("Image path", path))
              if str(value or "").strip()]
     return {"type": "choice", "criteria": IMAGE_KINDS,
             "instructions": "What does this image on a clinic's website show?\n" + "\n".join(shown)}

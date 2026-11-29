@@ -55,6 +55,10 @@ def sync_cpa_key(host: str) -> None:
     print(remote_python(code, stdin=key.encode(), host=host))
 
 
+STYLESHEET_COMPONENTS = frozenset({
+    "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",
+})
+
 DISCOVERY_COMPONENTS = frozenset({
     "utils/llm_quota_fallback.py", "utils/scheduled_discovery.py", "utils/scheduled_discovery_registration.py",
     "utils/topic_search_run.py", "utils/gmaps_scraper_client.py", "scripts/scheduled_discovery.py",
@@ -71,7 +75,7 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/scrape_markdown.py", "utils/offer_extraction_llm.py", "utils/offer_evidence_validator.py",
     "utils/service_price_guard.py", "utils/extraction_persist_pricing.py", "utils/promo_page_discovery.py",
     "utils/discovery_retry.py", "utils/crawler_visibility.py", "utils/price_decisions.py",
-    "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",
+    *STYLESHEET_COMPONENTS,
     "utils/deployed_version.py", "utils/db_rejection.py", "utils/failure_report.py", "utils/dispatch_requests.py",
     "utils/discovery_sql.py", "utils/discovery_failures.py", "utils/discovery_parallel.py",
     "utils/monitor_sql_rejections.py", "utils/monitor_price_plan_promotion.py", "utils/monitor_review_policy.py",
@@ -87,12 +91,21 @@ DISCOVERY_IMPORT_CHECK = ("import scripts.promo_pipeline, scripts.scheduled_disc
                           "utils.scheduled_discovery, utils.scheduled_discovery_registration")
 
 
-def deploy_discovery_components(host: str, relatives: list[str]) -> None:
-    """持有定时发现的锁一次替换这些文件：定时运行不会读到只更新了一部分的代码。原文件备份在 price_sync_backups/<时间>/。"""
-    unsupported = sorted(set(relatives) - DISCOVERY_COMPONENTS)
+def discovery_component_paths(relatives: list[str]) -> list[str]:
+    paths = set(relatives)
+    unsupported = sorted(paths - DISCOVERY_COMPONENTS)
     if unsupported:
         raise ValueError(f"unsupported discovery components: {unsupported}")
-    payload = json.dumps({relative: (ROOT / relative).read_text(encoding="utf-8") for relative in relatives}).encode()
+    if paths & STYLESHEET_COMPONENTS or "utils/crawler_visibility.py" in paths:
+        # 旧收集器会把重定向结果的二元组当作 CSS 文本，导入检查无法发现。
+        paths.update(STYLESHEET_COMPONENTS)
+    return sorted(paths)
+
+
+def deploy_discovery_components(host: str, relatives: list[str]) -> None:
+    """持有定时发现的锁一次替换这些文件：定时运行不会读到只更新了一部分的代码。原文件备份在 price_sync_backups/<时间>/。"""
+    payload = json.dumps({relative: (ROOT / relative).read_text(encoding="utf-8")
+                          for relative in discovery_component_paths(relatives)}).encode()
     code = '''import fcntl,json,os,shutil,sys
 from datetime import datetime,timezone
 from pathlib import Path

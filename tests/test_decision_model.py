@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from utils import decision_model
+from utils.price_decisions import image_kind_question
 from utils.state_db import transaction
 
 QUEUE = {"type": "choice", "instructions": "Which support queue should handle this message?",
@@ -55,6 +56,13 @@ def test_answer_missing_required_field_is_invalid():
                    {"queue": {"choice": "billing"}, "damaged": {"confidence": 0.8}}):
         with pytest.raises(decision_model.DecisionResponseInvalid):
             decision_model._answers({"answers": broken}, questions, served_model=None)
+
+
+def test_image_question_uses_only_the_path_of_a_signed_url():
+    signed = "https://user:password@cdn.example/images/IMG_0123.jpg?signature=example#fragment"
+    question = image_kind_question(url=signed)
+    assert 'Image path: "/images/IMG_0123.jpg"' in question["instructions"]
+    assert question == image_kind_question(url="/images/IMG_0123.jpg")
 
 
 def test_states_are_asked_in_parallel_in_order():

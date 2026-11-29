@@ -12,7 +12,7 @@ from utils.monitor_event_queue import enqueue_expired_campaign_checks, retry_fai
 from utils.monitor_price_extract import _text_with_variant_evidence, extract_evidence
 from utils import state_docs
 from utils.monitor_price_store import atomic_json, manual_protections, read_json, run_lock
-from utils.monitor_rendered_checks import promotion_images, resources_complete
+from utils.monitor_rendered_checks import images_to_review, resources_complete
 
 SERVICE_NAMES = ["Botox", "Dermal Filler", "Others"]
 # Firecrawl 监控判定的一次变化（utils/monitor_changes 的变化说明）
@@ -225,11 +225,11 @@ def test_prior_verified_records_are_recognized_without_replaying_or_hiding_new_d
 
 def test_offer_image_is_required_even_when_text_also_has_a_promotion():
     frame={"ready":True,"unreviewed_regions":0,"backgrounds":[{"decoded":False,"network_failed":True}],
-           "images":[{"alt":"Office lobby","loaded":False},{"alt":"","loaded":False}]}
-    assert resources_complete([frame], promotion_images([frame]))
-    poster = {"alt": "", "src": "https://clinic.example/black-friday-botox-special.jpg", "loaded": False}
+           "images":[{"alt":"Clinic logo","loaded":False}]}
+    assert resources_complete([frame], images_to_review([frame]))
+    poster = {"alt": "", "src": "https://clinic.example/IMG_0123.jpg", "loaded": False}
     frame["images"].append(poster)
-    offer_images = promotion_images([frame])
+    offer_images = images_to_review([frame])
     assert offer_images == [poster]
     assert not resources_complete([frame], offer_images)
     assert not resources_complete([frame], offer_images, has_text_promotion=True)
@@ -244,7 +244,7 @@ def test_failed_visual_resource_allows_text_update_but_never_removal(tmp_path):
     from monitor_price_plan_support import SOURCE, _graph, _offer, _evidence
     from utils.monitor_price_plan import build_plan
     frame={"ready":True,"unreviewed_regions":0,"images":[{"alt":"Botox special","loaded":False}],"backgrounds":[]}
-    complete = resources_complete([frame], promotion_images([frame]))
+    complete = resources_complete([frame], images_to_review([frame]))
     assert not complete
     graph=_graph()
     extra=dict(graph["offers"][0],id=9)

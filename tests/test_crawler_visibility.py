@@ -70,3 +70,8 @@ def test_promo_image_requires_browser_only_when_visible() -> None:
     hidden = _assess("md", _page('<div style="display:none"><img src="/img/fall-special-banner.jpg"></div>'
                                  '<img src="/img/logo.png" alt="Glow">'))
     assert not hidden.needs_browser, hidden.reasons
+
+
+def test_visible_image_with_a_camera_filename_needs_browser_review() -> None:
+    result = _assess("md", _page('<p>Botox 20% off</p><img src="/img/IMG_0123.jpg">'))
+    assert result.needs_browser and "image_promo_candidate" in result.reasons
