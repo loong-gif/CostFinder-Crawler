@@ -233,7 +233,7 @@ class GeminiNativeClient:
         if not candidates:
             raise RuntimeError("Gemini response missing candidates")
         parts = (candidates[0].get("content") or {}).get("parts") or []
-        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
+        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and not part.get("thought"))
         if not text.strip():
             raise RuntimeError("Gemini response missing text")
         return _json_answer(text, candidates[0].get("finishReason"))
@@ -270,7 +270,7 @@ class GeminiNativeClient:
         if not candidates:
             raise RuntimeError("gemini_missing_candidates")
         parts = (candidates[0].get("content") or {}).get("parts") or []
-        value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
+        value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and not p.get("thought"))
         if not value.strip():
             raise RuntimeError("gemini_missing_text")
         parsed = _json_answer(value, candidates[0].get("finishReason"))

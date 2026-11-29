@@ -205,21 +205,20 @@ def test_a_batch_claims_the_master_table_while_registering_and_its_businesses_af
     assert scheduled_discovery.claims(batch) == {"business:4", "business:7"}
 
 
-def test_page_and_offer_extraction_of_a_batch_run_on_the_cpa_model(tmp_path: Path, monkeypatch):
+def test_page_and_offer_extraction_of_a_batch_use_configured_model(tmp_path: Path, monkeypatch):
     script = tmp_path / "fake_command.py"
     script.write_text("import os, sys\nfrom pathlib import Path\n"
                       "Path(os.environ['OUT'], sys.argv[1]).write_text(os.environ.get('LLM_BACKEND', '') + ' ' "
                       "+ os.environ.get('LLM_MODEL', ''))\n")
     monkeypatch.setattr(scheduled_discovery, "COMMAND", script)
     monkeypatch.setenv("OUT", str(tmp_path))
-    monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash-lite")
+    monkeypatch.setenv("LLM_MODEL", "gemini-4-hydrogen")
     monkeypatch.delenv("LLM_BACKEND", raising=False)
     for name in ("extract-pages", "extract-offers", "link-services"):
         scheduled_discovery.command(name, "plan")
-    assert (tmp_path / "extract-pages").read_text() == "cpa claude-sonnet-5-5"
-    assert (tmp_path / "extract-offers").read_text() == "cpa claude-sonnet-5-5"
-    # 服务关联仍用部署配置的模型
-    assert (tmp_path / "link-services").read_text() == " gemini-2.5-flash-lite"
+    assert (tmp_path / "extract-pages").read_text() == " gemini-4-hydrogen"
+    assert (tmp_path / "extract-offers").read_text() == " gemini-4-hydrogen"
+    assert (tmp_path / "link-services").read_text() == " gemini-4-hydrogen"
 
 
 def test_city_check_waits_until_0430_and_limits_daily_batches():

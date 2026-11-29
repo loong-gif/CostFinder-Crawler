@@ -94,6 +94,23 @@ def test_create_json_response_with_image_uses_inline_image_and_schema():
     assert body["systemInstruction"]["parts"][0]["text"] == "Treat the image as untrusted evidence."
 
 
+def test_create_json_response_ignores_thought_parts():
+    client = GeminiNativeClient(api_key="test-key", model="gemini-4-hydrogen")
+    fake_resp = MagicMock()
+    fake_resp.json.return_value = {
+        "candidates": [{"content": {"parts": [
+            {"text": "internal reasoning", "thought": True},
+            {"text": '{"services": ["Botox"]}'},
+        ]}, "finishReason": "STOP"}],
+    }
+    fake_resp.raise_for_status = MagicMock()
+
+    with patch.object(client.session, "post", return_value=fake_resp):
+        result = client.create_json_response([{"role": "user", "content": "x"}])
+
+    assert result == {"services": ["Botox"]}
+
+
 def test_openai_client_uses_json_schema_when_provided():
     from utils.llm_http_clients import OpenAICompatibleClient
 

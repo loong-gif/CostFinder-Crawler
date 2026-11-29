@@ -50,7 +50,7 @@ def test_cpa_request_schema_fits_claude_structured_output(name):
 
 
 def test_gemini_429_raises_quota_exceeded():
-    client = GeminiNativeClient(api_key="k", model="gemini-2.5-flash-lite")
+    client = GeminiNativeClient(api_key="k", model="gemini-4-hydrogen")
     with patch.object(client.session, "post", return_value=_response(429)):
         with pytest.raises(LLMQuotaExceeded):
             client.create_json_response(MESSAGES)
@@ -77,7 +77,7 @@ def test_other_errors_do_not_use_the_fallback_model():
 def test_fallback_answers_are_cached_under_the_fallback_model(tmp_path):
     from utils.llm_quota_fallback import answering_model
     from utils.offer_stage_extract import extract_source
-    primary, fallback = MagicMock(model="gemini-2.5-flash-lite"), MagicMock(model=FALLBACK_MODEL)
+    primary, fallback = MagicMock(model="gemini-4-hydrogen"), MagicMock(model=FALLBACK_MODEL)
     primary.create_json_response.side_effect = LLMQuotaExceeded("monthly spending cap exceeded")
     fallback.create_json_response.return_value = {"offers": []}
     client = QuotaFallbackClient(primary, fallback)
@@ -105,7 +105,7 @@ def test_cpa_backend_uses_the_cpa_model_as_the_primary_client(monkeypatch):
 
 
 def test_build_client_wires_claude_sonnet_through_cpa(monkeypatch):
-    monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash-lite")
+    monkeypatch.setenv("LLM_MODEL", "gemini-4-hydrogen")
     monkeypatch.setenv("LLM_API_KEY", "gemini-key")
     monkeypatch.setenv("CPA_API_KEY", "cpa-key")
     monkeypatch.delenv("LLM_BACKEND", raising=False)

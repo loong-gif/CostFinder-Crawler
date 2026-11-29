@@ -98,3 +98,8 @@ simplicitylaser（商家 3100，`/collections/all`）与 smoothmd（商家 2932�
 
 - smoothmd：9 张带售价的卡片在 ego-lite 渲染中全部可见，计划为更新促销 957（`row_differs`）。
 - simplicitylaser：页面商品卡片只并排显示「Sale / $ 59.00 / $ 89.00」，原价的删除线在抓取文本中丢失。追溯校验对带金额的内容行不要求「Original price」「Sale price」这类价格标签逐字出现；原价类标签要求该金额在页面上紧挨着一个更低的金额（`utils.render_review`）。27 张卡片通过追溯与渲染核验，计划为更新促销（`output/pipeline/extract_pages/20261111T052145Z/`）。
+
+## 默认抽取模型更新（2026-11-29）
+
+- 默认抽取模型（本机与监控主机 `.env` 的 `LLM_MODEL`）由 `gemini-2.5-flash-lite` 切换为 `gemini-4-hydrogen`；`GeminiNativeClient` 解析回答时过滤 `thought=true` 的分片以兼容原生思考模型。
+- 定时发现（`utils/scheduled_discovery.py`）同步移除 `extract-pages` / `extract-offers` 的 `CPA + claude-sonnet-5-5` 覆盖，统一继承 `.env` 中的 `gemini-4-hydrogen`（配额用尽时仍由 `QuotaFallbackClient` 退回 CPA 上的 `claude-sonnet-5-5`）。
