@@ -221,9 +221,10 @@ class GeminiNativeClient:
             json=body,
             timeout=self.timeout,
         )
-        if response.status_code == 429:
+        if response.status_code in (402, 429):
+            # 429：额度/限流重试用尽；402：预付费耗尽/Payment Required。二者都交给 QuotaFallbackClient 改走 CPA。
             raise LLMQuotaExceeded(
-                "Gemini HTTP 429: "
+                f"Gemini HTTP {response.status_code}: "
                 f"{response.text[:500]} "
                 f"Retry-After: {response.headers.get('Retry-After', '')}"
             )

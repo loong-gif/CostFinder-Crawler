@@ -115,7 +115,7 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
   `med spa`、`aesthetic clinic`、`botox`（`--keyword` 可重复替换），结果存入批次的 `area_places/`，一次推进超时后从下一个中心点继续。
   合并去重后按地点坐标与区域中心的距离（haversine）截掉半径以外的地点，按过滤线登记（与城市批次相同），之后的页面发现到服务关联与城市批次相同。
   区域批次不占每天 5 个城市的名额，也不改变任何城市的下次发现时间；区域里第一次出现商家的城市由 `crawl-schedule plan` 补种为活跃城市，按各自的周期重新发现。
-- 主模型达到月度支出上限后，本次进程使用 CPA 备用模型；服务器缺少 `CPA_API_KEY` 时，可运行 `python scripts/deploy_monitor_price_sync.py --sync-cpa-key`，从本机 `.env` 经 SSH 标准输入同步该项，服务器已有不同值时终止。
+- 主模型达到月度支出上限，或返回 HTTP 402 预付费耗尽后，本次进程使用 CPA 备用模型（`gpt-6-luna`）；服务器缺少 `CPA_API_KEY` 时，可运行 `python scripts/deploy_monitor_price_sync.py --sync-cpa-key`，从本机 `.env` 经 SSH 标准输入同步该项，服务器已有不同值时终止。
 
 ### 分页面 SQL
 

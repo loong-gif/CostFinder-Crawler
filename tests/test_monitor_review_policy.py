@@ -252,6 +252,8 @@ def test_failure_item_detail_strips_credentials_and_query():
     (WriterError("derived_is_offer_extracted: regenerate plan"), "WriterError"),
     (RuntimeError("rendered_browser_unavailable: render slots busy"), "rendered_browser_unavailable"),
     (RuntimeError("unknown_prefix: render slots busy"), "RuntimeError"),
+    (RuntimeError("Gemini HTTP 429: slow down"), "extraction_rate_limited"),
+    (RuntimeError("Gemini HTTP 402: prepaid credits exhausted"), "extraction_quota_exhausted"),
 ])
 def test_failure_item_keeps_own_categories(error, reason):
     from utils.monitor_review_policy import failure_item

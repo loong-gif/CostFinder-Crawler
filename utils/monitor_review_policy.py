@@ -104,6 +104,8 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
             category = prefix
     if isinstance(exc, RuntimeError) and (str(exc).startswith("Gemini HTTP 429") or str(exc).startswith("LLM HTTP 429")):
         category = "extraction_rate_limited"
+    if isinstance(exc, RuntimeError) and str(exc).startswith("Gemini HTTP 402"):
+        category = "extraction_quota_exhausted"
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
         category = {402: "extraction_quota_exhausted", 429: "extraction_rate_limited",
                     401: "extraction_credentials_rejected", 403: "extraction_credentials_rejected"}.get(

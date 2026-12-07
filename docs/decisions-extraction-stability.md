@@ -102,4 +102,4 @@ simplicitylaser（商家 3100，`/collections/all`）与 smoothmd（商家 2932�
 ## 默认抽取模型更新（2026-11-29）
 
 - 默认抽取模型（本机与监控主机 `.env` 的 `LLM_MODEL`）由 `gemini-2.5-flash-lite` 切换为 `gemini-4-hydrogen`；`GeminiNativeClient` 解析回答时过滤 `thought=true` 的分片以兼容原生思考模型。
-- 定时发现（`utils/scheduled_discovery.py`）同步移除 `extract-pages` / `extract-offers` 的 `CPA + claude-sonnet-5-5` 覆盖，统一继承 `.env` 中的 `gemini-4-hydrogen`（配额用尽时仍由 `QuotaFallbackClient` 退回 CPA 上的 `claude-sonnet-5-5`）。
+- 定时发现（`utils/scheduled_discovery.py`）同步移除 `extract-pages` / `extract-offers` 的 `CPA + claude-sonnet-5-5` 覆盖，统一继承 `.env` 中的 `gemini-4-hydrogen`（HTTP 429 或 HTTP 402 预付费耗尽时由 `QuotaFallbackClient` 退回 CPA 上的 `gpt-6-luna`）。

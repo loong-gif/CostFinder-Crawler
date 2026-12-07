@@ -32,8 +32,8 @@ def _schema_nodes(node):
 
 
 @pytest.mark.parametrize("name", ["offer_stage", "monitor"])
-def test_cpa_request_schema_fits_claude_structured_output(name):
-    # CPA 把请求交给 Claude 结构化输出：数值与长度约束、可为空类型上的 enum 会被拒绝（HTTP 400）
+def test_cpa_request_schema_fits_structured_output(name):
+    # CPA 的 OpenAI 兼容结构化输出：数值与长度约束、可为空类型上的 enum 会被拒绝（HTTP 400）
     from utils.monitor_price_extract import extraction_schema
     from utils.offer_schema import base_offer_schema
     schema = base_offer_schema() if name == "offer_stage" else extraction_schema(["Botox", "Dysport"])
@@ -49,21 +49,37 @@ def test_cpa_request_schema_fits_claude_structured_output(name):
     assert "items" in sent["properties"]["offers"]["items"]["properties"]
 
 
-def test_gemini_429_raises_quota_exceeded():
+@pytest.mark.parametrize("status", [402, 429])
+def test_gemini_quota_statuses_raise_quota_exceeded(status):
     client = GeminiNativeClient(api_key="k", model="gemini-4-hydrogen")
-    with patch.object(client.session, "post", return_value=_response(429)):
-        with pytest.raises(LLMQuotaExceeded):
+    with patch.object(client.session, "post", return_value=_response(status)):
+        with pytest.raises(LLMQuotaExceeded, match=rf"Gemini HTTP {status}"):
             client.create_json_response(MESSAGES)
 
 
 def test_quota_exceeded_switches_to_the_fallback_model():
     primary, fallback = MagicMock(), MagicMock()
-    primary.create_json_response.side_effect = LLMQuotaExceeded("429")
+    primary.create_json_response.side_effect = LLMQuotaExceeded("Gemini HTTP 429: slow down")
     fallback.create_json_response.return_value = {"ok": True}
     schema = {"type": "object"}
     result = QuotaFallbackClient(primary, fallback).create_json_response(MESSAGES, json_schema=schema)
     assert result == {"ok": True}
     fallback.create_json_response.assert_called_once_with(MESSAGES, json_schema=schema)
+
+
+def test_http_402_sticky_switches_remaining_requests_to_fallback():
+    primary, fallback = MagicMock(model="gemini-4-hydrogen"), MagicMock(model=FALLBACK_MODEL)
+    primary.create_json_response.side_effect = [
+        LLMQuotaExceeded("Gemini HTTP 402: prepaid credits exhausted"),
+        AssertionError("primary must not be called again after sticky 402"),
+    ]
+    fallback.create_json_response.return_value = {"ok": True}
+    client = QuotaFallbackClient(primary, fallback)
+    assert client.create_json_response(MESSAGES) == {"ok": True}
+    assert client.create_json_response(MESSAGES) == {"ok": True}
+    assert client.monthly_cap_exhausted is True
+    assert primary.create_json_response.call_count == 1
+    assert fallback.create_json_response.call_count == 2
 
 
 def test_other_errors_do_not_use_the_fallback_model():
@@ -95,16 +111,16 @@ def test_fallback_answers_are_cached_under_the_fallback_model(tmp_path):
 
 def test_cpa_backend_uses_the_cpa_model_as_the_primary_client(monkeypatch):
     monkeypatch.setenv("LLM_BACKEND", "cpa")
-    monkeypatch.setenv("LLM_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setenv("LLM_MODEL", "gpt-6-luna")
     monkeypatch.setenv("CPA_API_KEY", "cpa-key")
     client = build_client_from_env()
     assert isinstance(client, OpenAICompatibleClient) and not isinstance(client, QuotaFallbackClient)
-    assert (client.model, client.api_url, client.api_key) == ("claude-sonnet-5-5", f"{CPA_URL}/v1/chat/completions",
+    assert (client.model, client.api_url, client.api_key) == ("gpt-6-luna", f"{CPA_URL}/v1/chat/completions",
                                                                "cpa-key")
     assert client.session.trust_env is False
 
 
-def test_build_client_wires_claude_sonnet_through_cpa(monkeypatch):
+def test_build_client_wires_gpt_luna_through_cpa(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "gemini-4-hydrogen")
     monkeypatch.setenv("LLM_API_KEY", "gemini-key")
     monkeypatch.setenv("CPA_API_KEY", "cpa-key")
@@ -113,7 +129,7 @@ def test_build_client_wires_claude_sonnet_through_cpa(monkeypatch):
     assert isinstance(client, QuotaFallbackClient)
     assert isinstance(client.primary, GeminiNativeClient)
     assert isinstance(client.fallback, OpenAICompatibleClient)
-    assert client.fallback.model == FALLBACK_MODEL == "claude-sonnet-5-5"
+    assert client.fallback.model == FALLBACK_MODEL == "gpt-6-luna"
     assert client.fallback.api_url == f"{CPA_URL}/v1/chat/completions"
     assert client.fallback.api_key == "cpa-key"
     assert client.fallback.session.trust_env is False
