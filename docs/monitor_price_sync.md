@@ -93,6 +93,13 @@ WSL 1 无法运行原容器里的 Chromium，因此不依赖该容器做可见�
 并通过原有的可访问性和遮挡检查。找不到购买按钮记为 `purchase_button_missing`，找不到可见选项价格
 记为 `visible_variant_price_missing`。集合页保留商品详情页的选项问题。依赖图片的写入需要两轮读图均完成且核验一致。
 
+双读失败时，重试原因保留 `image_dual_read_required`。查看计划中的 `image_policy.rejection_reasons` 和
+`incomplete_rounds`，以及 `image_dual_read.json` 中每组的 `first`、`second` 和 `fields`。
+单轮空结果记为 `image_read_empty`，单侧没有对应条目记为 `image_unmatched`，两者都不能证明漏读。
+同一身份在两轮都有记录且任一侧有多条时，每组只记一次 `image_offer_match_ambiguous`。
+分片重叠且项目或引文可双向唯一对应的身份差异记为 `image_identity_disagreement`，只供定位。
+价格、购买方式、最低购买件数和资格等字段仍需独立一致，任何未解决的分歧都会阻止图片写入。
+
 通过门禁的冻结计划直接渲染为 `state/pending_sql/` 下的 SQL 文件；服务器不写库，SQL 只有经 MCP 执行才生效，
 执行本身就是写入的把关，没有另外的写入开关。图片里的 offer 经 OCR 双读核验后照常写入；
 `state/price_sync_control.json` 只保留 `image_write_enabled`，缺省为开启，显式写 `false` 才停止图片 offer 的写入。

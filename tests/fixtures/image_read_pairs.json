@@ -1,0 +1,1506 @@
+{
+  "alani": {
+    "url": "https://alaniskinmd.com/botox-dysport-lp",
+    "capture": "0aed65548c0a47c296abbd2cc9f5cf20",
+    "a": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": true,
+          "conditions": [],
+          "offer_raw_text": "New client offer. 15% off your first treatment.",
+          "items": [
+            {
+              "item_name": "First treatment",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_003.png",
+              "clip": {
+                "x": 0,
+                "y": 4200,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_a_004.png",
+              "clip": {
+                "x": 0,
+                "y": 5600,
+                "width": 1440,
+                "height": 252,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": true,
+          "conditions": [],
+          "offer_raw_text": "New client offer. 15% off your first treatment. First-time patients receive 15% off.",
+          "items": [
+            {
+              "item_name": "First treatment",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_003.png",
+              "clip": {
+                "x": 0,
+                "y": 4200,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_a_004.png",
+              "clip": {
+                "x": 0,
+                "y": 5600,
+                "width": 1440,
+                "height": 252,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    },
+    "b": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": true,
+          "conditions": [],
+          "offer_raw_text": "New client offer. 15% off your first treatment.",
+          "items": [
+            {
+              "item_name": "First treatment",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": false,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_003.png",
+              "clip": {
+                "x": 0,
+                "y": 3500,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_004.png",
+              "clip": {
+                "x": 0,
+                "y": 4900,
+                "width": 1440,
+                "height": 952,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": true,
+          "conditions": [],
+          "offer_raw_text": "New client offer. 15% off your first treatment.",
+          "items": [
+            {
+              "item_name": "First treatment",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_003.png",
+              "clip": {
+                "x": 0,
+                "y": 3500,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_004.png",
+              "clip": {
+                "x": 0,
+                "y": 4900,
+                "width": 1440,
+                "height": 952,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": 12,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "Add-on units $12 per unit. Per-unit pricing also available.",
+          "items": [
+            {
+              "item_name": "Add-on units",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": 12,
+              "unit_type": "unit",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": 290,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "1 AREA $290 Single treatment area",
+          "items": [
+            {
+              "item_name": "1 area",
+              "service_name": "Neurotoxin",
+              "quantity": 1,
+              "unit_price": null,
+              "unit_type": "area",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "fixed",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": 490,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Forehead + under eye or elevens",
+              "evidence": "Forehead + under eye or elevens"
+            }
+          ],
+          "offer_raw_text": "2 AREAS $490 Forehead + under eye or elevens",
+          "items": [
+            {
+              "item_name": "2 areas",
+              "service_name": "Neurotoxin",
+              "quantity": 2,
+              "unit_price": null,
+              "unit_type": "area",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "fixed",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": 690,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Maximum coverage",
+              "evidence": "Maximum coverage"
+            }
+          ],
+          "offer_raw_text": "3 AREAS $690 Maximum coverage",
+          "items": [
+            {
+              "item_name": "3 areas",
+              "service_name": "Neurotoxin",
+              "quantity": 3,
+              "unit_price": null,
+              "unit_type": "area",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "fixed",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    }
+  },
+  "aro": {
+    "url": "https://aromedspa.com/fathers-day-special",
+    "capture": "de117bc312c44ef6b089d880727ffea6",
+    "a": {
+      "offers": [],
+      "all_offers_extracted": false
+    },
+    "b": {
+      "offers": [
+        {
+          "purchase_type": "independent_options",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "from",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 50,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Come in before June 21 to redeem the gift card.",
+              "evidence": "Come in before June 21 to redeem his gift card at up to 50% off."
+            },
+            {
+              "requirement": "The gift card is fully refundable if he never uses it.",
+              "evidence": "The gift card is fully refundable if he never uses it"
+            },
+            {
+              "requirement": "Choose from 3 Father's Day gifts.",
+              "evidence": "His Pick of 3 Gifts"
+            }
+          ],
+          "offer_raw_text": "Up to 50% OFF His Pick of 3 Gifts, Through Father's Day. Only 17 of 20 spots left before Father's Day (June 21st). Sign up free to save his slot. Come in before June 21 to redeem his gift card at up to 50% off. No charge to reserve. Saving the slot just locks in the Father's Day discount. The gift card is fully refundable if he never uses it, and he books his treatment whenever he is ready.",
+          "items": [
+            {
+              "item_name": "Father's Day gift choice (pick of 3 gifts; treatment not specified)",
+              "service_name": "Wellness",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": false,
+          "evidence_regions": [
+            1,
+            2,
+            3
+          ],
+          "date_evidence": "Only 17 of 20 spots left before Father's Day (June 21st)",
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_004.png",
+              "clip": {
+                "x": 0,
+                "y": 4900,
+                "width": 1440,
+                "height": 211,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_001.png",
+              "clip": {
+                "x": 0,
+                "y": 700,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "from",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 50,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "\"The Refresh\" 50% OFF: Cryo Lift Facial with mask aka \"DLI Lift\", plus a body sculpting session on one area he wants to firm up, his choice of abdomen, chest, back, or thighs.",
+          "items": [
+            {
+              "item_name": "Cryo Lift Facial with mask aka \"DLI Lift\"",
+              "service_name": "Facial",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            },
+            {
+              "item_name": "Body sculpting session on one area; choice of abdomen, chest, back, or thighs",
+              "service_name": "Body Contouring",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "session",
+              "service_area": "abdomen, chest, back, or thighs"
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "from",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 45,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "\"The Smooth\" 45% OFF: A botox treatment across three areas that softens the look of lines and leaves him looking rested, not tired. Choice of 3 areas: face, inner arms, inner thighs, love handles",
+          "items": [
+            {
+              "item_name": "Botox treatment across three areas; choice of face, inner arms, inner thighs, love handles",
+              "service_name": "Botox",
+              "quantity": 3,
+              "unit_price": null,
+              "unit_type": "area",
+              "service_area": "face, inner arms, inner thighs, love handles"
+            }
+          ],
+          "quantity_kind": "fixed",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "bundle",
+          "min_items": null,
+          "is_package": true,
+          "price_model": "from",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "\"The Full Reset\" the BIGGEST savings: Everything in The Refresh and The Smooth together. The complete experience, the Cryo Lift Facial, body sculpting, and the wrinkle-smoothing treatment, at the deepest discount.",
+          "items": [
+            {
+              "item_name": "Cryo Lift Facial with mask aka \"DLI Lift\"",
+              "service_name": "Facial",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            },
+            {
+              "item_name": "Body sculpting session on one area",
+              "service_name": "Body Contouring",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "session",
+              "service_area": null
+            },
+            {
+              "item_name": "Botox treatment across three areas",
+              "service_name": "Botox",
+              "quantity": 3,
+              "unit_price": null,
+              "unit_type": "area",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_002.png",
+              "clip": {
+                "x": 0,
+                "y": 2100,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    }
+  },
+  "aura": {
+    "url": "https://aurapdx.com/specials",
+    "capture": "2ce0e20484724b66b37a16a7c03d8765",
+    "a": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": 3,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "While it lasts",
+              "evidence": "While it lasts"
+            },
+            {
+              "requirement": "Call to redeem: (971) 232-9232",
+              "evidence": "Call to redeem: (971) 232-9232"
+            }
+          ],
+          "offer_raw_text": "Buy 3, get 1 free on packages.\nLaser, microneedling, HydraFacial and peel packages\nCall to redeem: (971) 232-9232\nWhile it lasts",
+          "items": [
+            {
+              "item_name": "Laser packages",
+              "service_name": "Laser Treatment",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            },
+            {
+              "item_name": "Microneedling packages",
+              "service_name": "Microneedling",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            },
+            {
+              "item_name": "HydraFacial packages",
+              "service_name": "Hydrafacial",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            },
+            {
+              "item_name": "Peel packages",
+              "service_name": "Chemical Peel",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "minimum",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": 1,
+          "min_quantity": null,
+          "is_membership_required": true,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "$1 off per unit of tox",
+          "items": [
+            {
+              "item_name": "Tox",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "unit",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": 1000,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": true,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "$1,000 off Emsculpt Neo",
+          "items": [
+            {
+              "item_name": "Emsculpt Neo",
+              "service_name": "Emsculpt",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    },
+    "b": {
+      "offers": [
+        {
+          "purchase_type": "any_combination",
+          "min_items": 3,
+          "is_package": true,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Call to redeem: (971) 232-9232",
+              "evidence": "Call to redeem: (971) 232-9232"
+            },
+            {
+              "requirement": "While it lasts",
+              "evidence": "While it lasts"
+            }
+          ],
+          "offer_raw_text": "Buy 3, get 1 free on packages. Laser, microneedling, HydraFacial and peel packages. Call to redeem: (971) 232-9232. While it lasts.",
+          "items": [
+            {
+              "item_name": "Laser packages",
+              "service_name": "Laser Treatment",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            },
+            {
+              "item_name": "Microneedling packages",
+              "service_name": "Microneedling",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            },
+            {
+              "item_name": "HydraFacial packages",
+              "service_name": "Hydrafacial",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            },
+            {
+              "item_name": "Peel packages",
+              "service_name": "Chemical Peel",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "package",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "minimum",
+          "terms_complete": true,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_001.png",
+              "clip": {
+                "x": 0,
+                "y": 700,
+                "width": 1440,
+                "height": 1111,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": 1,
+          "min_quantity": null,
+          "is_membership_required": true,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "$1 off per unit of tox",
+          "items": [
+            {
+              "item_name": "Tox",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": "unit",
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_001.png",
+              "clip": {
+                "x": 0,
+                "y": 700,
+                "width": 1440,
+                "height": 1111,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "per_unit",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": 1000,
+          "min_quantity": null,
+          "is_membership_required": true,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "$1,000 off Emsculpt Neo",
+          "items": [
+            {
+              "item_name": "Emsculpt Neo",
+              "service_name": "Emsculpt",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_001.png",
+              "clip": {
+                "x": 0,
+                "y": 700,
+                "width": 1440,
+                "height": 1111,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    }
+  },
+  "la_skin": {
+    "url": "https://laskinmd.com/specials",
+    "capture": "84af49a30a824472b8a175a86d4adb73",
+    "a": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 20,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Available at Studio City location",
+              "evidence": "This offer will be available at our Studio City location:"
+            }
+          ],
+          "offer_raw_text": "DAY OF BEAUTY ~ STUDIO CITY This offer will be available at our Studio City location: 20% OFF All Skincare Products Stop in to shop on the day of the event or place your order by phone! Call: (805) 522-3300 Text: (818) 505-9300 SEPTEMBER 23, 2026",
+          "items": [
+            {
+              "item_name": "All Skincare Products",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": "SEPTEMBER 23, 2026",
+          "campaign_start_date": "2026-09-23",
+          "campaign_end_date": "2026-09-23",
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Available at Studio City location",
+              "evidence": "This offer will be available at our Studio City location:"
+            }
+          ],
+          "offer_raw_text": "DAY OF BEAUTY ~ STUDIO CITY This offer will be available at our Studio City location: 15% OFF Cosmetic & Aesthetician Services Stop in to shop on the day of the event or place your order by phone! Call: (805) 522-3300 Text: (818) 505-9300 SEPTEMBER 23, 2026",
+          "items": [
+            {
+              "item_name": "Cosmetic & Aesthetician Services",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": "SEPTEMBER 23, 2026",
+          "campaign_start_date": "2026-09-23",
+          "campaign_end_date": "2026-09-23",
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    },
+    "b": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 20,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Available at Studio City location only",
+              "evidence": "This offer will be available at our Studio City location:"
+            },
+            {
+              "requirement": "Shop in person on the day of the event or order by phone",
+              "evidence": "Stop in to shop on the day of the event or place your order by phone!"
+            }
+          ],
+          "offer_raw_text": "DAY OF BEAUTY ~ STUDIO CITY: This offer will be available at our Studio City location: 20% OFF All Skincare Products. Stop in to shop on the day of the event or place your order by phone! Call: (805) 522-3300 Text: (818) 505-9300. SEPTEMBER 23, 2026",
+          "items": [
+            {
+              "item_name": "All Skincare Products",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": "SEPTEMBER 23, 2026",
+          "campaign_start_date": "2026-09-23",
+          "campaign_end_date": "2026-09-23",
+          "region_files": [
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        },
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [
+            {
+              "requirement": "Available at Studio City location only",
+              "evidence": "This offer will be available at our Studio City location:"
+            },
+            {
+              "requirement": "Shop in person on the day of the event or order by phone",
+              "evidence": "Stop in to shop on the day of the event or place your order by phone!"
+            }
+          ],
+          "offer_raw_text": "DAY OF BEAUTY ~ STUDIO CITY: This offer will be available at our Studio City location: 15% OFF Cosmetic & Esthetician Services. Stop in to shop on the day of the event or place your order by phone! Call: (805) 522-3300 Text: (818) 505-9300. SEPTEMBER 23, 2026",
+          "items": [
+            {
+              "item_name": "Cosmetic & Esthetician Services",
+              "service_name": null,
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": "SEPTEMBER 23, 2026",
+          "campaign_start_date": "2026-09-23",
+          "campaign_end_date": "2026-09-23",
+          "region_files": [
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    }
+  },
+  "aesthetic": {
+    "url": "https://theaesthetic.company/promos",
+    "capture": "c61902ddc66345658ee00e7ab976c792",
+    "a": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": 100,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "$100 OFF TOX Smooth fine lines and refresh your look with our most-loved signature wrinkle treatment. A 2024 Best Seller.",
+          "items": [
+            {
+              "item_name": "Tox",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            0
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    },
+    "b": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "total",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": null,
+          "discount_amount": 100,
+          "min_quantity": null,
+          "is_membership_required": false,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "$100 OFF TOX Smooth fine lines and refresh your look with our most-loved signature wrinkle treatment. A 2024 Best Seller.",
+          "items": [
+            {
+              "item_name": "Tox",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": false,
+          "evidence_regions": [
+            0,
+            1
+          ],
+          "date_evidence": "A 2024 Best Seller.",
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            },
+            {
+              "path": "desktop/image_b_001.png",
+              "clip": {
+                "x": 0,
+                "y": 700,
+                "width": 1440,
+                "height": 900,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    }
+  },
+  "austin": {
+    "url": "https://wildandbeautifulaustin.com/treatments/botox",
+    "capture": "727726713e894e708d04c57295318f88",
+    "a": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "from",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": true,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "Join our membership program to receive up to 15% off injectable services, plus additional benefits on skincare treatments and products.",
+          "items": [
+            {
+              "item_name": "Injectable services",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            2
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_a_000.png",
+              "clip": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    },
+    "b": {
+      "offers": [
+        {
+          "purchase_type": "single",
+          "min_items": null,
+          "is_package": false,
+          "price_model": "from",
+          "regular_price": null,
+          "discount_price": null,
+          "discount_percent": 15,
+          "discount_amount": null,
+          "min_quantity": null,
+          "is_membership_required": true,
+          "is_new_customer_required": false,
+          "conditions": [],
+          "offer_raw_text": "Special Offer for Austin Residents: Join our membership program to receive up to 15% off injectable services, plus additional benefits on skincare treatments and products.",
+          "items": [
+            {
+              "item_name": "Injectable services",
+              "service_name": "Neurotoxin",
+              "quantity": null,
+              "unit_price": null,
+              "unit_type": null,
+              "service_area": null
+            }
+          ],
+          "quantity_kind": "variable",
+          "terms_complete": true,
+          "evidence_regions": [
+            3
+          ],
+          "date_evidence": null,
+          "campaign_start_date": null,
+          "campaign_end_date": null,
+          "region_files": [
+            {
+              "path": "desktop/image_b_001.png",
+              "clip": {
+                "x": 0,
+                "y": 700,
+                "width": 1440,
+                "height": 1600,
+                "scale": 1
+              }
+            }
+          ]
+        }
+      ],
+      "all_offers_extracted": true
+    }
+  }
+}

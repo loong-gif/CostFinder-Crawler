@@ -46,3 +46,7 @@ Current docs: `CostFinders.md` (data model and documentation index), `docs/costf
 * **GATE-REASON**：新增 hash、冻结 contract、baseline 或 gate 时，`# GATE-REASON:` 注释必须写明具体失败场景，以及现有常规手段为何失效。
 * **文件大小**：提交被钩子拒绝时，照报错把文件按功能拆开再提交。jj 不运行 git hooks，提交前手动运行 `sh .githooks/pre-commit`。
 * **复用优先**：写新函数、新规则前，先在项目里搜索有没有现成的。
+
+| 规则 | 由什么拦住 |
+|---|---|
+| 双读无匹配不能直接判漏读，诊断候选不能放行，同一组冲突只计一次 | `compare_reads` 与 `tests/test_image_read_diagnosis.py` |

@@ -175,7 +175,11 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
             if dom.get(key) and picture.get(key) and dom[key] != picture[key]:return False
         quals=lambda o: {_visible_key(c.get("evidence")) for c in o.get("conditions",[]) if isinstance(c,dict)}
         return quals(dom).issubset(quals(picture))
-    candidates = image_offers + [r["offer"] for r in dual["rejected"] if r.get("offer") and not in_dom(r["offer"])]
+    # 合并诊断后，两轮涉及的每条原文都要参与页面文字冲突检查。
+    candidates = list(image_offers)
+    for issue in dual["rejected"]:
+        pictures = [issue["offer"]] if "offer" in issue else issue["first"] + issue["second"]
+        candidates.extend(o for o in pictures if not in_dom(o))
     for candidate in candidates:
         overlapping = [o for o in offers if same_scope(o,candidate)]
         price_conflict = any(a.get(k) is not None and candidate.get(k) is not None and a[k] != candidate[k]
@@ -222,6 +226,8 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
                 "product_variant_reconciliation": browser.get("product_variant_reconciliation"),
                 "variant_captures": browser.get("variant_captures"),
                 "image_policy": {"version":1,"depends_on_images":bool(image_write_enabled and browser.get("image_review_required") and (image_offers or image_complete)),
+                    "rejection_reasons":sorted({r["reason"] for r in dual["rejected"]}),
+                    "incomplete_rounds":dual.get("incomplete_rounds", []),
                     "dual_read_verified":all(o.get("dual_read_verified") is True for o in image_offers),
                     "hold_parent_fields":bool(browser.get("image_review_required") and not image_complete),
                     "image_write_enabled":image_write_enabled,"dual_read_path":str(directory / "image_dual_read.json"),
