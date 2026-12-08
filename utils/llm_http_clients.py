@@ -236,7 +236,8 @@ class GeminiNativeClient:
         parts = (candidates[0].get("content") or {}).get("parts") or []
         text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and not part.get("thought"))
         if not text.strip():
-            raise RuntimeError("Gemini response missing text")
+            # 输出上限全部耗在思考上时没有正文，同样是回答不完整：只拒这一页
+            raise LLMAnswerIncomplete(f"llm_answer_incomplete: no text, finish_reason={candidates[0].get('finishReason')}")
         return _json_answer(text, candidates[0].get("finishReason"))
 
     def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str,
