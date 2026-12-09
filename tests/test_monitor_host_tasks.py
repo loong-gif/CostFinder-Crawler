@@ -7,7 +7,8 @@ from utils.run_deadline import TASK_TIMEOUT_MINUTES
 
 # 任务名 -> (注册函数, run-task 任务名, 触发器片段, StartWhenAvailable)
 SCHEDULED = {
-    "CostFinderFirecrawlMonitor": (tasks.ensure_monitor_task, "full_monitor", "-Daily -At '00:30'", True),
+    "CostFinderFirecrawlMonitor": (tasks.ensure_monitor_task, "full_monitor",
+                                   "-Weekly -WeeksInterval 1 -DaysOfWeek Sunday -At '00:30'", True),
     "CostFinderFirecrawlMonitorRetry": (tasks.ensure_monitor_retry_task, "failure_retry",
                                         "-Once -At (Get-Date '00:41') -RepetitionInterval (New-TimeSpan -Hours 1)", True),
     "CostFinderDataQualityDaily": (tasks.ensure_data_quality_task, "data_quality",
@@ -36,6 +37,11 @@ def test_scheduled_task_limit_trigger_and_start_when_available(monkeypatch, task
     assert ("-StartWhenAvailable" in script) is start_when_available
     assert "-MultipleInstances IgnoreNew" in script
     assert "-UserId 'loong' -LogonType Interactive" in script
+
+
+def test_full_monitor_start_boundary_is_local_time(monkeypatch):
+    script = capture(monkeypatch, tasks.ensure_monitor_task)
+    assert "$weekly.StartBoundary = (Get-Date '00:30').ToString('yyyy-MM-ddTHH:mm:ss'," in script
 
 
 def test_services_and_ocr_limits(monkeypatch):

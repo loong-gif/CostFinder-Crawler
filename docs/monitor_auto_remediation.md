@@ -1,6 +1,6 @@
 # 监控自动处理
 
-每日主任务和小时重试任务在处理完事件后由 `utils/monitor_remediation.py` 处理本轮结果，判定规则是
+周日主任务和小时重试任务在处理完事件后由 `utils/monitor_remediation.py` 处理本轮结果，判定规则是
 `utils/monitor_remediation_policy.py` 中的纯函数。监控运行是这些文件的唯一写入方，数据库行不因此改动。
 
 - 失败分类：抓取阶段的 `ego_scrape_failed`、`firecrawl_http_error`、`firecrawl_empty_markdown`、
@@ -8,10 +8,10 @@
   需要新抓取、网络异常、限流等）是流水线自身的问题，从不移出监控。处理阶段失败暂停的来源由小时重试每 24 小时重新抓取一次（含渲染，
   `utils/monitor_event_queue.retry_failed_scrape_urls`：最后一次处理失败与最近一次抓取尝试都早于 24 小时的来源，
   最近一次尝试最久的优先，每轮最多 `PAUSED_RETRY_LIMIT`＝12 个，命令行参数 `--paused-retry-limit`），抓到新证据后
-  按新证据在本轮重新处理；Firecrawl 判定页面有意义的变化时也由每日任务抓取。抓取阶段暂停的来源每天抓取（站点失败按天计数）。
+  按新证据在本轮重新处理。周日主任务抓取 Firecrawl 判定有意义的变化及抓取阶段暂停的来源。
 - 终结状态：同一页面内容（正文 markdown 与视觉摘要相同）上，两次处理得到相同的、全部属于
   `utils/monitor_review_policy.CONTENT_REJECTIONS` 的拒绝原因时，事件记为 `excluded`，移出流水线问题清单、
-  停止每日重试，页面变化时重新处理；通知单列「页面信息不足、已终结」。
+  停止例行重试，页面变化时重新处理；通知单列「页面信息不足、已终结」。
 - 不在监控配置里的来源：重试记录里它们的处理与抓取条目被清除，未完成事件记为 `superseded`
   （`superseded_reason=source_not_monitored`）。
 - 处理异常记录出错的步骤（`step`）、服务地址（`service`，只有协议、主机与路径）、异常消息与代码位置（`location`）。
@@ -23,12 +23,12 @@
   （`/v0/health/liveness`，`utils/monitor_health.py`），任一失败则本轮全部失败记为基础设施故障。
   本轮抓取的页面中、上一次抓取成功的那部分有 30% 以上因同一原因失败时，该原因的失败记为基础设施故障。
   已在失败的来源（正在计数站点失败天数、抓取前已暂停小时重试、移出监控后复查）不进入分子和分母：
-  服务中断让原本正常的来源失败，而长期无法访问的来源每天都被重新抓取，计入后会被永久当作基础设施故障，
+  服务中断让原本正常的来源失败，而长期无法访问的来源仍会被定期重抓，计入后会被永久当作基础设施故障，
   排除后它们照常累计天数。`extraction_credentials_rejected` 总是基础设施故障。基础设施故障不计入任何来源的天数。
 - 站点失败天数（`state/site_failure_days.json`）：一个来源因站点原因失败的不同 UTC 日期，抓取成功或处理阶段拿到页面即清零。
   满 14 天时移出监控，写入 `state/monitor_removals.json` 的 `entries`：`{url, reason, removed_at, next_recheck_at}`，
   复查时间为 30 天后。
-- 移出监控的来源不进入每日抓取和小时重试，到复查时间时加入每日抓取：成功即删除该项、恢复监控；
+- 移出监控后的来源到达复查时间后，由主任务安排抓取复查：成功即删除该项、恢复监控；
   站点原因失败则复查时间再推后 30 天；流水线原因或基础设施故障的失败不改变名单，下一次运行再复查。
 - 人工审查只收三类：Source/Offer 身份、跨域跳到第三方、人工保护（含显式关闭的图片写入）
   （`utils/monitor_review_policy.REVIEW`）；不属这三类的存量审查事件在选择事件时改为 `retryable`。审查状态的事件在来源

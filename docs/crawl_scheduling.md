@@ -66,9 +66,9 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
 - 页面不再由本任务抓取。全部排期商户中不在监控队列里的页面（官网、服务页）放进 Firecrawl 监控 `costfinder:crawl_NN`
   （每桶 50 页，桶的划分与监控队列一样保持稳定，`utils/monitor_queue.assign_buckets`），与监控队列的监控一起每天
   UTC 06:00 检查；页面因此在商户到期之前就有基线。
-- `crawl-record` 读取上次之后结束的检查（`utils/monitor_changes.collect`，与每日监控共用 `state/firecrawl_monitors.json`），
-  对每个到期商户：页面最新一次检查成功即 `ok`，全部失败为 `ok=false`；上次抓取之后 Firecrawl 判定过有意义的变化即 `changed`。
-  页面还没被检查过（当天才进入 crawl 监控）的商户不出结果，留到下次。
+- `crawl-record` 与主监控共用 `state/firecrawl_monitors.json`，通过 `utils/monitor_changes.collect` 读取新增检查。
+  到期商户有页面最新检查成功即 `ok`，全部失败为 `ok=false`；上次抓取后 Firecrawl 判定有意义的变化即 `changed`。
+  尚无检查记录的商户留到下次。
 - `record` 之后 `next_crawl_at` 才会推进。
 
 ## 服务器上的运行（2026-10-15 起）

@@ -18,7 +18,7 @@
 | 5 | `extract-offers` | `promotion_content` / `benefits` → Offer 与 Item |
 | 6 | `link-services` | 识别服务，回填 `clinic_services` 与 `service_id` |
 | 维护 | `merge-promotions`、`enforce-promotion-rules`、`split-offers`、`rename-items`、`delete-offer-shells`、`deactivate-expired` | 合并重复促销、停用违规促销、拆分多服务 Offer、重写项目名、删除空壳 Offer、停用过期促销 |
-| 监控 | `monitor`、`quality`、`batch-gate`、`crawl-schedule`、`crawl-record` | 每日变化同步、数据质量审计、批次闸门、抓取排期 |
+| 监控 | `monitor`、`quality`、`batch-gate`、`crawl-schedule`、`crawl-record` | 优惠变化同步、数据质量审计、批次闸门、抓取排期 |
 | 运维 | `run-task`、`notify-run`、`pending-sql`、`read-snapshot`、`state-retention`、`egress-proxy`、`deploy-firecrawl-monitor`、`service-access` | 定时任务记录、通知、待执行 SQL、只读快照、历史清理、出网分流、部署 |
 
 ### 3.2 商家发现与登记
@@ -150,11 +150,11 @@ sequenceDiagram
 
 ## 5. 监控与自动维护
 
-### 5.1 每日监控
+### 5.1 优惠监控
 
 - 监控队列每次运行由 `clinic_promotions` 与 `clinic_memberships` 的 `source_url` 动态生成，每桶 50 页，页面不换桶（换桶会丢失 Firecrawl 的基线）。
 - 页面是否变化只由自托管 Firecrawl 的 `/v2/monitor` 判定：每天 UTC 06:00 检查全部页面，正文有差异时由判定模型对照目标（促销、价格、折扣、单位数、会员费与权益、活动日期；忽略导航、倒计时、评价、博客）判断变化是否有意义。官方自托管版本不支持这一功能，项目在官方镜像上打补丁（`infra/firecrawl/`）。
-- 每日任务（UTC 08:30）只抓取并处理判定为有意义变化的页面；新出现的页面只建立基线。Firecrawl 抓不到的页面（约 3%）每 7 天由项目自己的抓取处理一次。
+- 周日 00:30（太平洋时间）的主任务抓取并处理判定为有意义变化的页面；新出现的页面只建立基线。Firecrawl 抓不到的页面（约 3%）每 7 天由项目自己的抓取处理一次。
 - 只渲染需要处理的页面；已处理过的页面只在页面变化或满 7 天时再处理。
 - 小时重试任务只回抓最近失败的页面，两个入口共用 `.monitor.lock`。
 
@@ -180,7 +180,7 @@ AI 能依据证据确认的事项自动处理，人工审查只保留三类：�
 
 | 任务 | 时间 | 上限 |
 | --- | --- | --- |
-| `full_monitor` | 每天太平洋时间 00:30 | 120 分钟 |
+| `full_monitor` | 每周日太平洋时间 00:30 | 120 分钟 |
 | `failure_retry` | 每小时 41 分 | 45 分钟 |
 | `data_quality` | 每天 UTC 01:05 | 120 分钟 |
 | `scheduled_discovery` | 每 5 分钟 | 2 小时 |

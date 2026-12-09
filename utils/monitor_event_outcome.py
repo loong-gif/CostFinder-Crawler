@@ -163,7 +163,7 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
         event = read_json(path)
         canonical = normalize_source_url(event["url"])
         if limits.paused("processing", event["url"]) and canonical not in probes:
-            # 暂停小时重试：每日任务抓到新正文后续跑，事件保持待重试
+            # 暂停小时重试：这次没有抓到新正文，事件保持待重试
             event.update(status="retryable")
             atomic_json(path, event)
             settle(path, {"status": "retryable", "review": [], "hourly_retry_paused": True})

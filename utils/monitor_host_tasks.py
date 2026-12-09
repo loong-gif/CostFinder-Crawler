@@ -219,9 +219,12 @@ def _hourly_trigger(at: str) -> str:
 
 
 def ensure_monitor_task(host: str) -> str:
-    """完整监控：每天 00:30。"""
-    return _ensure_wsl_task(host, MONITOR_TASK, "run_monitor_validation.sh",
-                            "New-ScheduledTaskTrigger -Daily -At '00:30'", "full_monitor", True)
+    """完整监控：服务器当地时间每周日 00:30。"""
+    # 无时区后缀的开始时间随服务器时区与夏令时保持当地 00:30。
+    trigger = ("& { $weekly = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Sunday -At '00:30'; "
+               "$weekly.StartBoundary = (Get-Date '00:30').ToString('yyyy-MM-ddTHH:mm:ss', "
+               "[System.Globalization.CultureInfo]::InvariantCulture); $weekly }")
+    return _ensure_wsl_task(host, MONITOR_TASK, "run_monitor_validation.sh", trigger, "full_monitor", True)
 
 
 def ensure_monitor_retry_task(host: str) -> str:

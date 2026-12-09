@@ -5,12 +5,9 @@
 
 ## 服务器任务与开关
 
-项目位于 `72.52.161.65` 的 `/home/loong/costfinder_monitor`，沿用 Windows 任务
-`CostFinderFirecrawlMonitor` 及其启动文件 `run_monitor_validation.sh`。
-主任务每天服务器当地时间 00:30 执行一次，时区为 Windows `Pacific Standard Time`
-（自动处理夏令时）。触发器为 Daily；错过执行时间后允许补跑。四个定时任务 `CostFinderFirecrawlMonitor`、
-`CostFinderFirecrawlMonitorRetry`、`CostFinderDataQualityDaily`、`CostFinderCrawlDue` 由部署时的
-`utils/monitor_host_tasks.ensure_host_tasks` 注册，时间上限见 [`monitor_run_records.md`](monitor_run_records.md)「运行上限」。
+项目位于 `72.52.161.65:/home/loong/costfinder_monitor`。Windows 任务 `CostFinderFirecrawlMonitor`
+每周日当地时间 00:30 运行 `run_monitor_validation.sh`，按太平洋时区处理夏令时，错过可补跑。
+部署由 `ensure_host_tasks` 注册任务，时限见 [运行上限](monitor_run_records.md#运行上限)。
 
 ### OCR 服务
 
@@ -47,14 +44,13 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
 - 每个桶一个监控（名称 `costfinder:<桶名>`），每天 UTC 06:00 检查全部页面（`fastMode`、只取正文、去掉导航与页脚，
   与本项目抓取的参数一致）。正文有差异时由判定模型对照 goal（促销、价格、折扣、包含单位数、会员费与权益、活动起止日期；
   忽略导航、倒计时、评价、博客等）判定变化是否有意义（`utils/firecrawl_monitor.py`）。
-- 每日任务（UTC 08:30）先让监控与队列一致，再读取上次之后结束的检查（`utils/monitor_changes.py`）。每个页面的最新状态、
+- 周日主任务先同步队列，再读取上次之后结束的检查（`utils/monitor_changes.py`）。页面最新状态、
   最近一次有意义的变化与是否已处理存在 `state/firecrawl_monitors.json`；有意义的变化另存为 `firecrawl_change` 记录。
 - 只有判定为有意义的变化（判定缺失按有意义处理）才抓取并入队处理（`change_type=firecrawl_changed`，事件带 Firecrawl 的
   判定理由与变化内容）；抓取失败的页面下一轮仍在清单里。第一次出现（`new`）只建立基线：页面进入队列时已由发现流程抽取过。
 - Firecrawl 抓不到的页面（`error`，约 3%）由本项目的抓取（fastMode 失败时改用 ego-lite）每 7 天处理一次
   （`change_type=firecrawl_unreachable`）。
-- 另外抓取已过 `campaign_end_date` 仍 active 的促销来源与到复查时间的移出来源；抓取阶段暂停的来源每天抓一次
-  （站点失败按天计数）。数据质量复查过的来源只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）。
+- 还抓取活动已到期但仍 active、移出后到期复查，以及抓取暂停的来源。数据质量复查过的来源只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）。
   这些抓取只留证据，由各自的规则入队。
 - 已知限制：Firecrawl 比较的是正文。同名图片换了内容（正文里图片地址不变）不算变化。
 - 每次运行结束，`run-task --notify`（见 [`monitor_run_records.md`](monitor_run_records.md)）以「小扣」机器人（`FEISHU_APP_ID`）私信
@@ -112,7 +108,7 @@ WSL 1 无法运行原容器里的 Chromium，因此不依赖该容器做可见�
 服务器只用 `.env` 中的 `SUPABASE_READONLY_TOKEN` 经 Management API 只读端点
 （`/v1/projects/{ref}/database/query/read-only`，查询在只读事务中执行，写入语句以 SQLSTATE 25006 失败）执行与本机
 相同的快照查询，服务名称枚举随快照从 `clinic_service_name_enum` 读取；服务器不连数据库、不写数据库，也不使用 `DB_URL`。
-`crawl-schedule plan --management-api` 与每日 monitor 的数据库快照同样经该端点读取。
+`crawl-schedule plan --management-api` 与主监控的数据库快照同样经该端点读取。
 OCR/提取服务返回 402 额度耗尽、429 限流或 401/403 凭据被拒绝时保留待重试事件；凭据被拒绝记为基础设施故障。
 失败不能作为改价或移除证据，不通过自动购买额度解决。
 写入门禁按来源及候选判断：部分抓取失败、其他来源待审查和小时任务返回 2，均不阻止独立、

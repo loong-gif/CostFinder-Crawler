@@ -103,7 +103,7 @@ class RetryLimits:
         self.save()
 
     def paused_sources(self):
-        """暂停小时重试的来源（通知用）；它们由每日任务继续抓取重试，不进入审查。"""
+        """暂停小时重试的来源（通知用）；待主任务或小时探测取得新证据后继续处理，不进入审查。"""
         return [{**value, "retry_stage": stage, "hourly_retry_paused": True}
                 for stage in STAGES
                 for value in self.state[stage].values()
