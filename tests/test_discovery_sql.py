@@ -1,13 +1,15 @@
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from utils import deployed_version
-from utils.discovery_sql import collect_sql, pending_status, settle_sql
+from utils.discovery_sql import collect_sql, crawl_expired, pending_status, prepare_sql, settle_sql
 from utils.monitor_price_store import read_json
 from utils.pending_sql_apply import is_discovery_sql
+from utils.raw_file_store import RawFileStore
 from utils.scheduled_discovery import batch_sql
 from utils.state_db import all_records
 
@@ -162,6 +164,29 @@ def test_expired_page_evidence_recrawls_before_replanning(tmp_path: Path, batch,
     assert settle_sql(batch, state, pending)
     saved = read_json(batch / "state.json")
     assert (saved["stage"], saved["attempt"]) == ("crawl", 1) and "blocked" not in saved
+
+
+def crawl(raw: Path, captured_at: datetime) -> None:
+    RawFileStore(raw).insert_rows("firecrawl_scrape_raw", [
+        {"source_url": "https://clinic.example/specials", "success": True, "updated_at": captured_at.isoformat()},
+        {"source_url": "https://clinic.example/gone", "success": False,
+         "updated_at": (captured_at - timedelta(days=30)).isoformat()}])
+
+
+def test_a_crawl_older_than_the_evidence_age_is_not_planned_again(batch, version):
+    # 页面 SQL 以审阅理由（证据超过 24 小时）被拒后回到 pages：用 14 天前的抓取重新规划只会再次过期，
+    # 且抽取耗时超过批次上限（请求 4247）；直接回到抓取阶段
+    now = datetime.now(timezone.utc)
+    raw = batch / "raw_attempts" / "1"
+    crawl(raw, now - timedelta(days=14))
+    state = {"stage": "pages", "attempt": 1, "business_ids": [4458], "raw_dir": str(raw)}
+    calls = []
+    prepare_sql(batch, state, lambda *args: calls.append(args))
+    saved = read_json(batch / "state.json")
+    assert calls == [] and (saved["stage"], saved["attempt"]) == ("crawl", 2)
+    fresh = batch / "raw_attempts" / "2"
+    crawl(fresh, now - timedelta(hours=2))
+    assert crawl_expired(raw, now) and not crawl_expired(fresh, now)
 
 
 def legacy_state(batch: Path) -> tuple[dict, str]:

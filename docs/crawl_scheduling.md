@@ -130,6 +130,9 @@ python scripts/promo_pipeline.py crawl-schedule record --results state/crawl_sch
 | 任一文件 `evidence_expired` | 回到 crawl 阶段重新抓取，再规划 |
 | 其他拒绝 | 本阶段按新快照重新规划；已执行的页面得到 unchanged 或不再被选中 |
 
+pages 阶段规划之前核对本次抓取（`raw_dir`）中最早的成功抓取：已超过 24 小时证据时长时不再规划，直接回到 crawl 阶段
+重新抓取（`discovery_sql.crawl_expired`）。以审阅理由 `review_rejected` 拒绝证据过期的页面文件后，批次由此重新抓取。
+
 内容类拒绝（`db_rejection.is_content_rejection`，含审阅不通过 `review_rejected`）按文件头的 plan sha256（只覆盖
 SQL 正文）连同部署版本与错误原文记入批次状态的 `blocked`。同一部署版本上重新规划出的相同正文不入队，写一条
 `discovery_page_rejection` 记录；没有可入队的文件时进入下一阶段。部署新版本后相同正文重新入队。

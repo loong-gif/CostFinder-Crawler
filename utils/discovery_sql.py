@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -11,7 +12,8 @@ from utils.monitor_price_store import atomic_json
 from utils.offer_stage import snapshot_tables as offer_tables
 from utils.page_extraction_snapshot import load_decision_pages, snapshot_tables_for_pages
 from utils.pending_sql import read_header
-from utils.pipeline_db import fresh_snapshot
+from utils.pipeline_db import EVIDENCE_MAX_AGE, fresh_snapshot
+from utils.raw_file_store import RawFileStore
 from utils.service_linking import snapshot_tables as service_tables
 from utils.state_db import add_record
 
@@ -38,8 +40,21 @@ def sql_digest(path: Path) -> str:
     return digest
 
 
+def crawl_expired(raw: Path, now: datetime) -> bool:
+    """抓取结果中最早的成功抓取已超过证据时长：据此生成的页面 SQL 执行时必然 evidence_expired。"""
+    rows = RawFileStore(raw).fetch_rows("firecrawl_scrape_raw", "updated_at", filters={"success": "eq.true"})
+    stamps = [datetime.fromisoformat(str(row["updated_at"])) for row in rows]
+    return bool(stamps) and now - min(stamps) > EVIDENCE_MAX_AGE
+
+
 def prepare_sql(batch: Path, state: dict, command: Callable[..., None]) -> None:
     stage = state["stage"]
+    if stage == "pages" and crawl_expired(Path(state["raw_dir"]), datetime.now(timezone.utc)):
+        # 页面 SQL 被拒后（包括以审阅理由拒绝证据过期的文件）回到这里时，旧抓取只会再生成过期的 SQL：
+        # 重新抓取后再规划。attempt 只增不减，与 settle_sql 回到抓取阶段相同
+        state.update(stage="crawl", attempt=state.get("attempt", 0) + 1)
+        atomic_json(batch / "state.json", state)
+        return
     ids = state["business_ids"]
     work = batch / "plans" / str(state.get("cycle", 0)) / stage / str(state.get("attempt", 0))
     work.mkdir(parents=True, exist_ok=True)
