@@ -58,6 +58,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # 异常消息里的地址：完整 URL，或以 / 开头的相对地址（urllib3 的 "with url: /path?key=..."）
 URL_IN_TEXT = re.compile(r"""(?:[A-Za-z][A-Za-z0-9+.\-]*://|/)[^\s"<>]*""")
 DETAIL_LIMIT = 500
+# ego-lite 在 CDP 命令内部超时时返回的错误（utils/monitor_rendered_cdp.py 的 _send），任何命令都是页面超时
+CDP_COMMAND_TIMEOUT = re.compile(r"rendered_browser_command_failed: [\w.]+: CDP request timed out")
 
 
 def clean_url(url: str) -> str:
@@ -106,8 +108,7 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
         category = "extraction_rate_limited"
     if isinstance(exc, RuntimeError) and str(exc).startswith("Gemini HTTP 402"):
         category = "extraction_quota_exhausted"
-    if isinstance(exc, RuntimeError) and str(exc).startswith(
-            "rendered_browser_command_failed: Page.captureScreenshot: CDP request timed out"):
+    if isinstance(exc, RuntimeError) and CDP_COMMAND_TIMEOUT.match(str(exc)):
         category = "rendered_page_timeout"
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
         category = {402: "extraction_quota_exhausted", 429: "extraction_rate_limited",
