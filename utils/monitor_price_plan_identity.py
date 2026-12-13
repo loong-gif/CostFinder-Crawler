@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 
+from utils.decision_questions import eligibility_change_question, holds
 from utils.monitor_price_plan_common import (
     ITEMS, OFFERS, PROMOTIONS, _Review, _raw_identity, _service_name_key, _text,
 )
@@ -86,23 +87,34 @@ def offer_candidates(offers, promotion_id, existing_items, services, master, des
     if not candidates and not is_blanket_offer_text(master["offer_raw_text"]):
         candidates = [o for o in promotion_offers
                       if _nullable_item_match(o, _catalog_items(existing_items[o["id"]], services), master, desired_items)]
-    if not candidates and desired_items:
-        # 会员要求变化时仅匹配同活动、同项目明细和同折扣的唯一活跃记录，保留原文和映射校验。
-        composition = _discount_items(desired_items)
-        fields = ("is_new_customer_required", "discount_price", "discount_amount", "discount_percent")
-        candidates = [o for o in promotion_offers
-                      if o.get("is_active") is True
-                      and o.get("is_membership_required") is (not master["is_membership_required"])
-                      and all(o.get(field) == master.get(field) for field in fields)
-                      and (o.get("conditions") or []) == (master.get("conditions") or [])
-                      and _discount_items(existing_items[o["id"]]) == composition]
-        if len(candidates) > 1:
-            raise _Review("ambiguous_offer_match")
     if len(candidates) > 1 and purchase_variant:
         exact = [o for o in candidates if _raw_identity(o.get("offer_raw_text")) == _raw_identity(master["offer_raw_text"])]
         if len(exact) == 1:
             candidates = exact
     return candidates
+
+
+def membership_candidates(offers, promotion_id, existing_items, master, desired_items, reserved) -> list | None:
+    """空列表允许新增，None 表示存在冲突，仅隔离当前优惠。"""
+    if not desired_items:
+        return []
+    composition = _discount_items(desired_items)
+    fields = ("is_new_customer_required", "discount_price", "discount_amount", "discount_percent")
+    candidates = [o for o in offers if o["promotion_id"] == promotion_id and o.get("is_active") is True
+                  and o.get("is_membership_required") is (not master["is_membership_required"])
+                  and all(o.get(field) == master.get(field) for field in fields)
+                  and (o.get("conditions") or []) == (master.get("conditions") or [])
+                  and _discount_items(existing_items[o["id"]]) == composition]
+    if not candidates:
+        return []
+    if len(candidates) > 1 or candidates[0]["id"] in reserved:
+        return None
+    previous = candidates[0].get("offer_raw_text")
+    current = master["offer_raw_text"]
+    if not previous or not current or previous == current:
+        return None
+    question = eligibility_change_question(previous, current, master["is_membership_required"])
+    return candidates if holds([question])[0] else None
 
 
 def _protected(protections: dict) -> dict[str, set[int]]:

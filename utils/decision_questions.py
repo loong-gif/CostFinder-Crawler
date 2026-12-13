@@ -140,6 +140,26 @@ def membership_question(text: str) -> dict[str, Any]:
                                              + _quoted("Offer and terms", text, None))}
 
 
+def eligibility_change_question(previous: str, current: str, required: bool) -> dict[str, Any]:
+    eligibility = "membership is required" if required else "non-members are explicitly eligible"
+    return {"type": "noul", "instructions": (
+        f"Does the current quote explicitly establish that {eligibility} for this same offer, "
+        "changing its previous eligibility? Answer false for silence, unrelated benefits, "
+        "unchanged terms or an additional separate offer.\n"
+        f"Previous quote: {json.dumps(previous)}\nCurrent quote: {json.dumps(current)}")}
+
+
+def sale_amount_question(text: str) -> dict[str, Any]:
+    return {"type": "noul", "instructions": (
+        "Does the first dollar amount state the current sale price of the offered service or package? "
+        "A deposit, fee, installment, regular price or savings amount does not qualify. "
+        "A service title followed by a standalone amount and then a savings line is a price card. "
+        "The standalone amount is the total sale price even if a session count follows the savings. "
+        "Reject unrelated charges or ambiguous amounts. "
+        "A subsequent savings label alone is insufficient.\n"
+        f"Offer text: {json.dumps(text)}")}
+
+
 def promo_price_question(text: str) -> dict[str, Any]:
     return {"type": "noul", "instructions": ("Does the text identify a promotional price through a special, sale, "
                                              "introductory, first-visit or member rate, a free add-on or a stated saving? "

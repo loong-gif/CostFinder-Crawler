@@ -22,7 +22,8 @@ from utils.monitor_price_plan_empty import deactivate_missing, without_offers_ve
 from utils.monitor_price_plan_expected import collect_expected_offers
 from utils.monitor_offer_reextract import correction_exemptions
 from utils.monitor_price_plan_identity import (
-    _identity, check_protected_rows, identical_offers, match_offer_items, offer_candidates, select_existing_promotion,
+    _identity, check_protected_rows, identical_offers, match_offer_items, membership_candidates,
+    offer_candidates, select_existing_promotion,
 )
 from utils.monitor_price_plan_promotion import promotion_values
 from utils.offer_stage_spec import BENIGN_REASONS
@@ -177,11 +178,19 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         selected_promotions: dict[tuple, int] = {}
         promotion_quotes: dict[tuple, list[str]] = {}
         successful_campaigns: set[tuple] = set()
-        for master, _, campaign, _, _ in expected:
+        direct_matches = []
+        reserved = set()
+        for master, desired_items, campaign, terms, index in expected:
             promotion_quotes.setdefault(_campaign_key(campaign), []).append(master["offer_raw_text"])
+            parent = select_existing_promotion(promotions, campaign, source_promotion_id)
+            direct = offer_candidates(offers, parent["promotion_id"], existing_items, services, master,
+                                      desired_items, terms, raw_offers[index].get("purchase_variant")) if parent else []
+            direct_matches.append((parent, direct))
+            reserved.update(row["id"] for row in direct)
         matched: set[int] = set()
         expected_identities: set[tuple] = set()
-        for master, desired_items, campaign, terms, offer_index in expected:
+        for entry, (existing_promotion, candidates) in zip(expected, direct_matches, strict=True):
+            master, desired_items, campaign, terms, offer_index = entry
             campaign_key = _campaign_key(campaign)
             expected_identity = (campaign_key, _identity(master, desired_items),
                                  _raw_identity(master["offer_raw_text"]))
@@ -190,7 +199,6 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                 continue
             expected_identities.add(expected_identity)
             if campaign_key not in selected_promotions:
-                existing_promotion = select_existing_promotion(promotions, campaign, source_promotion_id)
                 if existing_promotion is not None and existing_promotion["promotion_id"] in selected_promotions.values():
                     # 一个来源只有一行促销：同页的另一组活动字段并入同一行
                     selected_promotions[campaign_key] = existing_promotion["promotion_id"]
@@ -202,8 +210,11 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                     database_rejected=promotion_rejected, notes=plan["notes"])
                 selected_promotions[campaign_key] = emit(PROMOTIONS, promo_values, existing_promotion)
             promotion_id = selected_promotions[campaign_key]
-            candidates = offer_candidates(offers, promotion_id, existing_items, services, master, desired_items,
-                                          terms, raw_offers[offer_index].get("purchase_variant"))
+            if not candidates:
+                candidates = membership_candidates(offers, promotion_id, existing_items, master, desired_items, reserved)
+                if candidates is None:
+                    warning("ambiguous_offer_match", offer_index)
+                    continue
             if len(candidates) > 1:
                 duplicates = identical_offers(candidates, existing_items)
                 if not duplicates:

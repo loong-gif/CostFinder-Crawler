@@ -34,11 +34,16 @@ def test_facial_package_savings_are_not_current_prices(quote, saving):
     assert not _discount_price_supported(saving, quote)
 
 
+def test_booking_deposit_does_not_establish_sale_price():
+    assert not _discount_price_supported(100, "Booking deposit $100\nSavings of $50")
+
+
 def test_platinum_facial_options_are_not_additional_items():
     raw = ("6 Platinum Facial Package\nBuy 5, Get 1 Free\n$338 Savings\n"
            "The ultimate high-performance collection for those who want the best in clinical skincare. "
            "This package allows you to choose any six premium, extended-length treatments to address aging, "
            "acne, or overall skin health.\nOptions Include\n: HydraFacial Platinum (75 Min) or Glass Slipper, "
            "Glo2 Lux + Décolleté, JetPeel Ageless or Acne (80 Min), BioRePeel + 1 Modality, and more.")
-    items = _expand_bundle_items([{"service_name": "Facial", "quantity": 6}], raw)
-    assert [(i["service_name"], i["quantity"]) for i in items] == [("Facial", 6)]
+    for quote in (raw, " ".join(raw.splitlines())):
+        items = _expand_bundle_items([{"service_name": "Facial", "quantity": 6}], quote)
+        assert [(i["service_name"], i["quantity"]) for i in items] == [("Facial", 6)]

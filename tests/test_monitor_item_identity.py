@@ -1,4 +1,6 @@
-from utils.monitor_price_plan_identity import match_existing_item, match_offer_items, offer_candidates
+from utils.monitor_price_plan_identity import (
+    match_existing_item, match_offer_items, membership_candidates, offer_candidates,
+)
 from utils.monitor_price_plan_offer import _term_values
 
 
@@ -24,7 +26,7 @@ def test_lip_reset_items_keep_their_own_ids():
         assert old["offer_item_id"] == expected
 
 
-def test_icon_insider_membership_change_reuses_active_offer_and_item():
+def test_icon_insider_added_benefits_do_not_prove_public_eligibility():
     # 监控记录 4358、4362。促销 4012 的两条活跃优惠都减免 50 美元，项目名称不同。
     shared = {"business_id": 4677, "promotion_id": 4012, "membership_plan_id": None,
               "discount_amount": 50, "discount_price": None, "discount_percent": None,
@@ -43,7 +45,11 @@ def test_icon_insider_membership_change_reuses_active_offer_and_item():
     master = {**shared, "is_membership_required": False, "offer_raw_text": original + (
         " Members also enjoy exclusive savings on treatments, skincare products and aesthetician services.")}
     desired = [{**item, "item_name": "ICON Insider membership"}]
-    candidates = offer_candidates(offers, 4012, existing_items, [], master, desired, _term_values(master), False)
+    assert not offer_candidates(offers, 4012, existing_items, [], master, desired, _term_values(master), False)
+    assert membership_candidates(offers, 4012, existing_items, master, desired, set()) is None
+    member = offers[1]
+    candidates = offer_candidates(offers, 4012, existing_items, [], member, desired, _term_values(member), False)
     assert [row["id"] for row in candidates] == [19266]
+    assert membership_candidates(offers, 4012, existing_items, master, desired, {19266}) is None
     pairs = match_offer_items(existing_items[candidates[0]["id"]], desired, False, [])
     assert [old["offer_item_id"] for _, old in pairs] == [14429]

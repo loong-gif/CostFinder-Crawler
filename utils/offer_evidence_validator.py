@@ -8,7 +8,8 @@ from typing import Any, Mapping
 
 from utils.clinic_service_extraction import is_promo_offer
 from utils.decision_questions import (
-    requires_membership, requires_new_customer, section_requires_new_customer, states_promo_price)
+    holds, requires_membership, requires_new_customer, sale_amount_question, section_requires_new_customer,
+    states_promo_price)
 from utils.offer_conditions import OfferEvidenceIssue, _normalize_text, sanitize_conditions
 from utils.offer_price_context import narrow_offer_price_passage, unit_price_context_is_ambiguous
 from utils.offer_quote_support import raw_text_supported, recover_contiguous_quote
@@ -154,7 +155,7 @@ def _discount_price_supported(value: Any, raw_text: str, member_context: bool = 
                 and not _SAVE_PREFIX.search(raw_text[:first])
                 and _SAVE_PREFIX.fullmatch(raw_text[end:start].strip())
                 and not _regular_price_supported(price, raw_text)):
-            return True
+            return holds([sale_amount_question(raw_text)])[0]
     valid_amounts = set()
     for amount, start, end in mentions:
         prefix = raw_text[max(0, start - 45):start]
