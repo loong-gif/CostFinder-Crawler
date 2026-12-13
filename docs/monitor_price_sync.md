@@ -53,10 +53,9 @@ Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.
 - 还抓取活动已到期但仍 active、移出后到期复查，以及抓取暂停的来源。数据质量复查过的来源只在页面变了或满 7 天时再处理（`utils/monitor_changes.due_again`）。
   这些抓取只留证据，由各自的规则入队。
 - 已知限制：Firecrawl 比较的是正文。同名图片换了内容（正文里图片地址不变）不算变化。
-- 每次运行结束，`run-task --notify`（见 [`monitor_run_records.md`](monitor_run_records.md)）以「小扣」机器人（`FEISHU_APP_ID`）私信
-  `FEISHU_NOTIFY_OPEN_ID`：Firecrawl 检查结果、抓取、事件、待执行 SQL、自动处理（见下文「自动处理」）和失败页面；
-  没有生成报告时发送本次运行输出的末尾 15 行。`notify-run --run-id N [--dry-run]` 对已记录的运行重发或预览。
-  小时重试没有抓取页面也没有处理事件时不发送。凭据在服务器 `.env`（`FEISHU_APP_SECRET`）。
+- `run-task --notify` 在任务异常、健康检查失败、配额耗尽、凭据故障、写入拒绝、多个站点同时受同一服务阻塞或重抓连续两轮逾期时发飞书。
+  普通单页重试留在每日摘要。摘要按 SQL 文件生成量计数，包含图片仍待处理的文字写入。执行情况以 SQL 回执为准。
+  详见 [告警决策记录](decisions-monitor-alerts.md)。
 - `monitor --all-pages` 抓取全部配置页面（只留证据；入队的仍只有 Firecrawl 判定有变化的页面）。
 
 `Last Result` 为 2 是设计内的退出码：`run_monitor_price_sync.py` 在任一监控有页面抓取错误或存在 `retryable` 来源时返回 2，
@@ -67,15 +66,14 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 数据质量审计入口为 `run_data_quality_daily.sh`，由每小时 05 分触发的 Windows 任务
 `CostFinderDataQualityDaily` 运行；脚本只在上海时间 **09** 点执行，其余小时直接退出，因此不受太平洋
 夏令时影响。它依次运行 `deactivate-expired`、`quality --management-api --recheck` 与 `state-retention --apply`，
-任一步失败即停止，并由 `run-task --notify` 发送失败通知（成功不通知；其他小时的空运行以 0 退出并覆盖任务的上次结果，
-失败只能靠通知被看见）。监控主机没有 Supabase CLI，同一条只读快照查询 `read.sql` 经 Supabase Management API 的
+任一步失败即停止并通知。任务结束时一并发送截至本小时开始前 24 小时的监控摘要。
+监控主机没有 Supabase CLI，同一条只读快照查询 `read.sql` 经 Supabase Management API 的
 只读端点执行（`utils/monitor_database_snapshot.py`，逐表核对行数）；快照、计划与报告存为 `costfinder.db` 的
 `data_quality_snapshot`、`data_quality_plan`、`data_quality_report` 记录，`quality --snapshot-record <ID>` 可重放；
 只读审计并定向重抓到期、缺权益和超过七天未成功核验的来源，不带 `--apply`，也共享 `.monitor.lock`。
 同一来源的抓取和浏览器/提取分别累计连续失败，达到 **3 轮**后暂停该阶段的
 小时重试，事件保持 `retryable`，不进入审查清单。处理阶段暂停的来源由小时重试每 24 小时重新抓取一次（含渲染，
-上限与次序见 [`monitor_auto_remediation.md`](monitor_auto_remediation.md)）；抓到新正文的来源在同一轮重新处理，
-没抓到的不出现在小时重试的报告里，也不影响退出码。
+上限与次序见 [`monitor_auto_remediation.md`](monitor_auto_remediation.md)）。同一轮未处理完时，下一轮可继续使用上次失败之后取得且未过期的证据。
 抓取一轮内的两个 HTTP 尝试只算一轮失败；重启程序或新事件不会绕过来源上限。成功抓取后清除抓取计数；
 暂停的提取阶段取得该页新正文后重新核验。处理阶段按生成 SQL 之后的事件状态计数：`retryable` 计一次失败，否则清零；
 数据库拒绝过的事件在 SQL 执行成功后清零。同一页面内容（正文与截图摘要相同）在第二次机会之后
@@ -90,7 +88,7 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 `retryable`。网络异常（含 `SSLError`、`ReadTimeout`）、渲染失败与 401/403 凭据被拒绝是临时故障，等待重试。页面被拦截或为空、
 模型输出未通过校验、截图或渲染证据不全、证据超过 24 小时等未确认情形不改动现有记录，事件标为
 `retryable`、`retry_reason=fresh_scrape_required`，由下一次抓取（Firecrawl 取不到正文时用 ego-lite）取得新证据后重新处理。
-代码未预料的异常（含生成 SQL 时的拦截与处理子进程异常退出）保持 `retryable` 原样重试，同一原因与代码位置只登记一条
+代码未预料的异常保持 `retryable`。`duplicate_operation` 等待部署更新或新事件，同一原因与代码位置只登记一条
 失败分派请求（`dispatch_request` 记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）。
 数据库拒绝过的写入见 [`monitor_pending_sql.md`](monitor_pending_sql.md)「被拒写入的记录与单条排除」。抽取结构或文案导致的数据库/闸门报错会把报错原文送回模型再抽一次，然后重新规划；证据过期、快照过期、过期活动与审阅拒绝不会送回重抽。
 确认 404（文档请求返回 404 且渲染出截图）时停用该来源的全部有效促销及其 offer，没有有效促销则不改动。

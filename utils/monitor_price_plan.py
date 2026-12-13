@@ -16,28 +16,22 @@ from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.offer_purchase_semantics import new_customer_tier_merge_patch
 from utils.monitor_price_plan_campaign import _campaign, _campaign_key, _date
 from utils.monitor_price_plan_common import (
-    ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _service_name_key, _text,
+    ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _text,
 )
 from utils.monitor_price_plan_empty import deactivate_missing, without_offers_verified as page_without_offers
 from utils.monitor_price_plan_expected import collect_expected_offers
 from utils.monitor_offer_reextract import correction_exemptions
 from utils.monitor_price_plan_identity import (
-    _catalog_items, _identity, _nullable_item_match, _offer_match_key,
-    check_protected_rows, identical_offers, match_existing_item, select_existing_promotion,
+    _identity, check_protected_rows, identical_offers, match_offer_items, offer_candidates, select_existing_promotion,
 )
 from utils.monitor_price_plan_promotion import promotion_values
 from utils.offer_stage_spec import BENIGN_REASONS
-from utils.monitor_price_plan_offer import _term_values
 from utils.offer_stage_sql import _activatable
 from utils.monitor_price_plan_variant import _check_variant_reconciliation
 
 
 def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = ()) -> dict:
-    """Build a reviewable plan without mutating any argument or database.
-
-    Source-wide ambiguity, invalid relationships,
-    and touched protected rows block every operation. Bad/image-only offer
-    evidence instead permits validated additive work and inhibits all removal.
+    """来源身份不明或触及受保护记录时阻止写入。证据不完整时禁止下架。
     rejected 是数据库拒过的写入 {scope, offer_key, offer_id}：命中的 offer 与促销内容不再提交。
     """
     plan = {"schema_version": 1, "status": "ready", "source": deepcopy(source),
@@ -47,6 +41,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
     if evidence.get("image_policy") is not None:
         plan["image_policy"] = deepcopy(evidence["image_policy"])
         plan["image_retry_reason"] = evidence.get("image_retry_reason")
+        if evidence.get("image_failure"):
+            plan["image_failure"] = deepcopy(evidence["image_failure"])
+            plan["review"].append({**plan["image_failure"], "blocking": False})
+            plan["evidence_summary"]["complete"] = False
     operations = plan["operations"]
     next_ids = {PROMOTIONS: -1, OFFERS: -1, ITEMS: -1}
     rejected_offers = [r for r in rejected if r["scope"] == "offer"]
@@ -118,6 +116,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         raw_offers = evidence.get("offers")
         if not isinstance(raw_offers, list):
             raise _Review("invalid_evidence_offers")
+        if not raw_offers and plan.get("image_failure"):
+            # 图片读取失败时，空的文字结果不能说明页面不可访问或已无优惠。
+            plan["status"] = "review"
+            return plan
         _check_variant_reconciliation(evidence, raw_offers, warning)
         empty_quote = str(evidence.get("no_current_offers_quote") or "").strip()
         explicitly_empty = (not raw_offers and evidence.get("explicitly_empty") is True
@@ -150,7 +152,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                 # 购买语义复核滤掉了全部 offer：单独命名，不与空页面混淆
                 raise _Review("all_offers_failed_purchase_semantics")
             raise _Review("inaccessible_empty_or_unresolved_evidence")
-        if evidence.get("image_policy", {}).get("hold_parent_fields"):
+        if evidence.get("image_policy", {}).get("hold_parent_fields") and not plan.get("image_failure"):
             warning("image_candidates_shadow_or_unresolved")
         existing_items = {o["id"]: [i for i in items if i["offer_id"] == o["id"]] for o in offers}
         expired_campaigns = list(page_expired_matches)
@@ -200,26 +202,8 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                     database_rejected=promotion_rejected, notes=plan["notes"])
                 selected_promotions[campaign_key] = emit(PROMOTIONS, promo_values, existing_promotion)
             promotion_id = selected_promotions[campaign_key]
-            candidates = [o for o in offers if o["promotion_id"] == promotion_id
-                          and _offer_match_key(o, existing_items[o["id"]]) == _offer_match_key(master, desired_items)]
-            if len(candidates) > 1:
-                # Several bundles of one service can coexist; a unique fixed
-                # count/threshold preserves its ID without using the changed price.
-                quantities = sorted((str(i.get("service_id") or _service_name_key(i.get("item_name"))),
-                                     i.get("delivered_units")) for i in desired_items)
-                narrower = [o for o in candidates if sorted(
-                    (str(i.get("service_id") or _service_name_key(i.get("item_name"))), i.get("delivered_units"))
-                    for i in existing_items[o["id"]]) == quantities
-                    and _term_values(o)["min_quantity"] == terms["min_quantity"]]
-                if len(narrower) == 1:
-                    candidates = narrower
-            if not candidates and not is_blanket_offer_text(master["offer_raw_text"]):
-                candidates = [o for o in offers if o["promotion_id"] == promotion_id
-                              and _nullable_item_match(o, _catalog_items(existing_items[o["id"]], services), master, desired_items)]
-            if len(candidates) > 1 and raw_offers[offer_index].get("purchase_variant"):
-                exact = [o for o in candidates if _raw_identity(o.get("offer_raw_text")) == _raw_identity(master["offer_raw_text"])]
-                if len(exact) == 1:
-                    candidates = exact
+            candidates = offer_candidates(offers, promotion_id, existing_items, services, master, desired_items,
+                                          terms, raw_offers[offer_index].get("purchase_variant"))
             if len(candidates) > 1:
                 duplicates = identical_offers(candidates, existing_items)
                 if not duplicates:
@@ -244,8 +228,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                     master_values = {**existing_offer, **master_values, **tier}
             old_items = existing_items.get(existing_offer["id"], []) if existing_offer else []
             blanket = is_blanket_offer_text(master["offer_raw_text"])
-            final_items = [match_existing_item(old_items, desired, blanket, services)
-                           for desired in desired_items]
+            final_items = match_offer_items(old_items, desired_items, blanket, services)
             resolved_items = [desired for desired, _ in final_items]
             if not blanket and any(item["service_id"] is None for item in resolved_items):
                 plan["notes"].append({"reason": "service_mapping_pending", "offer_index": offer_index,

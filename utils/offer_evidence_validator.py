@@ -96,25 +96,8 @@ def _currency_windows(text: str, value: Any, *, radius: int = 55) -> list[str]:
     ]
 
 
-def _currency_contexts(text: str, value: Any, *, radius: int = 45) -> list[tuple[str, str]]:
-    target = _number(value)
-    if target is None:
-        return []
-    source = str(text or "")
-    return [
-        (
-            source[max(0, start - radius) : start],
-            source[end : min(len(source), end + radius)],
-        )
-        for amount, start, end in _currency_mentions(source)
-        if abs(amount - target) <= 0.011
-    ]
-
-
 def _stated_saving_pairs(raw_text: str) -> set[tuple[float, float]]:
-    """原文里两个金额之差正好是原文写明的节省金额，或相差的比例与写明的节省百分比相差不到 1 个百分点
-    （"Save 20%" 常是 20.45%）：较高的是原价，较低的是现价。节省金额本身不参与配对，写明是现价的金额
-    （"Only $100"）不当原价。"""
+    """按明示节省额或百分比配对原价与现价，允许百分比取整。"""
     spans = [match.span() for match in _SAVING_AMOUNT.finditer(raw_text)]
     mentions = [(value, start) for value, start, _ in _currency_mentions(raw_text)
                 if not any(left <= start < right for left, right in spans)]
@@ -139,7 +122,10 @@ def _regular_price_supported(value: Any, raw_text: str) -> bool:
     parsed = extract_price_evidence(raw_text).get("regular_price")
     if _same_number(parsed, value):
         return True
-    for prefix, suffix in _currency_contexts(raw_text, value):
+    for amount, start, end in _currency_mentions(raw_text):
+        if not _same_number(amount, value):
+            continue
+        prefix, suffix = raw_text[max(0, start - 45):start], raw_text[end:end + 45]
         if (_REGULAR_PREFIX.search(prefix) or _VALUE_WORD_SUFFIX.match(suffix)
                 or (not _CURRENCY.search(suffix) and _REGULAR_WORD_SUFFIX.match(suffix))):
             return True
@@ -154,37 +140,35 @@ def _discount_price_supported(value: Any, raw_text: str, member_context: bool = 
         return True
     if any(_same_number(low, value) for _, low in _stated_saving_pairs(raw_text)):
         return True
-    parsed = extract_price_evidence(raw_text).get("discount_price")
-    if _same_number(parsed, value):
+    parsed = extract_price_evidence(raw_text)
+    if _same_number(parsed.get("discount_price"), value):
         return True
-    contexts = _currency_contexts(raw_text, value)
-    if not contexts:
-        return False
-    for prefix, suffix in contexts:
-        if re.match(r"^\s*(?:off|discount|savings?)\b", suffix, re.I):
-            continue
-        if _DEAL_PREFIX.search(prefix):
-            return True
     mentions = _currency_mentions(raw_text)
     target = _number(value)
     if target is None:
         return False
-    valid_amounts = {
-        amount
-        for amount, start, end in mentions
-        if not re.search(
-            r"^\s*(?:off|discount|savings?)\b",
-            raw_text[end : min(len(raw_text), end + 18)],
-            re.I,
-        ) and not _SAVE_PREFIX.search(raw_text[max(0, start - 12) : start])
-    }
+    # $349 Savings of $50 中标签只修饰后一个金额。
+    if len(mentions) == 2:
+        (price, first, end), (saving, start, _) = mentions
+        if (price == target and saving == parsed.get("discount_amount")
+                and not _SAVE_PREFIX.search(raw_text[:first])
+                and _SAVE_PREFIX.fullmatch(raw_text[end:start].strip())
+                and not _regular_price_supported(price, raw_text)):
+            return True
+    valid_amounts = set()
+    for amount, start, end in mentions:
+        prefix = raw_text[max(0, start - 45):start]
+        if _SAVE_PREFIX.search(prefix) or re.match(r"^\s*(?:off|discount|savings?)\b", raw_text[end:], re.I):
+            continue
+        if amount == target and _DEAL_PREFIX.search(prefix):
+            return True
+        valid_amounts.add(amount)
     if target not in valid_amounts:
         return False
     if len(valid_amounts) >= 2:
         # 同一金额多次出现按一个计数
         regulars = {amount for amount in valid_amounts if _regular_price_supported(amount, raw_text)}
         return len(regulars) == 1 and target not in regulars and len(valid_amounts - regulars) == 1
-    # 会员权益列表里的单个价格就是会员价；其余单个价格须由原文（或整张卡片）说明是促销价、首次或会员价
     return bool(member_context or states_promo_price(promo_context or raw_text))
 
 
@@ -279,7 +263,13 @@ def _unit_price_supported(
 
 
 def _discount_amount_supported(value: Any, raw_text: str) -> bool:
-    return _same_number(extract_price_evidence(raw_text).get("discount_amount"), value)
+    amount = extract_price_evidence(raw_text).get("discount_amount")
+    if amount is None and len(_currency_mentions(raw_text)) == 1:
+        for line in raw_text.splitlines():
+            if match := _SAVING_AMOUNT.fullmatch(line.strip()):
+                amount = match[2]
+                break
+    return _same_number(amount, value)
 
 
 def _discount_percent_supported(value: Any, raw_text: str) -> bool:

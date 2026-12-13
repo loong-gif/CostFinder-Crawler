@@ -98,7 +98,7 @@ def run(state_dir: Path, task: str, command: list[str], notify: bool, timeout_mi
     # 超时一律通知，不带 --notify 的任务也通知
     if notify or code == TIMEOUT_EXIT:
         from scripts.notify_monitor_run import notify as send_notice
-        send_notice(state_dir, task, started_at, code, output_tail(state_dir, run_id, NOTIFY_TAIL_LINES))
+        send_notice(state_dir, task, started_at, code, output_tail(state_dir, run_id, NOTIFY_TAIL_LINES), run_id)
     return code
 
 

@@ -20,13 +20,12 @@ def monitor(errors=(), successes=()):
 
 
 def healthy_bulk(n):
-    # 让单个来源的失败低于 30% 的批量故障阈值
     return [f"https://fine{i}.test/specials" for i in range(n)]
 
 
 def run(root, day, *, errors=(), successes=(), sources=(), health=()):
     return remediate(root, reports=[monitor(errors, [*successes, *healthy_bulk(9)])], sources=list(sources),
-                     health=list(health), at=START + timedelta(days=day), paused=set())
+                     health=list(health), at=START + timedelta(days=day))
 
 
 def log(root):
@@ -73,18 +72,16 @@ def test_processing_page_not_accessible_counts_and_pipeline_reasons_never_do(tmp
 
 
 def test_infrastructure_faults_do_not_count_toward_any_source(tmp_path):
-    for day in range(20):
-        # 每天都有一批原本正常的来源同时失败：6/15 页同一原因（≥30%）
-        bulk = [(f"https://down{day}-{i}.test/specials", "ego_scrape_failed") for i in range(5)]
-        summary = run(tmp_path, day, errors=[(SITE, "ego_scrape_failed"), *bulk])
-    assert summary["removed"] == [] and summary["site_failures"] == []
-    assert summary["infra_faults"] == [{"reason": "ego_scrape_failed", "count": 6, "total": 15}]
+    bulk = [(f"https://down0-{i}.test/specials", "ego_scrape_failed") for i in range(5)]
+    summary = run(tmp_path, 0, errors=[(SITE, "ego_scrape_failed"), *bulk])
+    assert len(summary["site_failures"]) == 6
+    assert summary["infra_faults"] == []
     summary = run(tmp_path, 21, errors=[(SITE, "page_not_accessible")],
                   health=[{"service": "ocr", "error": "HTTP 503"}])
-    assert summary["site_failures"] == []
+    assert {row["days"] for row in summary["site_failures"]} == {1}
     assert summary["infra_faults"] == [{"service": "ocr", "error": "HTTP 503"}]
     faults = [row for row in log(tmp_path) if row["action"] == "infra_fault"]
-    assert len(faults) == 21 and faults[-1]["classification"] == "infra" and faults[-1]["url"] is None
+    assert len(faults) == 1 and faults[-1]["classification"] == "infra" and faults[-1]["url"] is None
 
 
 def test_small_hourly_run_does_not_turn_content_rejections_into_infrastructure_faults(tmp_path):
@@ -92,16 +89,16 @@ def test_small_hourly_run_does_not_turn_content_rejections_into_infrastructure_f
     pages = [f"https://page{i}.test/specials" for i in range(3)]
     reasons = ["ambiguous_unit_price_context", "breakpoint_coverage_incomplete", "price_or_discount_words"]
     sources = [{"url": url, "status": "retryable", "review": [{"reason": reason}]} for url, reason in zip(pages, reasons)]
-    summary = remediate(tmp_path, reports=[monitor((), pages)], sources=sources, health=[], at=START, paused=set())
+    summary = remediate(tmp_path, reports=[monitor((), pages)], sources=sources, health=[], at=START)
     assert summary["infra_faults"] == []
     # 两页同一种内容拒绝也是页面内容的问题，不是基础设施故障
     same = [{"url": url, "status": "retryable", "review": [{"reason": "price_or_discount_words"}]} for url in pages[:2]]
     summary = remediate(tmp_path, reports=[monitor((), pages)], sources=same, health=[],
-                        at=START + timedelta(hours=1), paused=set())
+                        at=START + timedelta(hours=1))
     assert summary["infra_faults"] == []
     # 一页抓取失败也只是 1 页，不足以判定为基础设施故障
     summary = remediate(tmp_path, reports=[monitor([(pages[0], "ego_scrape_failed")], pages[1:])], sources=[],
-                        health=[], at=START + timedelta(days=1), paused=set())
+                        health=[], at=START + timedelta(days=1))
     assert summary["infra_faults"] == []
 
 
@@ -113,17 +110,16 @@ def test_share_of_failures_is_measured_on_sources_whose_previous_capture_succeed
         for url in failing}})
     inaccessible = [{"url": url, "status": "retryable", "review": [{"reason": "page_not_accessible"}]}
                     for url in failing]
-    # 暂停的来源与到期复查的来源也是上一次失败的来源，不进入比例
     paused = [f"https://paused{i}.test/specials" for i in range(40)]
     summary = remediate(tmp_path, reports=[monitor([(url, "ConnectionError") for url in paused],
                                                    [*failing, *healthy])],
-                        sources=inaccessible, health=[], at=START, paused=set(paused))
+                        sources=inaccessible, health=[], at=START)
     assert summary["infra_faults"] == []
     assert {row["days"] for row in summary["site_failures"]} == {2} and len(summary["site_failures"]) == 66
     broken = [(url, "ConnectionError") for url in healthy[:40]]
     summary = remediate(tmp_path, reports=[monitor(broken, [*failing, *healthy[40:]])], sources=inaccessible,
-                        health=[], at=START + timedelta(days=1), paused=set())
-    assert summary["infra_faults"] == [{"reason": "ConnectionError", "count": 40, "total": 110}]
+                        health=[], at=START + timedelta(days=1))
+    assert summary["infra_faults"] == []
     assert {row["days"] for row in summary["site_failures"]} == {3}
 
 

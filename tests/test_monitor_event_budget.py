@@ -128,7 +128,9 @@ def test_event_timeout_counts_a_failure_and_three_in_a_row_pause_the_source(tmp_
         assert read_json(path)["status"] == "retryable" and read_json(path)["retry_reason"] == "event_timeout"
     assert RetryLimits(tmp_path).paused("processing", url)
     report = runner.process_events(tmp_path, SNAPSHOT)
-    assert report["event_timeouts"] == [] and report["sources"][0]["status"] == "retryable"
+    assert report["event_timeouts"] == [] and report["sources"] == []
+    assert read_json(path)["status"] == "retryable"
+    assert RetryLimits(tmp_path).get("processing", url)["consecutive_failures"] == 3
 
 
 def test_timeout_shortened_by_the_run_deadline_is_budget_exhaustion_not_a_failure(tmp_path, monkeypatch):

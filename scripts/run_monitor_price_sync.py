@@ -41,14 +41,14 @@ from utils.monitor_event_queue import (
     verified_batch_results,
 )
 from utils.monitor_health import service_failures
-from utils.monitor_remediation import remediate
+from utils.monitor_remediation import remediate, removed_until_recheck
 from utils.monitor_source_binding import (
     bind_source, check_promotion_source, combine_branch_plans, not_found_plan, redirect_stays_with_business,
     snapshot_business_graph,
 )
 from utils.pending_sql import pending_dir
 from utils import state_docs
-from utils.state_db import add_record
+from utils.state_db import add_record, latest_record
 
 MONITORED = tuple(BUCKET_PREFIX.values())
 
@@ -144,7 +144,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
             branch["event_id"] = event["event_id"]
             branch["evidence_path"] = str(directory / "evidence.json")
             branch["prepared_at"] = prepared_at
-            if branch.get("image_retry_reason") and branch["status"] != "ready":
+            if branch.get("image_retry_reason") and not branch.get("image_failure") and branch["status"] != "ready":
                 branch["review"].append({"reason":branch["image_retry_reason"],"blocking":False})
         plan = branch_plans[0] if len(branch_plans) == 1 else combine_branch_plans(event["url"], branch_plans)
         if page_digest:
@@ -235,8 +235,6 @@ def main() -> int:
                     config["monitors"]["data_quality"] = {"targets":[{"urls":sorted(extra)}]}
             # 健康检查失败时本轮的失败记为基础设施故障，不计入来源的站点失败天数
             health = service_failures()
-            # 抓取前已暂停的来源不属于「上一次抓取成功」的来源，不进入基础设施故障的比例
-            paused_before = RetryLimits(root).paused_urls()
             started = datetime.now(timezone.utc)
             selected_urls = capture_urls(root, config, quality_urls, changes, retry_only=args.retry_transient_only,
                                          capture_all=args.recheck_data_quality_only or args.all_pages, started=started,
@@ -255,8 +253,9 @@ def main() -> int:
             quality_checks = 0
         queue = load_config(args.config) if args.config else build_config(snapshot, root)
         monitored_urls = set(config_urls(queue))
-        RetryLimits(root).refresh_scrapes(monitored_urls)
-        RetryLimits(root).prune(monitored_urls)
+        limits = RetryLimits(root)
+        successes = limits.refresh_scrapes(monitored_urls)
+        limits.prune(monitored_urls)
         # 本轮抓到新证据的来源（含小时重试重新抓取的暂停来源）在本轮处理
         probe_urls = {url for report in reports for url in report.get("successful_urls", [])}
         stages.mark("enqueue")
@@ -272,10 +271,18 @@ def main() -> int:
         report["quality_checks_enqueued"] = quality_checks
         report["scrape_failed_pages"] = sum(row["error"] for row in reports)
         report["failure_scope"] = "page_or_source_only"
-        report["paused_retries"] = RetryLimits(root).paused_sources()
+        limits = RetryLimits(root)
+        report["paused_retries"] = limits.paused_sources()
+        if args.retry_transient_only and not args.skip_scrape and not args.config:
+            previous = latest_record(root, "monitor_report", "failure_retry") or {}
+            missed = limits.due_recaptures(successes, removed_until_recheck(root, started), started)
+            report["missed_recaptures"] = missed
+            report["stalled_retries"] = sorted(set(missed).intersection(previous.get("missed_recaptures", [])))
+        if not args.skip_scrape and health:
+            report["health_failures"] = health
         if reports:
             report["remediation"] = remediate(root, reports=reports, sources=report["sources"], health=health,
-                                              at=started, paused=paused_before)
+                                              at=started, configured=None if args.config else monitored_urls)
         report["run_type"] = ("event_processing" if args.skip_scrape else
                               "failure_retry" if args.retry_transient_only else "full_monitor")
         stages.mark("remediation")

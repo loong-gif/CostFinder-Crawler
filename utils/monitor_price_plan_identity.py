@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 
 from utils.monitor_price_plan_common import (
     ITEMS, OFFERS, PROMOTIONS, _Review, _raw_identity, _service_name_key, _text,
 )
+from utils.monitor_price_plan_offer import _term_values
 from utils.promo_offer_items_db import is_blanket_offer_text
 
 
@@ -61,6 +63,47 @@ def _nullable_item_match(old: dict, old_items: list[dict], new: dict, new_items:
         _service_name_key(i.get("item_name")) for i in new_items)
 
 
+def _discount_items(items: list[dict]) -> Counter:
+    return Counter((i.get("service_id"), (i.get("item_name") or "").casefold(), i.get("delivered_units"))
+                   for i in items)
+
+
+def offer_candidates(offers, promotion_id, existing_items, services, master, desired_items, terms, purchase_variant):
+    promotion_offers = [o for o in offers if o["promotion_id"] == promotion_id]
+    key = _offer_match_key(master, desired_items)
+    candidates = [o for o in promotion_offers if _offer_match_key(o, existing_items[o["id"]]) == key]
+    if len(candidates) > 1:
+        # 用明确数量区分同一服务的多个套餐。
+        quantities = sorted((str(i.get("service_id") or _service_name_key(i.get("item_name"))),
+                             i.get("delivered_units")) for i in desired_items)
+        narrower = [o for o in candidates if sorted(
+            (str(i.get("service_id") or _service_name_key(i.get("item_name"))), i.get("delivered_units"))
+            for i in existing_items[o["id"]]) == quantities
+            and _term_values(o)["min_quantity"] == terms["min_quantity"]]
+        if len(narrower) == 1:
+            candidates = narrower
+    if not candidates and not is_blanket_offer_text(master["offer_raw_text"]):
+        candidates = [o for o in promotion_offers
+                      if _nullable_item_match(o, _catalog_items(existing_items[o["id"]], services), master, desired_items)]
+    if not candidates and desired_items:
+        # 会员要求变化时仅匹配同活动、同项目明细和同折扣的唯一活跃记录，保留原文和映射校验。
+        composition = _discount_items(desired_items)
+        fields = ("is_new_customer_required", "discount_price", "discount_amount", "discount_percent")
+        candidates = [o for o in promotion_offers
+                      if o.get("is_active") is True
+                      and o.get("is_membership_required") is (not master["is_membership_required"])
+                      and all(o.get(field) == master.get(field) for field in fields)
+                      and (o.get("conditions") or []) == (master.get("conditions") or [])
+                      and _discount_items(existing_items[o["id"]]) == composition]
+        if len(candidates) > 1:
+            raise _Review("ambiguous_offer_match")
+    if len(candidates) > 1 and purchase_variant:
+        exact = [o for o in candidates if _raw_identity(o.get("offer_raw_text")) == _raw_identity(master["offer_raw_text"])]
+        if len(exact) == 1:
+            candidates = exact
+    return candidates
+
+
 def _protected(protections: dict) -> dict[str, set[int]]:
     result = {PROMOTIONS: set(protections.get("promotion_ids", [])),
               OFFERS: set(protections.get("offer_ids", [])),
@@ -109,11 +152,29 @@ def identical_offers(candidates: list[dict], existing_items: dict) -> list[dict]
     return sorted(candidates, key=lambda o: o["id"])
 
 
+def match_offer_items(old_items, desired_items, blanket, services):
+    remaining = list(old_items)
+    pairs = []
+    for desired in desired_items:
+        resolved, old = match_existing_item(remaining, desired, blanket, services)
+        if old is not None:
+            remaining.remove(old)
+        pairs.append((resolved, old))
+    return pairs
+
+
 def match_existing_item(old_items: list[dict], desired: dict, blanket: bool, services: list[dict]) -> tuple[dict, dict | None]:
     matches = [i for i in old_items if _item_key(i, blanket) == _item_key(desired, blanket)]
     if not matches:
         matches = [i for i in old_items if (i.get("service_id") is None or desired["service_id"] is None)
                    and _service_name_key(_catalog_items([i], services)[0]["item_name"]) == _service_name_key(desired["item_name"])]
+    if len(matches) > 1:
+        # 同一目录名称下的多个项目，先按页面项目名匹配，括号中的数量可能已省略。
+        exact = [i for i in matches if _text(i.get("item_name")) == _text(desired["item_name"])]
+        named = [i for i in matches if _text((i.get("item_name") or "").partition("(")[0]) == _text(desired["item_name"])]
+        matches = exact or named or matches
+        if len({_text(i.get("item_name")) for i in matches}) > 1:
+            raise _Review("ambiguous_item_match")
     if len({(i.get("service_id"), _service_name_key(i.get("item_name")), i.get("delivered_units"), i.get("unit_price"))
             for i in matches}) == 1:
         # 内容相同的重复 Item 用最小 ID

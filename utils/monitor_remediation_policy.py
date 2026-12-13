@@ -7,16 +7,15 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from utils.monitor_price_writer_plan import normalize_source_url
-from utils.monitor_review_policy import CONTENT_REJECTIONS, REVIEW, UNPROCESSED
+from utils.monitor_review_policy import REVIEW, UNPROCESSED
 
 SITE_REASONS = frozenset({"ego_scrape_failed", "firecrawl_http_error", "firecrawl_empty_markdown",
                           "ego_output_incomplete", "page_not_accessible"})
 # AGENTS.md 规定的三类人工审查：Source/Offer 身份、跨域跳到第三方、人工保护
 HUMAN_REVIEW = REVIEW
 # 凭据被拒是本系统的问题，无论比例都记为基础设施故障
-INFRA_REASONS = frozenset({"extraction_credentials_rejected"})
-INFRA_SHARE = 0.3
-INFRA_MIN_PAGES = 2
+INFRA_REASONS = frozenset({"extraction_credentials_rejected", "extraction_credentials_missing",
+                           "extraction_quota_exhausted"})
 REMOVAL_DAYS = 14
 RECHECK_INTERVAL = timedelta(days=30)
 
@@ -59,22 +58,12 @@ def run_outcomes(reports: list[dict], sources: list[dict]) -> dict[str, dict]:
     return outcomes
 
 
-def infra_faults(outcomes: dict[str, dict], health: list[dict], previously_failing: set[str]) -> list[dict]:
-    """运行前健康检查失败时整轮都是基础设施故障；否则列出上一次抓取成功的页面中 30% 以上共有的失败原因。
-
-    已在失败的来源（正在计数站点失败天数、暂停小时重试、移出监控后复查）不进入比例：
-    它们仍会被定期重抓，计入后会让长期无法访问的站点被永久当作基础设施故障。
-    """
+def infra_faults(outcomes: dict[str, dict], health: list[dict]) -> list[dict]:
+    """通用异常同名无法证明来自同一服务。"""
     if health:
         return list(health)
-    healthy = [outcome for key, outcome in outcomes.items() if key not in previously_failing]
-    # 页面内容的拒绝原因不是基础设施故障；只有 2 个以上页面共有的原因才算（小时重试常只抓 3 页，1 页即占 33%）
-    counts = Counter(outcome["reason"] for outcome in healthy
-                     if outcome["reason"] and outcome["reason"] not in CONTENT_REJECTIONS)
-    faults = {reason: count for reason, count in counts.items()
-              if count >= max(INFRA_MIN_PAGES, INFRA_SHARE * len(healthy))}
-    faults.update(Counter(outcome["reason"] for outcome in outcomes.values() if outcome["reason"] in INFRA_REASONS))
-    return [{"reason": reason, "count": count, "total": len(healthy)} for reason, count in sorted(faults.items())]
+    faults = Counter(row["reason"] for row in outcomes.values() if row["reason"] in INFRA_REASONS)
+    return [{"reason": reason, "count": count, "total": len(outcomes)} for reason, count in sorted(faults.items())]
 
 
 def is_infra(reason: str, faults: list[dict]) -> bool:

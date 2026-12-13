@@ -106,6 +106,9 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
         category = "extraction_rate_limited"
     if isinstance(exc, RuntimeError) and str(exc).startswith("Gemini HTTP 402"):
         category = "extraction_quota_exhausted"
+    if isinstance(exc, RuntimeError) and str(exc).startswith(
+            "rendered_browser_command_failed: Page.captureScreenshot: CDP request timed out"):
+        category = "rendered_page_timeout"
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
         category = {402: "extraction_quota_exhausted", 429: "extraction_rate_limited",
                     401: "extraction_credentials_rejected", 403: "extraction_credentials_rejected"}.get(
@@ -117,6 +120,8 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
     # 先清理地址再截断：截断后的地址可能认不出 userinfo
     detail = URL_IN_TEXT.sub(lambda match: clean_url(match.group()), str(exc))[:DETAIL_LIMIT]
     os_fields = {}
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        os_fields["http_status"] = exc.response.status_code
     if isinstance(exc, OSError):
         if exc.errno is not None:
             os_fields["errno"] = exc.errno

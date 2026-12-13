@@ -21,10 +21,7 @@
   处理子进程没有写下异常报告时，原因为 `event_process_failed`、位置为 `exit <退出码>`。
 - 基础设施故障：抓取前检查 ego-lite（能打开任务空间）、OCR 服务（`/health`）与 Firecrawl
   （`/v0/health/liveness`，`utils/monitor_health.py`），任一失败则本轮全部失败记为基础设施故障。
-  本轮抓取的页面中、上一次抓取成功的那部分有 30% 以上因同一原因失败时，该原因的失败记为基础设施故障。
-  已在失败的来源（正在计数站点失败天数、抓取前已暂停小时重试、移出监控后复查）不进入分子和分母：
-  服务中断让原本正常的来源失败，而长期无法访问的来源仍会被定期重抓，计入后会被永久当作基础设施故障，
-  排除后它们照常累计天数。`extraction_credentials_rejected` 总是基础设施故障。基础设施故障不计入任何来源的天数。
+  多个站点返回同名通用异常时，各自计数。凭据缺失、凭据被拒和明确的模型配额耗尽属于基础设施故障，均不计入站点天数。
 - 站点失败天数（`state/site_failure_days.json`）：一个来源因站点原因失败的不同 UTC 日期，抓取成功或处理阶段拿到页面即清零。
   满 14 天时移出监控，写入 `state/monitor_removals.json` 的 `entries`：`{url, reason, removed_at, next_recheck_at}`，
   复查时间为 30 天后。
@@ -37,9 +34,8 @@
 - 存档是 `state/costfinder.db` 中 `kind = 'remediation'` 的记录，只追加，每个动作一条：`time`、`url`、`stage`（scrape / processing / review / run）、
   `reason`、`classification`（site / infra / human_review）、`action`（removed / restored / recheck_failed /
   awaiting_human / resolved / infra_fault）与 `evidence`（失败日期、复查时间、计划文件或故障计数）。
-- 运行报告的 `remediation` 汇总本轮动作。飞书通知列出移出、恢复、复查未恢复、等待人工决定（最多列 2 个地址）、
-  已解决的数量，基础设施故障单独一行，以及正在计数的站点失败来源和按原因分组的流水线问题（数量、最早一个持续的天数与最近一次失败的日期，太平洋时间），
-  以及本轮终结的来源按原因的计数。
+- 运行报告的 `remediation` 汇总本轮动作。每日摘要列出报告中的原因和生成的 SQL 文件数。历史暂停记录按阶段和最后一次失败原因分类，显示最近失败日期。首次失败时间可能属于其他原因。
+- 处理阶段暂停的来源连续两次小时调度到期且没有尝试抓取时告警。重复写入操作在同一部署版本暂停处理，后续新事件仍可处理。
 - ego-lite 脚本（抓取、标题、监控渲染桥接）在打开网站之前经 `utils/ego_browser.DENY_PERMISSIONS_JS` 拒绝定位、通知、
   摄像头等浏览器权限：网站的权限提示会把 ego-lite 任务空间交给用户，该空间之后的渲染全部失败。
 - 每次渲染只截一次整页图：OCR 的 a、b 两轮图块都从这张截图裁切（`utils/monitor_screenshot_tiles.screenshot_tiles`），

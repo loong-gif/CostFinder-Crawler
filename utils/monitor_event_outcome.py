@@ -50,6 +50,9 @@ def finish_event(path: Path, plan: dict, protections: dict, root: Path, *, rende
             event["db_rejected"] = True
         if plan.get("image_retry_reason"):
             event.update(status="retryable", retry_reason=plan["image_retry_reason"], text_receipt=receipt)
+            review = [item for item in plan.get("review", []) if item["reason"] == plan["image_retry_reason"]]
+            if not review:
+                review = [{"reason": plan["image_retry_reason"], "blocking": False}]
     atomic_json(path, event)
     return {"url": event["url"], **receipt, "status": event["status"], **({"review": review} if review else {})}
 
@@ -162,15 +165,8 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
     def start(path: Path, executor: ThreadPoolExecutor, running: dict) -> None:
         event = read_json(path)
         canonical = normalize_source_url(event["url"])
-        if limits.paused("processing", event["url"]) and canonical not in probes:
-            # 暂停小时重试：这次没有抓到新正文，事件保持待重试
-            event.update(status="retryable")
-            atomic_json(path, event)
-            settle(path, {"status": "retryable", "review": [], "hourly_retry_paused": True})
-            return
         if limits.paused("processing", event["url"]):
-            # A weekly success permits a fresh evidence probe, never a
-            # timestamp-only refresh of the old failed extraction.
+            # 选择阶段已确认有新证据，处理时重新绑定，避免沿用旧计划。
             event.update(status="retryable", retry_reason="fresh_scrape_required",
                          fresh_evidence_after=limits.get("processing", event["url"])["last_failed_at"])
             atomic_json(path, event)

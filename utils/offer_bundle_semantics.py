@@ -58,9 +58,11 @@ def _expand_bundle_items(items: list[dict], raw: str) -> list[dict]:
             expanded.append(item)
             continue
         parts = _split_bundle_component_text(name) if re.search(JOIN_PLUS + "|&", name) else [name]
-        if len(parts) == 1 and len(items) == 1 and re.search(JOIN_PLUS + "|&", raw):
-            head = re.split(r"\s*—\s*|\s*-\s*\$", raw, maxsplit=1)[0]
-            parts = _split_bundle_component_text(head) or parts
+        if len(parts) == 1 and len(items) == 1:
+            # 只从标题补充分项，说明段落中的加号可能连接可选服务。
+            head = re.split(r"[\r\n]|\s*—\s*|\s*-\s*\$", raw.strip(), maxsplit=1)[0]
+            if re.search(JOIN_PLUS, head):
+                parts = _split_bundle_component_text(head) or parts
         for part in parts:
             clean, qty, unit_type = _parse_quantity_prefix(part)
             row = deepcopy(item)

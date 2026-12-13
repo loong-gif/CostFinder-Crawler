@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from utils import state_docs
@@ -91,6 +91,7 @@ class RetryLimits:
                                "last_failed_at": when.isoformat()}
         self.state["scrape"] = states
         self.save()
+        return successes
 
     def prune(self, configured):
         """删除不在监控配置里的来源的处理与抓取记录：没有任务会再抓取它们。"""
@@ -109,5 +110,16 @@ class RetryLimits:
                 for value in self.state[stage].values()
                 if value["consecutive_failures"] >= MAX_CONSECUTIVE_FAILURES]
 
-    def paused_urls(self):
-        return {row["url"] for row in self.paused_sources()}
+    def due_recaptures(self, successes, removed, at):
+        """处理失败与最近抓取都超过一天的来源，最久未尝试的排在前面。"""
+        threshold = at - timedelta(hours=24)
+        due = []
+        for key, row in self.state["processing"].items():
+            if key in removed or not self.paused("processing", row["url"]):
+                continue
+            last = successes.get(key, datetime.min.replace(tzinfo=timezone.utc))
+            if key in self.state["scrape"]:
+                last = max(last, datetime.fromisoformat(self.state["scrape"][key]["last_failed_at"]))
+            if last < threshold and datetime.fromisoformat(row["last_failed_at"]) < threshold:
+                due.append((last, key))
+        return [key for _, key in sorted(due)]

@@ -58,12 +58,9 @@ def render_page(url: str, directory: Path, *, force_ocr: bool = False, product_d
                 business_id: int | None = None) -> dict:
     reports = []
     for name, width, mobile in BREAKPOINTS:
-        try:
-            report = _render_page(url, directory / name, force_ocr=force_ocr,
-                                  width=width, mobile=mobile, collect_variants="/products/" in urlsplit(url).path)
-        except Exception as exc:
-            report = {"url": url, "accessible": False, "complete": False, "failures": [type(exc).__name__],
-                      "error": str(exc)[:500]}
+        # 让事件处理层用原始异常区分渲染故障和站点无法访问。
+        report = _render_page(url, directory / name, force_ocr=force_ocr,
+                              width=width, mobile=mobile, collect_variants="/products/" in urlsplit(url).path)
         reports.append({**report, "breakpoint": name, "width": width})
     result = combine_breakpoint_reports(url, reports)
     if product_details and "/collections/" in urlsplit(url).path:

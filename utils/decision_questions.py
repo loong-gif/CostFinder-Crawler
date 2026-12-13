@@ -141,9 +141,9 @@ def membership_question(text: str) -> dict[str, Any]:
 
 
 def promo_price_question(text: str) -> dict[str, Any]:
-    return {"type": "noul", "instructions": ("Is the price stated here a deal price rather than the regular price: a "
-                                             "special, sale, introductory, first-visit, member or package price, or a "
-                                             "price that comes with something free or a stated saving?\n"
+    return {"type": "noul", "instructions": ("Does the text identify a promotional price through a special, sale, "
+                                             "introductory, first-visit or member rate, a free add-on or a stated saving? "
+                                             "A price and a quantity of sessions or a package alone are insufficient.\n"
                                              + _quoted("Offer text", text, None))}
 
 

@@ -7,6 +7,8 @@ from pathlib import Path
 from utils import promotion_rules
 from utils.monitor_changes import due_again
 from utils.monitor_price_retry import RetryLimits
+from utils.monitor_queue import config_urls
+from utils.monitor_remediation import removed_until_recheck
 from utils.pipeline_db import EVIDENCE_MAX_AGE
 from utils.monitor_price_store import atomic_json, digest, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
@@ -66,38 +68,36 @@ def _parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def paused_recapture_urls(limits: RetryLimits, configured: set[str], paused_limit: int) -> set[str]:
-    """处理阶段暂停的来源里，最后一次处理失败与最近一次抓取尝试都早于 24 小时的，按最近一次尝试从旧到新取 paused_limit 个。"""
-    paused = {value["url"] for value in limits.state["processing"].values()
-              if limits.paused("processing", value["url"]) and value["url"] in configured}
-    successes, failures = limits.capture_history({normalize_source_url(url) for url in paused})
-    threshold = datetime.now(timezone.utc) - timedelta(hours=24)
-    due = []
-    for url in paused:
-        key = normalize_source_url(url)
-        attempts = [successes[key]] if key in successes else []
-        attempts += [when for when, _ in failures.get(key, [])]
-        last_attempt = max(attempts, default=datetime.min.replace(tzinfo=timezone.utc))
-        if _parse_time(limits.get("processing", url)["last_failed_at"]) < threshold and last_attempt < threshold:
-            due.append((last_attempt, url))
-    return {url for _, url in sorted(due)[:paused_limit]}
+def configured_sources(config: dict) -> dict[str, str]:
+    """同一来源也在追加的复查队列里时，沿用原监控桶的 URL。"""
+    sources = {}
+    for url in config_urls(config):
+        sources.setdefault(normalize_source_url(url), url)
+    return sources
 
 
-def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSED_RETRY_LIMIT) -> set[str]:
+def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSED_RETRY_LIMIT,
+                             *, at: datetime | None = None) -> set[str]:
     """Select failed pages below the per-source hourly retry limit, plus paused sources due their daily recapture."""
-    configured = {url for monitor in config["monitors"].values()
-                  for group in monitor.get("targets", []) for url in group.get("urls", [])}
+    at = at or datetime.now(timezone.utc)
+    configured = configured_sources(config)
     limits = RetryLimits(root)
-    limits.refresh_scrapes(configured)
-    needed = {value["url"] for value in limits.state["scrape"].values()
-              if not limits.paused("scrape", value["url"])}
+    successes = limits.refresh_scrapes(configured.values())
+    removed = removed_until_recheck(root, at)
+    for key in removed:
+        configured.pop(key, None)
+    needed = set(limits.state["scrape"])
     for _, event in state_docs.items(root / "events"):
-        if (event.get("status") == "retryable" and event.get("retry_reason") == "fresh_scrape_required"
-                and event.get("url") in configured
-                and not limits.paused("scrape", event["url"])
-                and not limits.paused("processing", event["url"])):
-            needed.add(event["url"])
-    return needed | paused_recapture_urls(limits, configured, paused_limit)
+        if event.get("status") == "retryable" and event.get("retry_reason") == "fresh_scrape_required":
+            key = normalize_source_url(event["url"])
+            after = event.get("fresh_evidence_after")
+            if (not after or key not in successes or successes[key] <= _parse_time(after)
+                    or at - successes[key] > EVIDENCE_MAX_AGE):
+                needed.add(key)
+    ordinary = {url for key, url in configured.items() if key in needed
+                and not limits.paused("scrape", url) and not limits.paused("processing", url)}
+    due = [configured[key] for key in limits.due_recaptures(successes, removed, at) if key in configured]
+    return ordinary | set(due[:max(0, min(paused_limit, PAUSED_RETRY_LIMIT))])
 
 
 def expired_active_promotion_urls(snapshot: dict) -> set[str]:
@@ -183,6 +183,8 @@ def newest_evidence(root: Path, day: date | None = None) -> dict[str, tuple[date
     for path, artifact in state_docs.items(root / "evidence"):
         try:
             captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
+            if captured.tzinfo is None:
+                continue
             if day is not None and captured.astimezone().date() != day:
                 continue
             canonical = normalize_source_url(artifact["url"])

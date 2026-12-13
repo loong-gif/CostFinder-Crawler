@@ -42,16 +42,19 @@ def append_log(root: Path, rows: list[dict]) -> None:
 
 
 def remediate(root: Path, *, reports: list[dict], sources: list[dict], health: list[dict], at: datetime,
-              paused: set[str]) -> dict:
-    """按本轮抓取与处理结果更新站点失败天数、移出名单和人工审查存档，返回本轮处理汇总（写入运行报告）。
-
-    paused 是本轮抓取前已暂停小时重试的来源。
-    """
+              configured: set[str] | None = None) -> dict:
+    """按本轮抓取与处理结果更新站点失败天数、移出名单和人工审查存档。"""
     outcomes = run_outcomes(reports, sources)
     tracking = read_json(root / SITE_FAILURES, {"sources": {}})["sources"]
     removals = load_removals(root)
-    previously_failing = {*tracking, *removals, *(normalize_source_url(url) for url in paused)}
-    faults = infra_faults(outcomes, health, previously_failing)
+    if configured is not None:
+        active = {normalize_source_url(url) for url in configured}
+        tracking = {key: entry for key, entry in tracking.items() if key in active}
+    for row in sources:
+        key = normalize_source_url(row["url"])
+        if key not in outcomes and (row.get("sql_paths") or row["status"] == "completed"):
+            tracking.pop(key, None)
+    faults = infra_faults(outcomes, health)
     actions = [{"time": at.isoformat(), "url": None, "stage": "run", "reason": fault.get("reason", fault.get("service")),
                 "classification": "infra", "action": "infra_fault", "evidence": fault} for fault in faults]
     actions += advance_sources(tracking, removals, outcomes, faults, at)
