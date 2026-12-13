@@ -7,6 +7,7 @@ from utils.monitor_price_plan_common import (
     ITEMS, OFFERS, PROMOTIONS, _Review, _raw_identity, _service_name_key, _text,
 )
 from utils.monitor_price_plan_offer import _term_values
+from utils.offer_conditions import _normalize_text
 from utils.promo_offer_items_db import is_blanket_offer_text
 
 
@@ -27,7 +28,7 @@ def _promotion_content(existing: dict | None, quotes: list[str], complete: bool)
 
 def _item_key(item: dict, blanket: bool = False) -> tuple:
     return (None if blanket else item.get("service_id"),
-            "" if blanket else (_text(item.get("item_name")) if item.get("service_id") is None else ""))
+            "" if blanket else (_text(_normalize_text(item.get("item_name"))) if item.get("service_id") is None else ""))
 
 
 def _identity(master: dict, items: list[dict]) -> tuple:

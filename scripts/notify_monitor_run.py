@@ -60,15 +60,18 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
     with transaction(state_dir) as db:
         previous = db.execute("select body from records where kind='monitor_report' and subject=? "
                               "and created_at<? order by id desc limit 1", (run_type, started_at)).fetchone()
-        rejected = db.execute("select count(distinct subject) from records where kind=? and created_at>=? "
-                              "and created_at<=?", (REJECTION_KIND, started_at, report["generated_at"])).fetchone()[0]
+        rejected = db.execute("select subject,body from records where kind=? and created_at>=? "
+                              "and created_at<=? and (? is null or run_id=?)",
+                              (REJECTION_KIND, started_at, report["generated_at"], run_id, run_id)).fetchall()
     if previous:
         ongoing = set(alert_reasons(json.loads(previous["body"])))
         reasons = [reason for reason in reasons if reason not in ongoing]
     if "重抓连续两轮逾期" in reasons:
         reasons.append(f"{len(report['stalled_retries'])} 个来源")
     if rejected:
-        reasons.append(f"数据库拒绝写入 {rejected} 个来源")
+        sites = {row["subject"] for row in rejected}
+        guards = {entry["guard"] for row in rejected for entry in json.loads(row["body"]) if entry.get("guard")}
+        reasons.append(f"数据库拒绝写入 {len(sites)} 个来源 " + "、".join(sorted(guards)))
     if not reasons:
         return None
     return f"【CostFinder 监控告警】{pacific_time(started_at)} " + "，".join(reasons)

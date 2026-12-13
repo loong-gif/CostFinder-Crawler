@@ -2,6 +2,17 @@ from utils.monitor_price_plan_identity import match_existing_item, match_offer_i
 from utils.monitor_price_plan_offer import _term_values
 
 
+def test_dr_bayati_trademark_does_not_create_a_second_bundle():
+    # 记录 4361，商标符号只出现在已有项目名称中。
+    offer = {"id": 22156, "promotion_id": 3405, "is_membership_required": False,
+             "offer_raw_text": "Morpheus8™ RF Microneedling + HydraFacial® Deluxe Treatments"}
+    items = [{"item_name": "Morpheus8™ RF Microneedling", "service_id": None, "delivered_units": 3},
+             {"item_name": "HydraFacial® Deluxe Treatments", "service_id": 3470, "delivered_units": 3}]
+    desired = [{**items[0], "item_name": "Morpheus8 RF Microneedling"},
+               {**items[1], "item_name": "HydraFacial Deluxe Treatments"}]
+    assert offer_candidates([offer], 3405, {22156: items}, [], offer, desired, {}, False) == [offer]
+
+
 def test_lip_reset_items_keep_their_own_ids():
     # thecuremedspa.com/collections/packages 的 offer 22154，两项都归到 Dermal Filler。
     items = [
