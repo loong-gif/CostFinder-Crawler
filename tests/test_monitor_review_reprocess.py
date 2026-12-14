@@ -7,7 +7,7 @@ import utils.monitor_health as monitor_health
 from monitor_health_support import monitor_services, serve  # noqa: F401
 from scripts import run_monitor_price_sync as runner
 from utils.monitor_price_retry import RetryLimits
-from utils.monitor_remediation import read_log
+from utils.monitor_remediation import read_log, remediate
 from utils.monitor_price_store import atomic_json, read_json
 from utils.state_db import latest_record
 
@@ -43,14 +43,18 @@ def test_daily_run_with_a_failing_service_reports_an_infrastructure_fault(tmp_pa
     assert row["action"] == "infra_fault"
 
 
-def test_source_paused_before_the_run_keeps_counting_site_failure_days(tmp_path, monkeypatch, monitor_services):
+def test_paused_dr_hifu_scrape_error_does_not_add_site_days(tmp_path):
+    # 报告 4458，Firecrawl 引擎失败后 Ego 仍被拦截。
+    url = "https://drhifu.com/product/meso-facial-promo-"
     limits = RetryLimits(tmp_path)
     for _ in range(3):
-        limits.failed("processing", URL, "page_not_accessible")
-    # 本轮唯一抓取的页面失败：它在抓取前已暂停，不能算作原本正常的来源批量失败
-    remediation = daily_run(tmp_path, monkeypatch)
+        limits.failed("scrape", url, "ego_scrape_failed")
+    assert limits.paused("scrape", url)
+    remediation = remediate(tmp_path, reports=[{"page_errors": [{"url": url, "error": "ego_scrape_failed"}]}],
+                            sources=[], health=[], at=datetime.fromisoformat("2026-12-13T01:05:04+00:00"))
     assert remediation["infra_faults"] == []
-    assert remediation["site_failures"] == [{"url": URL, "days": 1, "reason": "ego_scrape_failed"}]
+    assert remediation["site_failures"] == remediation["removed"] == []
+    assert RetryLimits(tmp_path).paused("scrape", url)
 
 
 def evidence(root, name, markdown):
