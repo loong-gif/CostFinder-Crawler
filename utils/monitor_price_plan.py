@@ -23,7 +23,7 @@ from utils.monitor_price_plan_expected import collect_expected_offers
 from utils.monitor_offer_reextract import correction_exemptions
 from utils.monitor_price_plan_identity import (
     _identity, check_protected_rows, identical_offers, match_offer_items, membership_candidates,
-    offer_candidates, select_existing_promotion,
+    direct_offer_matches,
 )
 from utils.monitor_price_plan_promotion import promotion_values
 from utils.offer_stage_spec import BENIGN_REASONS
@@ -52,7 +52,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
     rejected_keys = {r["offer_key"] for r in rejected_offers if r["offer_key"]}
     # 负数是旧计划里新建行的局部编号，只有已有行的 ID 能跨计划识别
     rejected_ids = {r["offer_id"] for r in rejected_offers if r["offer_id"] and r["offer_id"] > 0}
-    promotion_rejected = any(r["scope"] == "promotion" for r in rejected)
+    promotion_rejection_guards = {r.get("guard") for r in rejected if r["scope"] == "promotion"}
 
     def emit(table: str, values: dict, existing: dict | None = None, allowed_ids: frozenset = frozenset()) -> int:
         # 数据库拒过的已有 offer 连同它的 item 与条款都不写；allowed_ids 只放行本条已采用改正所改正的那个已有 offer
@@ -178,20 +178,18 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         selected_promotions: dict[tuple, int] = {}
         promotion_quotes: dict[tuple, list[str]] = {}
         successful_campaigns: set[tuple] = set()
-        direct_matches = []
-        reserved = set()
-        for master, desired_items, campaign, terms, index in expected:
+        for master, _, campaign, _, _ in expected:
             promotion_quotes.setdefault(_campaign_key(campaign), []).append(master["offer_raw_text"])
-            parent = select_existing_promotion(promotions, campaign, source_promotion_id)
-            direct = offer_candidates(offers, parent["promotion_id"], existing_items, services, master,
-                                      desired_items, terms, raw_offers[index].get("purchase_variant")) if parent else []
-            direct_matches.append((parent, direct))
-            reserved.update(row["id"] for row in direct)
+        direct_matches, reserved = direct_offer_matches(
+            expected, promotions, source_promotion_id, offers, existing_items, services, raw_offers)
         matched: set[int] = set()
         expected_identities: set[tuple] = set()
+        expired_parents = set()
         for entry, (existing_promotion, candidates) in zip(expected, direct_matches, strict=True):
             master, desired_items, campaign, terms, offer_index = entry
             campaign_key = _campaign_key(campaign)
+            if campaign_key in expired_parents:
+                continue
             expected_identity = (campaign_key, _identity(master, desired_items),
                                  _raw_identity(master["offer_raw_text"]))
             if expected_identity in expected_identities:
@@ -203,11 +201,20 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                     # 一个来源只有一行促销：同页的另一组活动字段并入同一行
                     selected_promotions[campaign_key] = existing_promotion["promotion_id"]
             if campaign_key not in selected_promotions:
-                promo_values = promotion_values(
-                    existing_promotion, campaign, business_id=business_id, url=url,
-                    quotes=promotion_quotes[campaign_key], complete=complete,
-                    hold_parent=bool(evidence.get("image_policy", {}).get("hold_parent_fields")),
-                    database_rejected=promotion_rejected, notes=plan["notes"])
+                try:
+                    promo_values = promotion_values(
+                        existing_promotion, campaign, business_id=business_id, url=url,
+                        quotes=promotion_quotes[campaign_key], complete=complete,
+                        hold_parent=bool(evidence.get("image_policy", {}).get("hold_parent_fields")),
+                        rejection_guards=promotion_rejection_guards, as_of=observed_date, notes=plan["notes"])
+                except _Review as exc:
+                    if str(exc) != "expired_campaign":
+                        raise
+                    expired_parents.add(campaign_key)
+                    plan["notes"].append({"reason": "expired_campaign_not_written", "offer_index": offer_index,
+                                          "promotion_ids": [existing_promotion["promotion_id"]] if existing_promotion else [],
+                                          "blocking": False})
+                    continue
                 selected_promotions[campaign_key] = emit(PROMOTIONS, promo_values, existing_promotion)
             promotion_id = selected_promotions[campaign_key]
             if not candidates:
@@ -265,7 +272,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         successful_promotion_ids = {selected_promotions[key] for key in successful_campaigns}
         operations[:] = [op for op in operations if op["table"] != PROMOTIONS
                          or op["id"] in successful_promotion_ids]
-        if plan["review"]:
+        if plan["review"] or expired_parents:
             complete = False
             plan["evidence_summary"]["complete"] = False
         deactivate_missing(emit, offers, promotions, complete=complete,
@@ -273,7 +280,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                            selected=selected_promotions.values(),
                            expired=expired_campaigns if not expected and expired_page_verified else None)
         check_protected_rows(operations, protections, offers, items, existing_items)
-        if plan["review"] and not operations:
+        # 此分店已过期且无法更新父记录。保留图片诊断，同时允许同页其他分店提交。
+        only_expired_and_held = expired_parents and not selected_promotions and all(
+            item["reason"] == "image_candidates_shadow_or_unresolved" for item in plan["review"])
+        if plan["review"] and not operations and not only_expired_and_held:
             plan["status"] = "review"
     except (_Review, WriterError) as exc:
         plan["status"] = "review"

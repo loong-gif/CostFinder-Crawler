@@ -31,7 +31,7 @@ from utils.monitor_run_args import parse_args
 from utils.run_deadline import MONITOR_PARTIAL_EXIT
 from utils.run_stages import Stages, event_steps, timed
 from utils.monitor_review_policy import (
-    content_digest, event_status, failure_item, needs_review, rejection_repeated,
+    content_digest, event_status, failure_items, needs_review, rejection_repeated,
 )
 from utils.monitor_event_outcome import run_events
 from utils.monitor_price_visual_receipts import stored_browser
@@ -41,7 +41,8 @@ from utils.monitor_event_queue import (
     verified_batch_results,
 )
 from utils.monitor_health import service_failures
-from utils.monitor_remediation import remediate, removed_until_recheck
+from utils.monitor_remediation import remediate
+from utils.monitor_retry_policy import retry_attempts, retry_progress, stalled_retries
 from utils.monitor_source_binding import (
     bind_source, check_promotion_source, combine_branch_plans, not_found_plan, redirect_stays_with_business,
     snapshot_business_graph,
@@ -154,7 +155,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
                 plan["rejection_repeated"] = True
     except Exception as exc:
         plan = {"schema_version":1,"status":"review", "source":{"url":event["url"]},
-                "operations":[],"review":[failure_item(exc, step)],"event_id":event["event_id"],"prepared_at":now()}
+                "operations":[],"review":failure_items(exc, step),"event_id":event["event_id"],"prepared_at":now()}
     if state_docs.exists(plan_path) and not archived:
         attempt = int(event.get("attempt", 0)) + 1
         atomic_json(directory / f"plan_attempt_{attempt}.json", read_json(plan_path))
@@ -171,14 +172,15 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
 
 def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None,
                    retryable_only: bool = False, retry_probe_urls: set[str] | None = None,
-                   configured_urls: set[str] | None = None) -> dict:
+                   configured_urls: set[str] | None = None, retry_due=None, health=()) -> dict:
     limits = RetryLimits(root)
     probes = {normalize_source_url(url) for url in (retry_probe_urls or set())}
     protection_path = root / "manual_protections.json"
     protections = manual_protections(read_json(protection_path, {}))
     atomic_json(protection_path, protections)
     pending, selected = select_events(root, limits, retryable_only=retryable_only,
-                                      configured_urls=configured_urls, probes=probes)
+                                      configured_urls=configured_urls, probes=probes, retry_due=retry_due,
+                                      unavailable=frozenset(row["service"] for row in health))
     if event_limit:
         selected = selected[:event_limit]
     # 调度时才取 prepare_event、EVENT_TARGET 与 render_pending：测试与运行都按当前绑定调用
@@ -208,6 +210,7 @@ def main() -> int:
     root = args.state_dir
     with run_lock(root):
         reports, firecrawl, stages = [], {}, Stages()
+        capture_due, processing_due, health = set(), set(), []
         if not args.skip_scrape:
             snapshot_for_scrape = (
                 read_json(args.database_snapshot) if args.database_snapshot else database_snapshot()
@@ -238,9 +241,10 @@ def main() -> int:
             started = datetime.now(timezone.utc)
             selected_urls = capture_urls(root, config, quality_urls, changes, retry_only=args.retry_transient_only,
                                          capture_all=args.recheck_data_quality_only or args.all_pages, started=started,
-                                         paused_retry_limit=args.paused_retry_limit)
+                                         paused_retry_limit=args.paused_retry_limit, health_failures=health,
+                                         retry_due=capture_due)
             reports = capture(root, config, args.monitor or list(config["monitors"]), selected_urls, limit=args.limit,
-                              changes=changes, run_monitor=run_monitor)
+                              changes=changes, run_monitor=run_monitor, retry_only=args.retry_transient_only)
             stages.mark("capture")
         snapshot = read_json(args.database_snapshot) if args.database_snapshot else database_snapshot()
         atomic_json(root / "database_snapshot.json",snapshot)
@@ -254,14 +258,14 @@ def main() -> int:
         queue = load_config(args.config) if args.config else build_config(snapshot, root)
         monitored_urls = set(config_urls(queue))
         limits = RetryLimits(root)
-        successes = limits.refresh_scrapes(monitored_urls)
+        limits.refresh_scrapes(monitored_urls)
         limits.prune(monitored_urls)
         # 本轮抓到新证据的来源（含小时重试重新抓取的暂停来源）在本轮处理
         probe_urls = {url for report in reports for url in report.get("successful_urls", [])}
         stages.mark("enqueue")
         report = process_events(root,snapshot,event_limit=args.event_limit,
                                 retryable_only=args.retry_transient_only, retry_probe_urls=probe_urls,
-                                configured_urls=monitored_urls)
+                                configured_urls=monitored_urls, retry_due=processing_due, health=health)
         stages.mark("events")
         report["monitors"] = reports
         # 只有本轮读取了 Firecrawl 检查才报告监控数字；小时重试等不读取检查的运行不带上沿用的累计状态
@@ -275,9 +279,12 @@ def main() -> int:
         report["paused_retries"] = limits.paused_sources()
         if args.retry_transient_only and not args.skip_scrape and not args.config:
             previous = latest_record(root, "monitor_report", "failure_retry") or {}
-            missed = limits.due_recaptures(successes, removed_until_recheck(root, started), started)
-            report["missed_recaptures"] = missed
-            report["stalled_retries"] = sorted(set(missed).intersection(previous.get("missed_recaptures", [])))
+            attempts = previous.get("retry_attempts", {})
+            progress = retry_progress(capture_due=capture_due, capture_reports=reports,
+                                      processing_due=processing_due, processing_results=report["sources"])
+            report["retry_progress"] = progress
+            report["retry_attempts"] = retry_attempts(attempts, progress, configured_urls=monitored_urls)
+            report["stalled_retries"] = stalled_retries(attempts, progress)
         if not args.skip_scrape and health:
             report["health_failures"] = health
         if reports:

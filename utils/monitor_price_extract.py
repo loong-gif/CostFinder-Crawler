@@ -9,7 +9,7 @@ from utils.monitor_image_evidence import blind_image_reads, critical_fields
 from utils.monitor_offer_tiers import _visible_key, merge_member_tiers, merge_new_customer_tiers, visible_variant_offers
 from utils.monitor_offer_second_chance import second_chance
 from utils.monitor_price_store import atomic_json
-from utils.monitor_review_policy import failure_item
+from utils.monitor_review_policy import failure_item, preserve_image_failure
 from utils.monitor_rendered_browser import render_page
 from utils.offer_extraction_llm import build_client_from_env
 from utils.offer_schema import base_offer_schema, with_service_enum
@@ -126,19 +126,20 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     if verified_quotes:
         schema["properties"]["offers"]["items"]["properties"]["offer_raw_text"]["enum"] = verified_quotes
     system_prompt = extraction_system_prompt()
-    payload = client.create_json_response([
-        {"role":"system","content": system_prompt},
-        # 非 ASCII 字符原样发送：转义成 ® 后，模型抄写原文时把转义写坏成无尽的 \n，直到输出上限
-        {"role":"user","content":json.dumps({"url":artifact["url"],"content":source_text,
-         "verified_quotes":verified_quotes,"selected_variant_captures":bool(variants),
-         "quote_rule":"When verified_quotes are supplied, select one complete quote verbatim for each offer_raw_text; do not combine or rewrite quotes."},
-         ensure_ascii=False)}], json_schema=schema)
-    atomic_json(directory / "extraction.json", payload)
-    # 校验文本与计划使用的 evidence["markdown"] 相同，即页面文本 source_text
-    text_offers, second_chance_stats = second_chance(
-        client, schema, system_prompt, source_text, source_text,
-        [o for o in payload.get("offers", []) if isinstance(o, dict)], directory,
-        prior_errors=prior_errors)
+    with preserve_image_failure(image_failure):
+        payload = client.create_json_response([
+            {"role":"system","content": system_prompt},
+            # 非 ASCII 字符原样发送：转义成 ® 后，模型抄写原文时把转义写坏成无尽的 \n，直到输出上限
+            {"role":"user","content":json.dumps({"url":artifact["url"],"content":source_text,
+             "verified_quotes":verified_quotes,"selected_variant_captures":bool(variants),
+             "quote_rule":"When verified_quotes are supplied, select one complete quote verbatim for each offer_raw_text; do not combine or rewrite quotes."},
+             ensure_ascii=False)}], json_schema=schema)
+        atomic_json(directory / "extraction.json", payload)
+        # 校验文本与计划使用的 evidence["markdown"] 相同，即页面文本 source_text
+        text_offers, second_chance_stats = second_chance(
+            client, schema, system_prompt, source_text, source_text,
+            [o for o in payload.get("offers", []) if isinstance(o, dict)], directory,
+            prior_errors=prior_errors)
     claims = []
     offers = []
     for offer in text_offers:

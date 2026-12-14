@@ -60,6 +60,7 @@ STYLESHEET_COMPONENTS = frozenset({
 })
 
 DISCOVERY_COMPONENTS = frozenset({
+    "utils/monitor_upstream_results.py",
     "utils/llm_quota_fallback.py", "utils/scheduled_discovery.py", "utils/scheduled_discovery_registration.py",
     "utils/topic_search_run.py", "utils/gmaps_scraper_client.py", "scripts/scheduled_discovery.py",
     "scripts/topic_search.py", "scripts/promo_pipeline.py", "utils/monitor_host.py",
@@ -94,6 +95,8 @@ DISCOVERY_IMPORT_CHECK = ("import scripts.promo_pipeline, scripts.scheduled_disc
 def discovery_component_paths(relatives: list[str]) -> list[str]:
     paths = set(relatives)
     unsupported = sorted(paths - DISCOVERY_COMPONENTS)
+    if "utils/llm_http_clients.py" in paths:
+        paths.add("utils/monitor_upstream_results.py")
     if unsupported:
         raise ValueError(f"unsupported discovery components: {unsupported}")
     if paths & STYLESHEET_COMPONENTS or "utils/crawler_visibility.py" in paths:

@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -23,14 +24,13 @@ from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from utils.monitor_upstream_results import GEMINI_DECISION_URL as FALLBACK_URL, STARTLUX_URL as URL, observe_call
 from utils.state_db import now, transaction
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-URL = "https://api.bamboonode.dev/v1/decisions"
 MODEL = "startlux-decision-27b-autothink"
 # 服务端返回带版本的模型名
 SERVED_MODEL = "startlux-decision-v1.1-27b-autothink"
-FALLBACK_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 FALLBACK_MODEL = "gemini-decision-1"
 # 缓存所在的状态目录；默认是部署目录的 state/
 STATE_ENV = "COSTFINDER_DECISION_STATE"
@@ -101,18 +101,21 @@ def _answers(body: dict, questions: Mapping[str, Any], *, served_model: str | No
 
 
 def _post_startlux(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    response = _SESSION.post(URL, timeout=TIMEOUT, headers={"Authorization": f"Bearer {os.environ['BAMBOO_API_KEY']}"},
-                             json={"model": MODEL, "state": state, "questions": questions, "think_mode": "auto"})
-    response.raise_for_status()
-    return _answers(response.json(), questions, served_model=SERVED_MODEL)
+    headers = {"Authorization": f"Bearer {os.environ['BAMBOO_API_KEY']}"}
+    with observe_call(URL, "decision"):
+        response = _SESSION.post(URL, timeout=TIMEOUT, headers=headers,
+                                 json={"model": MODEL, "state": state, "questions": questions, "think_mode": "auto"})
+        response.raise_for_status()
+        return _answers(response.json(), questions, served_model=SERVED_MODEL)
 
 
 def _post_gemini(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    response = _FALLBACK_SESSION.post(FALLBACK_URL, timeout=TIMEOUT,
-                                      headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
-                                      json={"model": FALLBACK_MODEL, "input": state, "questions": questions})
-    response.raise_for_status()
-    return _answers(response.json(), questions, served_model=None)
+    headers = {"x-goog-api-key": os.environ["GEMINI_API_KEY"]}
+    with observe_call(FALLBACK_URL, "decision"):
+        response = _FALLBACK_SESSION.post(FALLBACK_URL, timeout=TIMEOUT, headers=headers,
+                                          json={"model": FALLBACK_MODEL, "input": state, "questions": questions})
+        response.raise_for_status()
+        return _answers(response.json(), questions, served_model=None)
 
 
 def _post(state: str, questions: dict[str, dict[str, Any]]) -> tuple[str, dict[str, dict[str, Any]]]:
@@ -150,6 +153,7 @@ def ask(state: str, questions: Mapping[str, Mapping[str, Any]]) -> dict[str, dic
 def ask_many(requests_: Sequence[tuple[str, Mapping[str, Mapping[str, Any]]]]) -> list[dict[str, dict[str, Any]]]:
     """多个 (状态文本, 问题组)，并行请求，按输入顺序返回。"""
     with ThreadPoolExecutor(WORKERS) as pool:
-        return list(pool.map(lambda pair: ask(*pair), requests_))
+        futures = [pool.submit(copy_context().run, ask, *pair) for pair in requests_]
+        return [future.result() for future in futures]
 
 

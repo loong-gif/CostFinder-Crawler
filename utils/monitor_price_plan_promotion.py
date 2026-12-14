@@ -4,6 +4,7 @@ from __future__ import annotations
 from utils.db_write_repair import repaired_content
 from utils.monitor_price_plan_common import _Review
 from utils.monitor_price_plan_identity import _promotion_content
+from utils.monitor_price_writer_plan import expired_for_activation
 from utils.promotion_rules import PromotionRejected, check_promotion
 
 # 数据库只在这些列变化时检查已有行（fn_guard_clinic_promotion）
@@ -13,9 +14,15 @@ _IDENTITY_COLUMNS = ("source_url", "promotion_title", "promotion_content")
 
 
 def promotion_values(existing: dict | None, campaign: dict, *, business_id: int, url: str, quotes: list[str],
-                     complete: bool, hold_parent: bool, database_rejected: bool, notes: list) -> dict:
+                     complete: bool, hold_parent: bool, rejection_guards: set[str | None],
+                     as_of: str | None, notes: list) -> dict:
     """返回要写入的列；新行或无法写入的已有行不合规则时抛出 _Review。"""
-    if database_rejected:
+    previous_end = (existing or {}).get("campaign_end_date")
+    new_end = campaign.get("campaign_end_date")
+    # 旧结束日期导致的拒绝不会拦住有日期证据的新活动。其他数据库拒绝仍保留父字段。
+    replaces_expired = (as_of and previous_end and new_end and previous_end < as_of <= new_end
+                        and rejection_guards == {"promotion_rejected:expired_campaign"})
+    if rejection_guards and not replaces_expired:
         if existing is None:
             raise _Review("database_rejected")
         values = {"is_active": True}
@@ -40,11 +47,13 @@ def promotion_values(existing: dict | None, campaign: dict, *, business_id: int,
             raise _Review("empty_promotion_content")
         else:
             del values["promotion_content"]
+    merged = {**(existing or {}), **values}
+    if as_of and expired_for_activation(previous_end, merged.get("campaign_end_date"), as_of):
+        raise _Review("expired_campaign")
     if existing is not None and all(existing.get(k) == values[k] for k in _CHECKED_COLUMNS if k in values):
         return values
-    merged = {**(existing or {}), **values}
     try:
-        # 过期活动已按页面观察日期在 collect_expected_offers 排除；规划不读时钟，这里不传结束日期
+        # 结束日期已按规划日期检查，身份检查不再读取当前时钟。
         check_promotion(merged["source_url"], merged.get("promotion_title"), merged.get("promotion_content") or [],
                         is_active=merged.get("is_active") is True, campaign_end_date=None)
     except PromotionRejected as exc:

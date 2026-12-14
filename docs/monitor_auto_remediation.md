@@ -3,9 +3,8 @@
 周日主任务和小时重试任务在处理完事件后由 `utils/monitor_remediation.py` 处理本轮结果，判定规则是
 `utils/monitor_remediation_policy.py` 中的纯函数。监控运行是这些文件的唯一写入方，数据库行不因此改动。
 
-- 失败分类：抓取阶段的 `ego_scrape_failed`、`firecrawl_http_error`、`firecrawl_empty_markdown`、
-  `ego_output_incomplete` 与处理阶段的 `page_not_accessible` 是站点一侧的失败；其余原因（图片截取不完整、
-  需要新抓取、网络异常、限流等）是流水线自身的问题，从不移出监控。处理阶段失败暂停的来源由小时重试每 24 小时重新抓取一次（含渲染，
+- 同源文档确认返回 404、410 或有维护标记的 503 才累计站点失败日期。验证码、访问拦截、工具异常、
+  模型故障或页面证据不足保留原有日期，不增加天数。普通处理暂停来源满 24 小时后按顺序安排重抓（含渲染，
   `utils/monitor_event_queue.retry_failed_scrape_urls`：最后一次处理失败与最近一次抓取尝试都早于 24 小时的来源，
   最近一次尝试最久的优先，每轮最多 `PAUSED_RETRY_LIMIT`＝12 个，命令行参数 `--paused-retry-limit`），抓到新证据后
   按新证据在本轮重新处理。周日主任务抓取 Firecrawl 判定有意义的变化及抓取阶段暂停的来源。
@@ -22,7 +21,7 @@
 - 基础设施故障：抓取前检查 ego-lite（能打开任务空间）、OCR 服务（`/health`）与 Firecrawl
   （`/v0/health/liveness`，`utils/monitor_health.py`），任一失败则本轮全部失败记为基础设施故障。
   多个站点返回同名通用异常时，各自计数。凭据缺失、凭据被拒和明确的模型配额耗尽属于基础设施故障，均不计入站点天数。
-- 站点失败天数（`state/site_failure_days.json`）：一个来源因站点原因失败的不同 UTC 日期，抓取成功或处理阶段拿到页面即清零。
+- 站点失败天数（`state/site_failure_days.json`）按来源和 UTC 日期去重，确认源页恢复可读后清零。
   满 14 天时移出监控，写入 `state/monitor_removals.json` 的 `entries`：`{url, reason, removed_at, next_recheck_at}`，
   复查时间为 30 天后。
 - 移出监控后的来源到达复查时间后，由主任务安排抓取复查：成功即删除该项、恢复监控；

@@ -9,6 +9,11 @@ from scripts import deploy_monitor_price_sync
 from scripts.deploy_monitor_price_sync import require_deployable_commit, require_no_rollback
 
 
+def test_client_deploy_includes_call_observer():
+    assert "utils/monitor_upstream_results.py" in deploy_monitor_price_sync.discovery_component_paths(
+        ["utils/llm_http_clients.py"])
+
+
 def test_partial_deploy_keeps_stylesheet_components_together():
     paths = {
         "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",

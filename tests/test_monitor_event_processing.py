@@ -13,6 +13,7 @@ from test_monitor_price_retry import paused_processing
 from utils.monitor_capture import capture_urls
 from utils.monitor_capture_record import enqueue
 from utils.monitor_changes import CHANGED
+from utils.monitor_event_queue import PAUSED_RETRY_LIMIT
 from utils.monitor_event_selection import select_events
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
@@ -126,10 +127,11 @@ def test_recapture_survives_skipped_round_until_processing_fails_again(tmp_path,
         expected = tmp_path / "events/3808.json"
         enqueue(tmp_path, {"url": url}, CHANGED, expected.stem, artifact.stem, artifact)
 
-    def selected():
+    def selected(limit=PAUSED_RETRY_LIMIT):
         return select_events(tmp_path, RetryLimits(tmp_path), retryable_only=True,
-                             configured_urls={url}, probes=set())[1]
+                             configured_urls={url}, probes=set(), recovery_limit=limit)[1]
 
+    assert selected(0) == []
     assert selected() == [expected]
     if new_event:
         assert read_json(old)["status"] == "superseded"

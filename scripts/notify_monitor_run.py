@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -14,14 +14,96 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from utils import db_rejection, deployed_version  # noqa: E402
+from utils.monitor_daily_summary import (  # noqa: E402
+    STALLED_REASON, historical_render_failure, recorded_at, report_sql_subjects, source_reasons, stalled_sources,
+)
 from utils.run_deadline import MONITOR_PARTIAL_EXIT, TIMEOUT_EXIT  # noqa: E402
 from utils.monitor_pending_sql import REJECTION_KIND  # noqa: E402
-from utils.run_notification import alert_reasons, crash_message, daily_summary, pacific_time, send_text  # noqa: E402
+from utils.monitor_price_store import read_json  # noqa: E402
+from utils.monitor_price_writer_plan import normalize_source_url  # noqa: E402
+from utils.monitor_remediation_policy import access_challenge, same_origin_document  # noqa: E402
+from utils.monitor_rendered_checks import confirmed_not_found  # noqa: E402
+from utils.run_notification import PACIFIC, alert_reasons, crash_message, daily_summary, pacific_time, send_text  # noqa: E402
 from utils.run_records import output_tail, run_row  # noqa: E402
 from utils.state_db import latest_record, transaction  # noqa: E402
 
 LOG_TAIL_LINES = 15
 RUN_TYPES = ("full_monitor", "failure_retry", "data_quality")
+
+
+def attach_historical_render_failures(report: dict, started_at: str | None) -> None:
+    if started_at is None:
+        return
+    start, end = datetime.fromisoformat(started_at), recorded_at(report)
+    for row in report.get("sources", []):
+        reasons = source_reasons("processing", row)
+        if not row.get("plan_path") or not reasons & {"page_not_accessible", "breakpoint_coverage_incomplete"}:
+            continue
+        path = Path(row["plan_path"]).with_name("browser.json")
+        try:
+            modified = path.stat().st_mtime_ns
+            if not start <= datetime.fromtimestamp(modified / 1_000_000_000, timezone.utc) <= end:
+                continue
+            browser = read_json(path, {})
+            if path.stat().st_mtime_ns != modified:
+                continue
+        except FileNotFoundError:
+            continue
+        url = row["url"]
+        if not browser.get("url") or normalize_source_url(browser["url"]) != normalize_source_url(url):
+            continue
+        if "page_not_accessible" in reasons and (item := historical_render_failure(browser.get("error") or "")):
+            row["historical_failures"] = [item]
+        final = browser.get("final_url")
+        if ("breakpoint_coverage_incomplete" in reasons and not row.get("origin_http")
+                and same_origin_document(url, browser["url"], final)
+                and not access_challenge(f"{browser.get('title') or ''}\n{(browser.get('text') or '')[:1000]}")
+                and confirmed_not_found(browser)):
+            row["origin_http"] = {"sourceURL": url, "url": final, "statusCode": 404, "service": "ego-lite"}
+
+
+def daily_notice(state_dir: Path, started_at: str) -> str | None:
+    end = datetime.fromisoformat(started_at).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    start = end - timedelta(days=1)
+    with transaction(state_dir) as db:
+        sampled_at = datetime.now(timezone.utc)
+        selection = ("select r.body, r.created_at, u.task, u.started_at from records r left join runs u on u.id=r.run_id "
+                     "where r.kind='monitor_report' and r.subject in ('failure_retry','full_monitor','event_processing')")
+        rows = db.execute(selection + " and r.created_at>=? and r.created_at<? order by r.created_at, r.id",
+                          (start.isoformat(), end.isoformat())).fetchall()
+        if not rows:
+            return None
+        reports = [{**json.loads(row["body"]), "recorded_at": row["created_at"], "task": row["task"]} for row in rows]
+        subjects = json.dumps(sorted(report_sql_subjects(reports)))
+        receipts = read_sql_receipts(db, subjects, sampled_at)
+        previous = db.execute(selection + " and r.created_at<? and json_type(r.body,'$.paused_retries')='array' "
+                              "order by r.created_at desc, r.id desc limit 1", (start.isoformat(),)).fetchone()
+    for report, row in zip(reports, rows):
+        attach_historical_render_failures(report, row["started_at"])
+    deployment = deployed_version.deployed_at() if deployed_version.DEPLOYED_AT_PATH.is_file() else None
+    return daily_summary(reports, start=start, end=end, deployment=deployment, receipts=receipts,
+                         sampled_at=sampled_at, baseline=json.loads(previous["body"]) if previous else None)
+
+
+def read_sql_receipts(db, subjects: str, sampled_at: datetime) -> dict[str, dict]:
+    rows = db.execute("select subject, json_extract(body,'$.status') as status, "
+                      "json_extract(body,'$.error') as error from records "
+                      "where kind='pending_sql_status' and subject in (select value from json_each(?)) "
+                      "and created_at<=? order by created_at, id", (subjects, sampled_at.isoformat()))
+    receipts = {}
+    for row in rows:
+        receipt = {"status": row["status"]}
+        if row["status"] == "rejected" and row["error"]:
+            parsed = db_rejection.parse(row["error"])
+            receipt["guard"] = parsed["guard"]
+            if parsed["guard"] == "promotion_rejected:expired_campaign":
+                ended = parsed["message"].splitlines()[0].rpartition(" ended ")[2]
+                if ended:
+                    generated = datetime.strptime(row["subject"][:15], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+                    receipt["expired_at_generation"] = date.fromisoformat(ended) < generated.astimezone(PACIFIC).date()
+        receipts[row["subject"]] = receipt
+    return receipts
 
 
 def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_tail: list[str],
@@ -33,17 +115,12 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
     if run_type not in RUN_TYPES:
         raise ValueError(f"unknown run type: {run_type}")
     if run_type == "data_quality":
-        end = datetime.fromisoformat(started_at).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-        with transaction(state_dir) as db:
-            rows = db.execute("select body from records where kind='monitor_report' and subject in "
-                              "('failure_retry','full_monitor') and created_at>=? and created_at<? order by id",
-                              ((end - timedelta(days=1)).isoformat(), end.isoformat())).fetchall()
         messages = []
         if exit_code:
             messages.append(crash_message(run_type=run_type, started_at=started_at,
                                           exit_code=exit_code, log_tail=log_tail))
-        if rows:
-            messages.append(daily_summary([json.loads(row["body"]) for row in rows]))
+        if summary := daily_notice(state_dir, started_at):
+            messages.append(summary)
         return "\n".join(messages) or None
     if run_id is None:
         report = latest_record(state_dir, "monitor_report", run_type) or {}
@@ -66,8 +143,8 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
     if previous:
         ongoing = set(alert_reasons(json.loads(previous["body"])))
         reasons = [reason for reason in reasons if reason not in ongoing]
-    if "重抓连续两轮逾期" in reasons:
-        reasons.append(f"{len(report['stalled_retries'])} 个来源")
+    if STALLED_REASON in reasons:
+        reasons[reasons.index(STALLED_REASON)] = f"连续两次实际重试失败 {len(stalled_sources(report))} 个来源"
     if rejected:
         sites = {row["subject"] for row in rejected}
         guards = {entry["guard"] for row in rejected for entry in json.loads(row["body"]) if entry.get("guard")}

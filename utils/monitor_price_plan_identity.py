@@ -94,6 +94,19 @@ def offer_candidates(offers, promotion_id, existing_items, services, master, des
     return candidates
 
 
+def direct_offer_matches(expected, promotions, source_promotion_id, offers, existing_items, services, raw_offers):
+    """先保留同页直接匹配的优惠，防止会员资格变化时占用其他优惠。"""
+    matches = []
+    reserved = set()
+    for master, desired_items, campaign, terms, index in expected:
+        parent = select_existing_promotion(promotions, campaign, source_promotion_id)
+        direct = offer_candidates(offers, parent["promotion_id"], existing_items, services, master,
+                                  desired_items, terms, raw_offers[index].get("purchase_variant")) if parent else []
+        matches.append((parent, direct))
+        reserved.update(row["id"] for row in direct)
+    return matches, reserved
+
+
 def membership_candidates(offers, promotion_id, existing_items, master, desired_items, reserved) -> list | None:
     """空列表允许新增，None 表示存在冲突，仅隔离当前优惠。"""
     if not desired_items:

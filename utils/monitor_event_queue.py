@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from itertools import zip_longest
 from pathlib import Path
 
 from utils import promotion_rules
 from utils.monitor_changes import due_again
-from utils.monitor_price_retry import RetryLimits
+from utils.monitor_price_retry import EPOCH, RetryLimits
 from utils.monitor_queue import config_urls
 from utils.monitor_remediation import removed_until_recheck
 from utils.pipeline_db import EVIDENCE_MAX_AGE
@@ -15,7 +16,7 @@ from utils.monitor_price_writer_plan import normalize_source_url
 from utils import state_docs
 from utils.state_db import add_record
 
-# 处理阶段暂停的来源由小时重试每 24 小时重新抓取一次，每轮最多这么多个（最久未抓的优先）
+# 小时重试抓取上限。常规与恢复队列各取一项，剩余名额由仍有待处理来源的队列使用。
 PAUSED_RETRY_LIMIT = 12
 # QA 看板写入的人工复查请求（utils/qa_dashboard_actions.submit_recheck），相对状态目录
 RECHECK_REQUEST_DIR = Path("data_quality") / "recheck_requests"
@@ -24,12 +25,13 @@ RECHECK_REQUEST_DIR = Path("data_quality") / "recheck_requests"
 def fresh_evidence(root: Path, url: str, after: str) -> Path:
     """同一来源晚于 after、24 小时内的最新抓取证据；没有即该事件仍需新抓取。"""
     threshold = datetime.fromisoformat(after.replace("Z", "+00:00"))
+    at = datetime.now(timezone.utc)
     newest = None
     for path, artifact in state_docs.items(root / "evidence"):
         if normalize_source_url(artifact["url"]) != normalize_source_url(url):
             continue
         captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
-        if captured > threshold and datetime.now(timezone.utc) - captured <= EVIDENCE_MAX_AGE:
+        if captured > threshold and at - EVIDENCE_MAX_AGE <= captured <= at:
             if newest is None or captured > newest[0]:
                 newest = (captured, path)
     if newest is None:
@@ -76,9 +78,14 @@ def configured_sources(config: dict) -> dict[str, str]:
     return sources
 
 
-def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSED_RETRY_LIMIT,
-                             *, at: datetime | None = None) -> set[str]:
-    """Select failed pages below the per-source hourly retry limit, plus paused sources due their daily recapture."""
+def interleave(ordinary: list, recovery: list) -> list:
+    return [entry for pair in zip_longest(ordinary, recovery) for entry in pair if entry is not None]
+
+
+def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSED_RETRY_LIMIT, *,
+                             at: datetime | None = None, changes: dict | None = None,
+                             unavailable: frozenset[str] = frozenset(), due: set[str] | None = None) -> set[str]:
+    """选择小时抓取批次。due 如有传入，同时收集本轮等待抓取的全部来源。"""
     at = at or datetime.now(timezone.utc)
     configured = configured_sources(config)
     limits = RetryLimits(root)
@@ -87,17 +94,58 @@ def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSE
     for key in removed:
         configured.pop(key, None)
     needed = set(limits.state["scrape"])
-    for _, event in state_docs.items(root / "events"):
+    refresh = set()
+    events = [(path, event) for path, event in state_docs.items(root / "events")
+              if event.get("status") not in {"completed", "superseded", "pending_sql", "excluded"}]
+    for _, event in events:
+        limits.remember_event_write_block(event)
+        limits.identify_event_upstream(event)
+    for _, event in events:
+        key = normalize_source_url(event["url"])
         if event.get("status") == "retryable" and event.get("retry_reason") == "fresh_scrape_required":
-            key = normalize_source_url(event["url"])
             after = event.get("fresh_evidence_after")
             if (not after or key not in successes or successes[key] <= _parse_time(after)
-                    or at - successes[key] > EVIDENCE_MAX_AGE):
+                    or not at - EVIDENCE_MAX_AGE <= successes[key] <= at):
                 needed.add(key)
-    ordinary = {url for key, url in configured.items() if key in needed
-                and not limits.paused("scrape", url) and not limits.paused("processing", url)}
-    due = [configured[key] for key in limits.due_recaptures(successes, removed, at) if key in configured]
-    return ordinary | set(due[:max(0, min(paused_limit, PAUSED_RETRY_LIMIT))])
+        if limits.upstreams("processing", event["url"]) or limits.write_block(event["url"]):
+            latest = successes.get(key, EPOCH)
+            row = limits.get("processing", event["url"])
+            after = _parse_time(row["last_failed_at"]) if limits.paused("processing", event["url"]) else EPOCH
+            if latest <= after or not at - EVIDENCE_MAX_AGE <= latest <= at:
+                refresh.add(key)
+    changed = {normalize_source_url(url): item for url, item in (changes or {}).items()}
+    ordinary, recovery = [], []
+    outages = limits.upstream_retries()
+    probes = set()
+    recaptures = set(limits.due_recaptures(successes, removed, at))
+    attempts = {key: _parse_time(row["last_failed_at"]) for key, row in limits.state["scrape"].items()}
+    for key in sorted(configured, key=lambda key: (max(attempts.get(key, EPOCH), successes.get(key, EPOCH)), key)):
+        url = configured[key]
+        block = limits.write_block(url)
+        change = changed.get(key)
+        if block and not limits.write_block_released(block, change):
+            continue
+        if block and change and change.get("check_id"):
+            refresh.add(key)
+        upstream = limits.upstreams("scrape", url)
+        downstream = limits.upstreams("processing", url)
+        paused = limits.paused("scrape", url) or limits.paused("processing", url)
+        if key not in recaptures and key not in refresh and (key not in needed or (paused and not upstream)):
+            continue
+        if due is not None:
+            due.add(url)
+        dependencies = upstream | downstream
+        if unavailable & ({"firecrawl", "egress-proxy"} | dependencies):
+            continue
+        # 两个阶段涉及的接口都须到期，同一接口每批仅选择一个探测来源。
+        retry_at = {name: _parse_time(outages[name]["retry_at"]) for name in dependencies
+                    if outages.get(name, {}).get("retry_at")}
+        if probes & retry_at.keys() or any(at < time for time in retry_at.values()):
+            continue
+        probes.update(retry_at)
+        group = recovery if upstream or downstream or paused or block else ordinary
+        group.append(url)
+    return set(interleave(ordinary, recovery[:max(0, paused_limit)])[:PAUSED_RETRY_LIMIT])
 
 
 def expired_active_promotion_urls(snapshot: dict) -> set[str]:
