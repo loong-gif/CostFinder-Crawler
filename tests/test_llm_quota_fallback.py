@@ -82,6 +82,24 @@ def test_http_402_sticky_switches_remaining_requests_to_fallback():
     assert fallback.create_json_response.call_count == 2
 
 
+# 2026-12-15 监控主机上 gemini-4-hydrogen 返回的 429 正文开头（免费层每日 20 次耗尽）
+GEMINI_DAILY_LIMIT_429 = (
+    '{\n  "error": {\n    "code": 429,\n    "message": "You exceeded your current quota, please check your plan and '
+    'billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. '
+    'To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: '
+    'generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-4-hydrogen, '
+    'description: Generate content requests per day limit exceeded on Free Tier. '
+    'See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 13m43.836488212s.",\n'
+    '    "status": "RESOURCE_EXHAUSTED",')
+
+
+def test_gemini_daily_request_limit_is_sticky():
+    from utils.llm_quota_fallback import _sticky_quota_exhaustion
+    # 与 GeminiNativeClient 抛出的消息相同的截取长度
+    assert _sticky_quota_exhaustion(f"Gemini HTTP 429: {GEMINI_DAILY_LIMIT_429[:1000]} Retry-After: ")
+    assert not _sticky_quota_exhaustion("Gemini HTTP 429: slow down Retry-After: ")
+
+
 def test_other_errors_do_not_use_the_fallback_model():
     primary, fallback = MagicMock(), MagicMock()
     primary.create_json_response.side_effect = RuntimeError("Gemini response missing text")

@@ -219,7 +219,8 @@ class GeminiNativeClient:
                                          json=body, timeout=self.timeout)
             if response.status_code in (402, 429):
                 # 额度或预付费耗尽交给 QuotaFallbackClient，保留原 HTTP 异常中的服务地址。
-                raise LLMQuotaExceeded(f"Gemini HTTP {response.status_code}: {response.text[:500]} "
+                # 保留 1000 字符：Gemini 的 429 正文在约 470 字符处才写明是每日上限
+                raise LLMQuotaExceeded(f"Gemini HTTP {response.status_code}: {response.text[:1000]} "
                                        f"Retry-After: {response.headers.get('Retry-After', '')}") from requests.HTTPError(response=response)
             response.raise_for_status()
             payload = response.json()
