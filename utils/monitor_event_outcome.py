@@ -142,6 +142,8 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
                        next((item for item in row.get("review", []) if item.get("service")), {}))
             reason = (primary.get("reason") if plan["status"] != "ready" else
                       row.get("category") or plan.get("image_retry_reason"))
+            if reason == "retry_upstream_deferred":
+                return
             limits.failed("processing", url, reason, service=primary.get("service") if details else None,
                           step=primary.get("step") if details else None, details=details,
                           observed=observed, failed_upstreams=failed_upstreams)

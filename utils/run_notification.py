@@ -14,7 +14,7 @@ import requests
 from utils.monitor_remediation_policy import INFRA_REASONS, REMOVAL_DAYS, classify, reason_key
 from utils.monitor_daily_summary import (
     DEFERRED, RUN_NAMES, STALLED_REASON, daily_summary as daily_summary, service_name, source_reasons, source_rows, sql_counts,
-    stalled_sources, upstream_failures,
+    service_host, stalled_sources, upstream_failures,
 )
 from utils.monitor_review_policy import RECAPTURE_GATES, REVIEW
 
@@ -50,7 +50,7 @@ def alert_reasons(report):
     services, hosts = {}, {}
     faults = [*report.get("health_failures", []), *(report.get("remediation") or {}).get("infra_faults", [])]
     for fault in faults:
-        if service := fault.get("service") or fault.get("service_host"):
+        if service := fault.get("upstream") or fault.get("service") or fault.get("service_host"):
             service = service_name(service)
             reasons.add(service)
             if fault.get("reason"):
@@ -62,9 +62,9 @@ def alert_reasons(report):
             reasons.add(category)
         for service, reason in upstream_failures(stage, row, source_reasons(stage, row)):
             services.setdefault(service, set()).add(reason)
-            hosts.setdefault(service, set()).add(urlsplit(row["url"]).hostname)
+            hosts.setdefault(service_host(service), set()).add(urlsplit(row["url"]).hostname)
     grouped = {service: issues for service, issues in services.items()
-               if service in reasons or reasons & issues or len(hosts.get(service, ())) > 1}
+               if service in reasons or reasons & issues or len(hosts.get(service_host(service), ())) > 1}
     for issues in grouped.values():
         reasons.difference_update(issues)
     reasons.update(grouped)

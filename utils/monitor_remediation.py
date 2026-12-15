@@ -71,7 +71,7 @@ def capture_evidence(root: Path, reports: list[dict], at: datetime) -> dict[str,
         if attempts:
             if evidence := attempt_origin_metadata(row["url"], attempts[-1]):
                 row["origin_http"] = evidence
-            row["failures"] = [{key: item[key] for key in ("reason", "service") if key in item}
+            row["failures"] = [{key: item[key] for key in ("reason", "service", "step") if key in item}
                                for attempt in attempts if (item := attempt.get("failure"))]
     return captures
 

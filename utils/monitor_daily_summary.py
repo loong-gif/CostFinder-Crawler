@@ -10,6 +10,7 @@ from utils.monitor_price_writer_plan import normalize_source_url
 from utils.monitor_remediation_policy import REMOVAL_DAYS, SITE_REASONS, reason_key, site_failure_reason
 from utils.monitor_retry_policy import NO_ATTEMPT, retry_upstream
 from utils.monitor_review_policy import CONTENT_REJECTIONS, RECAPTURE_GATES, REVIEW
+from utils.monitor_upstream_results import GEMINI_DECISION_URL, STARTLUX_URL
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 STAGES = {"scrape": "抓取", "processing": "处理"}
@@ -64,6 +65,17 @@ def service_name(service):
     return urlsplit(service).hostname or service
 
 
+def service_host(service):
+    if service.startswith("gemini-"):
+        return service_name(GEMINI_DECISION_URL)
+    return service_name(STARTLUX_URL) if service == "startlux" else service
+
+
+def service_label(service):
+    host = service_host(service)
+    return f"{service} ({host})" if host != service else service
+
+
 def upstream_failures(stage, row, reasons):
     recorded = set()
     source_host = urlsplit(row["url"]).hostname
@@ -76,7 +88,7 @@ def upstream_failures(stage, row, reasons):
             host = urlsplit(service).hostname
             shared = retry_upstream(reason, service, stage=stage, step=item.get("step"))
             if shared:
-                recorded.add((host or shared, reason))
+                recorded.add((shared, reason))
             elif host and host != source_host and reason in {
                     "HTTPError", "ConnectionError", "TimeoutError", "ReadTimeout", "ConnectTimeout"}:
                 recorded.add((host, reason))
@@ -231,10 +243,10 @@ def issue_lines(title, groups, deployment, *, external=False):
         for (service, reason), rows in groups.items():
             by_service[service][reason] = rows
         for service, reasons in sorted(by_service.items()):
-            events = sorted({entry for rows in reasons.values() for entry in rows})
+            events = {entry for rows in reasons.values() for entry in rows}
             runs = len({at for at, _ in events})
             details = "、".join(f"{reason} {len(rows)}" for reason, rows in sorted(reasons.items()))
-            lines.append(f"  · {service} 涉及 {runs} 轮，{split_counts(events, deployment)}"
+            lines.append(f"  · {service_label(service)} 涉及 {runs} 轮，{split_counts(events, deployment)}"
                          f"{recurrence(events, deployment)}，{details}")
     else:
         for reason, rows in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
@@ -256,7 +268,8 @@ def backlog_line(latest, start):
         return "历史积压 缺少暂停清单"
     paused = latest["paused_retries"]
     historical = [row for row in paused
-                  if start is None or datetime.fromisoformat(row["first_failed_at"]) < start]
+                  if start is None or datetime.fromisoformat(
+                      row["failed_at"] if row.get("waiting_for_write_fix") else row["first_failed_at"]) < start]
     stages = Counter(row["retry_stage"] for row in historical)
     sources = {normalize_source_url(row["url"]) for row in historical}
     detail = "，".join(f"{name} {stages[stage]}" for stage, name in STAGES.items())
@@ -298,12 +311,27 @@ def daily_summary(reports, *, start=None, end=None, deployment=None, receipts=No
     observed = []
     for report in reports:
         at = recorded_at(report)
+        represented = Counter()
         for stage, row in source_rows(report):
             url = normalize_source_url(row["url"])
             reasons = source_reasons(stage, row)
             observed.extend((at, url) for _ in reasons)
             for category, detail in classifications(stage, row, reasons, receipts):
                 groups[category][detail].append((at, url))
+                if category == "external":
+                    represented[stage, url if stage == "processing" else None, detail] += 1
+        for call in report.get("upstream_failures", []):
+            url = normalize_source_url(call["url"]) if call.get("url") else None
+            status = call.get("http_status")
+            reason = {429: "extraction_rate_limited", 402: "extraction_quota_exhausted",
+                      401: "extraction_credentials_rejected", 403: "extraction_credentials_rejected"}.get(
+                          status, call["reason"])
+            detail = (call["upstream"], reason)
+            key = (call["stage"], url, detail)
+            if represented[key]:
+                represented[key] -= 1
+                continue
+            groups["external"][call["upstream"], f"HTTP {status}" if status else reason].append((at, url))
         health = {service_name(fault["service"]) for fault in [
             *report.get("health_failures", []), *(report.get("remediation") or {}).get("infra_faults", [])]
                   if fault.get("service")}

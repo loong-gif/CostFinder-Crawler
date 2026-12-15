@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from utils import db_rejection, deployed_version  # noqa: E402
 from utils.monitor_daily_summary import (  # noqa: E402
-    STALLED_REASON, historical_render_failure, recorded_at, report_sql_subjects, source_reasons, stalled_sources,
+    STALLED_REASON, historical_render_failure, recorded_at, report_sql_subjects, service_label, source_reasons, stalled_sources,
 )
 from utils.run_deadline import MONITOR_PARTIAL_EXIT, TIMEOUT_EXIT  # noqa: E402
 from utils.monitor_pending_sql import REJECTION_KIND  # noqa: E402
@@ -68,13 +68,18 @@ def daily_notice(state_dir: Path, started_at: str) -> str | None:
     start = end - timedelta(days=1)
     with transaction(state_dir) as db:
         sampled_at = datetime.now(timezone.utc)
-        selection = ("select r.body, r.created_at, u.task, u.started_at from records r left join runs u on u.id=r.run_id "
+        selection = ("select r.body, r.run_id, r.created_at, u.task, u.started_at from records r left join runs u on u.id=r.run_id "
                      "where r.kind='monitor_report' and r.subject in ('failure_retry','full_monitor','event_processing')")
         rows = db.execute(selection + " and r.created_at>=? and r.created_at<? order by r.created_at, r.id",
                           (start.isoformat(), end.isoformat())).fetchall()
         if not rows:
             return None
         reports = [{**json.loads(row["body"]), "recorded_at": row["created_at"], "task": row["task"]} for row in rows]
+        by_run = {row["run_id"]: report for row, report in zip(rows, reports) if row["run_id"] is not None}
+        for call in db.execute("select run_id, body from records where kind='monitor_upstream_result' "
+                               "and run_id in (select value from json_each(?)) and json_extract(body,'$.succeeded')=0",
+                               (json.dumps(list(by_run)),)):
+            by_run[call["run_id"]].setdefault("upstream_failures", []).append(json.loads(call["body"]))
         subjects = json.dumps(sorted(report_sql_subjects(reports)))
         receipts = read_sql_receipts(db, subjects, sampled_at)
         previous = db.execute(selection + " and r.created_at<? and json_type(r.body,'$.paused_retries')='array' "
@@ -151,7 +156,7 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
         reasons.append(f"数据库拒绝写入 {len(sites)} 个来源 " + "、".join(sorted(guards)))
     if not reasons:
         return None
-    return f"【CostFinder 监控告警】{pacific_time(started_at)} " + "，".join(reasons)
+    return f"【CostFinder 监控告警】{pacific_time(started_at)} " + "，".join(map(service_label, reasons))
 
 
 def notify(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_tail: list[str],

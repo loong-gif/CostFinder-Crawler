@@ -205,7 +205,7 @@ class RetryLimits:
                     scrape_until = current.get("observed_scrape_until") if stage == "scrape" else None
                     if ((scrape_until and failed <= datetime.fromisoformat(scrape_until))
                             or (current.get("retry_at") and failed < datetime.fromisoformat(current["retry_at"]))
-                            or (current.get("recovered_at") and failed <= datetime.fromisoformat(current["recovered_at"]))):
+                            or (current.get("recovered_started_at") and failed < datetime.fromisoformat(current["recovered_started_at"]))):
                         continue
                     retry_at = upstream_retry_at(failed, current.get("failures", 0) + 1).isoformat()
                     previous = retries.get(upstream, {}).get("retry_at")
@@ -221,15 +221,16 @@ class RetryLimits:
         if current is None:
             current = self.upstream_retries().get(upstream, {})
         failed_at = current.get("last_failed_at")
-        recovered = current.get("recovered_at")
+        recovered = current.get("recovered_started_at")
         if succeeded:
-            if failed_at and (started_at or at) <= datetime.fromisoformat(failed_at):
+            started_at = started_at or at
+            if failed_at and started_at <= datetime.fromisoformat(failed_at):
                 return
-            if recovered and at <= datetime.fromisoformat(recovered):
+            if recovered and started_at <= datetime.fromisoformat(recovered):
                 return
-            value = {"failures": 0, "recovered_at": at.isoformat()}
+            value = {"failures": 0, "recovered_at": at.isoformat(), "recovered_started_at": started_at.isoformat()}
         else:
-            if (recovered and at <= datetime.fromisoformat(recovered)) or (failed_at and at <= datetime.fromisoformat(failed_at)):
+            if (recovered and at < datetime.fromisoformat(recovered)) or (failed_at and at <= datetime.fromisoformat(failed_at)):
                 return
             if current.get("retry_at") and at < datetime.fromisoformat(current["retry_at"]):
                 value = dict(current)

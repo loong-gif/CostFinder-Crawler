@@ -55,6 +55,7 @@ def test_report_4300_requires_a_shared_service_for_rate_limit_alert():
     outcomes = run_outcomes([report], [source, inaccessible])
     assert infra_faults(outcomes, []) == [{"reason": "extraction_rate_limited",
                                           "service_host": "generativelanguage.googleapis.com",
+                                          "upstream": "gemini-decision",
                                           "count": 2, "total": 3}]
     assert all(site_failure_reason(row) is None for row in (capture_failure, source, inaccessible))
     assert all(site_state(outcome, []) == (False, False) for outcome in outcomes.values())

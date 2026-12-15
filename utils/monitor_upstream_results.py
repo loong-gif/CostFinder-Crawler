@@ -3,17 +3,52 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
 
+from utils.monitor_price_store import read_json
 from utils.service_endpoints import MONITOR_HOST_IP, PORTS
+from utils.state_db import run_context, transaction
 
 STARTLUX_URL = "https://api.bamboonode.dev/v1/decisions"
 GEMINI_DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 _CPA_ADDRESSES = {f"{host}:{PORTS['cpa']}" for host in ("127.0.0.1", MONITOR_HOST_IP)}
 _event_results: ContextVar[list | None] = ContextVar("event_upstream_results", default=None)
 _capture_results: list | None = None
+
+
+class UpstreamDeferred(requests.RequestException):
+    pass
+
+
+def permit_call(root, run_id, upstream, at, results):
+    if any(row["upstream"] == upstream and row.get("backoff") for row in results):
+        return False
+    state = read_json(root / "retry_limits.json", {}).get("upstream_retries", {}).get(upstream, {})
+    if not state.get("retry_at"):
+        return True
+    if at < datetime.fromisoformat(state["retry_at"]):
+        return False
+    if any(row["upstream"] == upstream and row["succeeded"] and
+           datetime.fromisoformat(row["started_at"]) > datetime.fromisoformat(state["last_failed_at"])
+           for row in results):
+        return True
+    # 同一轮的独立子进程共用一次探测，检查和登记在同一事务内完成。
+    with transaction(root) as db:
+        if db.execute("select 1 from records where kind='monitor_upstream_probe' and run_id=? and subject=?",
+                      (run_id, upstream)).fetchone():
+            return False
+        db.execute("insert into records(run_id, kind, subject, created_at, body) "
+                   "values (?, 'monitor_upstream_probe', ?, ?, '{}')", (run_id, upstream, at.isoformat()))
+    return True
+
+
+def record_firecrawl_success(started_at: str):
+    if _capture_results is not None:
+        _capture_results.append({"upstream": "firecrawl", "step": "scrape", "started_at": started_at,
+                                 "at": datetime.now(timezone.utc).isoformat(), "succeeded": True})
 
 
 def model_upstream(service: str, step: str | None = None) -> str | None:
@@ -61,6 +96,9 @@ def observe_call(service: str, step: str):
         yield
         return
     endpoint = urlsplit(service)
+    root, run_id = run_context(Path("."))
+    if run_id is not None and not permit_call(root, run_id, upstream, datetime.now(timezone.utc), results):
+        raise UpstreamDeferred("retry_upstream_deferred")
     started_at = datetime.now(timezone.utc).isoformat()
     result = {"upstream": upstream, "step": step, "started_at": started_at,
               "service": endpoint._replace(netloc=endpoint.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()}

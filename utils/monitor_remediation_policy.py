@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from utils.firecrawl_client import GONE_STATUSES, fetched_content
 from utils.monitor_price_writer_plan import normalize_source_url
 from utils.monitor_review_policy import REVIEW, UNPROCESSED
+from utils.monitor_upstream_results import model_upstream
 from utils.page_title import first_h1, is_generic_title
 from utils.promo_paths import normalized_host
 
@@ -183,12 +184,13 @@ def infra_faults(outcomes: dict[str, dict], health: list[dict]) -> list[dict]:
             if reason in INFRA_REASONS:
                 explicit[reason].add(key)
             if reason in SHARED_SERVICE_REASONS and service and normalized_host(service) != host:
-                shared[reason, service].add(key)
+                shared[reason, service, model_upstream(item["service"], item.get("step")) or service].add(key)
     faults = list(health)
     faults.extend({"reason": reason, "count": len(keys), "total": len(outcomes)}
                   for reason, keys in sorted(explicit.items()))
-    faults.extend({"reason": reason, "service_host": service, "count": len(keys), "total": len(outcomes)}
-                  for (reason, service), keys in sorted(shared.items())
+    faults.extend({"reason": reason, "service_host": service, "upstream": upstream,
+                   "count": len(keys), "total": len(outcomes)}
+                  for (reason, service, upstream), keys in sorted(shared.items())
                   if len({normalized_host(outcomes[key]["url"]) for key in keys}) >= 2)
     return faults
 

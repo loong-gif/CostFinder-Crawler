@@ -18,6 +18,7 @@ import urllib3
 from utils.llm_http_clients import LLMAnswerIncomplete, LLMAnswerNotJson
 from utils.monitor_price_store import digest
 from utils.monitor_price_writer_plan import WriterError
+from utils.monitor_upstream_results import UpstreamDeferred
 
 REVIEW = {"protected_row_or_cascade", "ambiguous_offer_match", "ambiguous_item_match", "ambiguous_source_campaign",
           "source_business_ambiguous", "source_redirect_requires_review", "image_writes_disabled"}
@@ -96,7 +97,7 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
     """事件处理异常转为审查项。reason 是本系统的类别或异常类名；detail 是异常消息（最多 500 字符），
     其中的地址已清理。异常文本可能含带凭据的请求地址，所以地址只保留 scheme://host/path（不含凭据、查询与片段）。
     另附出错的步骤、服务地址、代码位置，以及 OSError 的 errno 与 filename。"""
-    category = type(exc).__name__
+    category = "retry_upstream_deferred" if isinstance(exc, UpstreamDeferred) else type(exc).__name__
     if isinstance(exc, (RuntimeError, WriterError)):
         # 本系统自己抛出的类别名；"类别: 说明" 里的类别属于临时故障时取类别
         prefix = str(exc).split(":", 1)[0]

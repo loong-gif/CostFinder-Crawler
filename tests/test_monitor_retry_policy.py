@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from test_monitor_daily_summary import GEMINI_IMAGE, REPORT_4643
+from test_monitor_daily_summary import GEMINI_IMAGE, REPORT_4447, REPORT_4643
+from utils.monitor_daily_summary import backlog_line
 from utils import db_rejection
 from utils.monitor_changes import CHANGED
 from utils.monitor_event_queue import retry_failed_scrape_urls
@@ -9,7 +10,8 @@ from utils.monitor_price_store import atomic_json
 from utils.monitor_price_writer_plan import normalize_source_url
 from utils.monitor_retry_policy import retry_attempts, retry_progress, retry_upstream, stalled_retries
 from utils.monitor_sql_rejections import is_write_conflict
-from utils.monitor_upstream_results import STARTLUX_URL
+from utils.monitor_upstream_results import STARTLUX_URL, collect_results, permit_call, record_firecrawl_success
+from utils.run_records import start_run
 from utils.service_endpoints import CPA_URL
 
 
@@ -39,6 +41,37 @@ def test_report_4447_write_conflicts_hold_on_old_deployment_and_old_firecrawl_de
         assert not limits.write_block_released(block, old_check, deployment="2026-12-11T06:20:13.640476+00:00")
         assert limits.write_block_released(block, deployment="2026-12-13T00:36:46.771208+00:00")
     assert limits.due_recaptures({}, set(), datetime.fromisoformat("2026-12-13T01:03:31.648830+00:00")) == []
+    report = {**REPORT_4447, "paused_retries": limits.paused_sources()}
+    assert "历史积压 2 项" in backlog_line(report, datetime.fromisoformat(report["recorded_at"]))
+
+
+def test_concurrent_success_cannot_clear_failure_in_either_order(tmp_path):
+    for order in ((True, False), (False, True)):
+        limits = RetryLimits(tmp_path / str(order[0]))
+        started = datetime.now().astimezone()
+        failed = datetime.now().astimezone()
+        finished = datetime.now().astimezone()
+        for success in order:
+            limits.record_upstream_result("gemini-image", at=finished if success else failed,
+                                          started_at=started, succeeded=success)
+        assert "retry_at" in limits.upstream_retries()["gemini-image"]
+
+
+def test_shared_probe_and_firecrawl_recovery(tmp_path):
+    limits = RetryLimits(tmp_path)
+    run_id = start_run(tmp_path, "failure_retry", "run_monitor_price_sync.py --retry-transient-only")
+    at = datetime.fromisoformat(REPORT_4447["recorded_at"])
+    limits.record_upstream_result("startlux", at=at, succeeded=False)
+    assert not permit_call(tmp_path, run_id, "startlux", at, [])
+    due = datetime.fromisoformat(limits.upstream_retries()["startlux"]["retry_at"])
+    assert permit_call(tmp_path, run_id, "startlux", due, [])
+    assert not permit_call(tmp_path, run_id, "startlux", due, [])
+    assert permit_call(tmp_path, run_id, "gemini-decision", due, [])
+    limits.record_upstream_result("firecrawl", at=at, succeeded=False)
+    with collect_results(capture=True) as calls:
+        record_firecrawl_success(REPORT_4643["recorded_at"])
+    limits.record_call_results(calls, stage="scrape")
+    assert "retry_at" not in RetryLimits(tmp_path).upstream_retries()["firecrawl"]
 
 
 def test_icon_23505_from_pending_sql_journal_is_a_write_conflict():

@@ -91,7 +91,8 @@ def test_reports_group_deduplicated_sources_and_split_by_deployment():
     assert "新增程序缺陷 1 次、1 个来源（部署前 1 次/1 个来源，部署后 0 次/0 个来源）" in summary
     assert "实际任务 数据质量审计 1 轮，失败重试 3 轮" in summary
     assert "外部服务故障 5 次、5 个来源（部署前 2 次/2 个来源，部署后 3 次/3 个来源）" in summary
-    assert "generativelanguage.googleapis.com 涉及 3 轮" in summary
+    assert "gemini-decision (generativelanguage.googleapis.com) 涉及 2 轮" in summary
+    assert "gemini-image (generativelanguage.googleapis.com) 涉及 1 轮" in summary
     assert "正常保护与延期 4 次、1 个来源" in summary
     assert "真实网站故障 无" in summary and "ego_scrape_failed" in summary
     assert "历史积压 3 项、3 个来源（抓取 0，处理 3）" in summary
@@ -99,7 +100,7 @@ def test_reports_group_deduplicated_sources_and_split_by_deployment():
 
 
 def test_legacy_missed_recaptures_do_not_alert_and_shared_gemini_failures_group():
-    assert alert_reasons(REPORT_4643) == ["generativelanguage.googleapis.com"]
+    assert alert_reasons(REPORT_4643) == ["gemini-decision", "gemini-image"]
 
 
 def test_site_failure_requires_source_document_evidence():
@@ -133,6 +134,10 @@ def test_daily_notice_excludes_report_4447_whose_run_started_before_cutoff(tmp_p
     with transaction(tmp_path) as db:
         db.execute("insert into runs(id,task,command,started_at) values (4537,'failure_retry',?,?)",
                    ("run_monitor_price_sync.py --retry-transient-only", "2026-12-13T00:41:02.315829+00:00"))
+        # 4537 的 StartLux 决策失败由备用接口接手。
+        db.execute("insert into records(run_id,kind,created_at,body) values (4537,'monitor_upstream_result',?,?)",
+                   (REPORT_4447["recorded_at"], json.dumps({"upstream": "startlux", "stage": "processing",
+                    "reason": "HTTPError", "http_status": 500, "succeeded": False})))
         db.executemany("insert into records(run_id,kind,subject,created_at,body) values (?,'monitor_report',?,?,?)",
                        [(run_id, report["run_type"], report["recorded_at"], json.dumps(report))
                         for run_id, report in ((None, REPORT_4401), (4537, REPORT_4447))])
@@ -141,6 +146,9 @@ def test_daily_notice_excludes_report_4447_whose_run_started_before_cutoff(tmp_p
     assert "统计范围 2026-12-12 09:00:00 至 2026-12-13 09:00:00 前（北京时间）" in summary
     assert "最新报告记录 2026-12-13 07:51:34" in summary
     assert "等待回执 3 份" in summary
+    assert "startlux" not in summary
+    later = daily_notice(tmp_path, "2026-12-13T02:24:59.382571+00:00")
+    assert "startlux (api.bamboonode.dev) 涉及 1 轮" in later and "HTTP 500 1" in later
 
 
 def test_reports_use_real_sql_receipts_and_require_processing_success(tmp_path):

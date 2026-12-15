@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 
+from utils.monitor_upstream_results import UpstreamDeferred
 from utils.service_endpoints import CPA_URL
 
 FALLBACK_MODEL = "gpt-6-luna"
@@ -48,7 +49,7 @@ class QuotaFallbackClient:
             return self._from(self.fallback, messages, json_schema)
         try:
             return self._from(self.primary, messages, json_schema)
-        except LLMQuotaExceeded as exc:
+        except (LLMQuotaExceeded, UpstreamDeferred) as exc:
             if _sticky_quota_exhaustion(str(exc)):
                 self.monthly_cap_exhausted = True
                 print("Gemini quota/prepaid exhausted; using CPA for this run", flush=True)
