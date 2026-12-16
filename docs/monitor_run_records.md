@@ -60,7 +60,10 @@ with transaction(Path('state')) as db:
 等锁也计入运行时间：`full_monitor`、`data_quality` 与 `state-retention` 在 `.monitor.lock` 被占用时等到截止时间，仍取不到即以
 `lock_wait_timeout:monitor` 失败；不经 `run-task` 运行时立即以 `lock_busy:monitor` 失败。每小时重试在锁被占用时直接以 0 退出。
 `scheduled_discovery` 发现上一轮仍在运行时打印 `scheduled_discovery_already_running` 并以 0 退出。抓取调度锁与
-`state-retention` 对 discovery 锁的等待同样以截止时间为限。
+`state-retention` 对 discovery 锁的等待同样以截止时间为限。`state-retention` 等 discovery 锁期间持有
+`state/scheduled_discovery/.retention_waiting.lock`：进行中的 discovery 不再开始新批次（`discovery_yielded_to_state_retention`），
+批次结束即释放锁；等待期间新触发的一轮打印 `scheduled_discovery_yields_to_state_retention` 并以 0 退出。批次反复超时时
+discovery 一轮接近 2 小时、两轮之间只隔几十秒，没有这一步 `state-retention` 等到截止时间也取不到锁。
 
 Windows 任务计划（`utils/monitor_host_tasks.py`，部署时注册）的时间上限是 `run-task` 上限加 10 分钟。Windows 的上限只结束
 `wsl.exe`，不能可靠结束 WSL1 里的进程，所以主要限制在 `run-task`；它兜底 `run-task` 之外的环节停住的情形：任务都设为

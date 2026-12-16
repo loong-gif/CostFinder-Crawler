@@ -21,7 +21,7 @@ from utils.monitor_price_store import atomic_json, read_json
 from utils.page_discovery_run import finished
 from utils.pipeline_run import PROJECT_ROOT
 from utils.promo_value_review import different_page_cities
-from utils.run_deadline import TIMEOUT_EXIT, fits, item_limit, run_group
+from utils.run_deadline import TIMEOUT_EXIT, fits, item_limit, lock_held, run_group
 from utils.scheduled_discovery_registration import run_registration
 
 ROOT = PROJECT_ROOT / "state" / "scheduled_discovery"
@@ -34,6 +34,10 @@ BATCH_LIMIT_SECONDS = 40 * 60
 MAX_PARALLEL_BATCHES = 3
 REGISTRATION_CLAIM = "registration"
 BATCH_KILL_GRACE_SECONDS = 60
+# GATE-REASON: state-retention 等 .lock 期间持有这个文件的排他 flock，调度器见到后不再开始新批次、进行中的批次结束即退出。
+# 批次反复 40 分钟超时时每轮运行接近 2 小时，下一轮在上一轮结束后几十秒内取得 .lock；state-retention 只能等到
+# data_quality 的截止时间，以 lock_wait_timeout:scheduled_discovery 失败（run 5485）。flock 不排队，延长等待也取不到锁
+RETENTION_WAITING_LOCK = ".retention_waiting.lock"
 
 
 def save(batch: Path, state: dict) -> None:
@@ -265,6 +269,11 @@ def run() -> None:
             # 上一轮仍在运行不是失败：Windows 每 5 分钟触发一次，本次直接结束，退出码为 0
             print("scheduled_discovery_already_running", flush=True)
             return
+        retention_waiting = ROOT / RETENTION_WAITING_LOCK
+        if lock_held(retention_waiting):
+            # state-retention 正在等 .lock：本次直接结束，退出码为 0，下一次触发照常推进
+            print("scheduled_discovery_yields_to_state_retention", flush=True)
+            return
         batches = sorted(path for path in ROOT.iterdir() if path.is_dir())
         unfinished = [batch for batch in batches if stage_of(batch) not in ("done", "idle")]
         now = datetime.now(timezone.utc)
@@ -283,9 +292,11 @@ def run() -> None:
             batch.mkdir()
             active.append(batch)
         failed, not_started = run_parallel(active, claims, run_isolated, MAX_PARALLEL_BATCHES,
-                                           lambda: fits(BATCH_LIMIT_SECONDS))
+                                           lambda: fits(BATCH_LIMIT_SECONDS) and not lock_held(retention_waiting))
         if not_started:
-            print(json.dumps({"phase": "discovery_budget_exhausted", "remaining_batches": not_started}), flush=True)
+            phase = ("discovery_yielded_to_state_retention" if lock_held(retention_waiting)
+                     else "discovery_budget_exhausted")
+            print(json.dumps({"phase": phase, "remaining_batches": not_started}), flush=True)
         if failed:
             # 批次失败记在各自的 state.json，调度器本身完整运行即以 0 退出
             print(json.dumps({"phase": "discovery_batches_failed", "batches": failed}), flush=True)

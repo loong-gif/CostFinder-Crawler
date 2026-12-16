@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from utils import state_docs  # noqa: E402
 from utils.monitor_price_store import run_lock  # noqa: E402
 from utils.run_deadline import fits, wait_flock  # noqa: E402
+from utils.scheduled_discovery import RETENTION_WAITING_LOCK  # noqa: E402
 from utils.state_db import add_record, db_path, vacuum  # noqa: E402
 from utils.state_retention import plan  # noqa: E402
 
@@ -54,7 +55,10 @@ def main() -> int:
         return 0
     discovery = state / "scheduled_discovery"
     discovery.mkdir(parents=True, exist_ok=True)
-    with run_lock(state), (discovery / ".lock").open("a") as lock:
+    with (run_lock(state), (discovery / RETENTION_WAITING_LOCK).open("a") as waiting,
+          (discovery / ".lock").open("a") as lock):
+        # 等待期间持有 waiting：scheduled-discovery 不再开始新批次，进行中的批次结束后释放 .lock
+        wait_flock(waiting, "state_retention")
         wait_flock(lock, "scheduled_discovery")
         paths = plan(base)
         deleted = []

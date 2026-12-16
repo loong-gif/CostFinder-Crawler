@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import IO
 
 import psutil
@@ -85,6 +86,17 @@ def wait_flock(handle: IO, name: str, *, wait_without_deadline: bool = True) -> 
             if left <= LOCK_POLL_SECONDS:
                 raise RuntimeError(f"lock_wait_timeout:{name}") from None
             time.sleep(LOCK_POLL_SECONDS)
+
+
+def lock_held(path: Path) -> bool:
+    """别的进程是否持有 path 的排他 flock；本进程只试探，不保留锁。"""
+    with path.open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    return False
 
 
 def signal_group(pgid: int, signum: int) -> None:
