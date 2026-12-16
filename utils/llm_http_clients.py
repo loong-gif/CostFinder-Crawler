@@ -226,11 +226,11 @@ class GeminiNativeClient:
             payload = response.json()
             candidates = payload.get("candidates") or []
             if not candidates:
-                raise RuntimeError("Gemini response missing candidates")
+                raise LLMAnswerIncomplete("Gemini response missing candidates")
             parts = (candidates[0].get("content") or {}).get("parts") or []
             text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and not part.get("thought"))
             if not text.strip():
-                raise RuntimeError("Gemini response missing text")
+                raise LLMAnswerIncomplete(f"llm_answer_incomplete: no text, finish_reason={candidates[0].get('finishReason')}")
             return _json_answer(text, candidates[0].get("finishReason"))
 
     def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str,
@@ -264,11 +264,11 @@ class GeminiNativeClient:
             raw = response.json()
             candidates = raw.get("candidates") or []
             if not candidates:
-                raise RuntimeError("gemini_missing_candidates")
+                raise LLMAnswerIncomplete("gemini_missing_candidates")
             parts = (candidates[0].get("content") or {}).get("parts") or []
             value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and not p.get("thought"))
             if not value.strip():
-                raise RuntimeError("gemini_missing_text")
+                raise LLMAnswerIncomplete(f"llm_answer_incomplete: no text, finish_reason={candidates[0].get('finishReason')}")
             parsed = _json_answer(value, candidates[0].get("finishReason"))
             return (parsed, {"model": self.model, "model_version": raw.get("modelVersion"),
                              "usage": raw.get("usageMetadata"), "raw_response": raw}) if return_metadata else parsed

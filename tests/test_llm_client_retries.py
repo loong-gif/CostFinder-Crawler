@@ -80,3 +80,20 @@ def test_a_busy_service_is_still_retried(gemini):
     state["responses"] = [(0, 503), (0, 200)]
     assert client.create_json_response([{"role": "user", "content": "page"}]) == {"offers": []}
     assert state["hits"] == 2
+
+
+@pytest.mark.parametrize("answer", [
+    {"candidates": []},
+    {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "  "}]}}]},
+    {"candidates": [{"finishReason": "OTHER"}]},
+])
+def test_an_empty_answer_is_an_incomplete_answer(gemini, answer):
+    # 空回答按页面拒绝（LLMAnswerIncomplete），不能作为未预料的异常让整个事件失败
+    from utils.llm_http_clients import LLMAnswerIncomplete
+    client, state = gemini
+    state["responses"] = [(0, 200)]
+    state["answer"] = answer
+    with pytest.raises(LLMAnswerIncomplete):
+        client.create_json_response([{"role": "user", "content": "page"}])
+    with pytest.raises(LLMAnswerIncomplete):
+        client.create_json_response_with_images("page", images=[(b"\x89PNG", "image/png")])
