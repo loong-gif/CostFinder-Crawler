@@ -86,6 +86,7 @@ def test_a_busy_service_is_still_retried(gemini):
     {"candidates": []},
     {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "  "}]}}]},
     {"candidates": [{"finishReason": "OTHER"}]},
+    {"candidates": [{"content": {"role": "model"}, "finishReason": "MAX_TOKENS"}]},
 ])
 def test_an_empty_answer_is_an_incomplete_answer(gemini, answer):
     # 空回答按页面拒绝（LLMAnswerIncomplete），不能作为未预料的异常让整个事件失败
@@ -93,7 +94,12 @@ def test_an_empty_answer_is_an_incomplete_answer(gemini, answer):
     client, state = gemini
     state["responses"] = [(0, 200)]
     state["answer"] = answer
-    with pytest.raises(LLMAnswerIncomplete):
+    from utils.monitor_review_policy import failure_item, unexpected
+    with pytest.raises(LLMAnswerIncomplete) as raised:
         client.create_json_response([{"role": "user", "content": "page"}])
+    item = failure_item(raised.value, "extract")
+    assert item["reason"] == "llm_answer_incomplete" and not unexpected(item)
+    if answer["candidates"] and answer["candidates"][0]["finishReason"] == "MAX_TOKENS":
+        assert "finish_reason=MAX_TOKENS" in str(raised.value)
     with pytest.raises(LLMAnswerIncomplete):
         client.create_json_response_with_images("page", images=[(b"\x89PNG", "image/png")])
