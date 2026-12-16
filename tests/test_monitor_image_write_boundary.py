@@ -2,6 +2,8 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+import pytest
+
 from utils import state_docs
 from utils.monitor_image_gate import image_write_block
 from utils.monitor_price_store import atomic_json, now
@@ -15,12 +17,19 @@ from monitor_image_support import SERVICE_NAMES, image_offer, proof_plan
 from monitor_price_writer_support import plan_for as rest_plan, state as writer_state
 
 
-def test_run_4408_capture_timeout_is_a_render_retry():
-    detail = "rendered_browser_command_failed: Page.captureScreenshot: CDP request timed out: Page.captureScreenshot"
+@pytest.mark.parametrize("method", ["Page.captureScreenshot", "Page.navigate"])
+def test_run_4408_4563_cdp_command_timeout_is_a_render_retry(method):
+    detail = f"rendered_browser_command_failed: {method}: CDP request timed out: {method}"
     item = failure_item(RuntimeError(detail), "render")
     assert item["reason"] == "rendered_page_timeout" and item["detail"] == detail
     assert not unexpected(item)
     assert event_status({"status": "review", "review": [item]}) == ("retryable", False)
+
+
+def test_other_cdp_command_failure_stays_unexpected():
+    item = failure_item(RuntimeError("rendered_browser_command_failed: Page.navigate: Cannot navigate to invalid URL"),
+                        "render")
+    assert item["reason"] == "RuntimeError" and unexpected(item)
 
 
 def test_run_4408_slate_image_failure_precedes_empty_extraction():
