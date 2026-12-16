@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 
+from utils.monitor_upstream_results import UpstreamDeferred
 from utils.service_endpoints import CPA_URL
 
 FALLBACK_MODEL = "gpt-6-luna"
@@ -15,10 +16,13 @@ class LLMQuotaExceeded(RuntimeError):
 
 
 def _sticky_quota_exhaustion(message: str) -> bool:
-    """月度上限或预付费耗尽应在本进程内持续走备用模型，避免每个请求再打一次已失败的 Gemini。"""
+    """月度上限、预付费或每日请求数耗尽应在本进程内持续走备用模型，避免每个请求再打一次已失败的 Gemini。
+    每个 429 请求要先等 urllib3 重试约 60 秒才交给备用模型：每日上限耗尽时不按本进程处理，
+    发现批次的页面抽取每页都多等 60 秒，整批超过 40 分钟上限（2026-12-15 免费层每日 20 次耗尽）。"""
     text = message.lower()
     return (
         "monthly spending cap" in text
+        or "per day" in text
         or "http 402" in text
         or "payment required" in text
         or "prepay" in text
@@ -48,7 +52,7 @@ class QuotaFallbackClient:
             return self._from(self.fallback, messages, json_schema)
         try:
             return self._from(self.primary, messages, json_schema)
-        except LLMQuotaExceeded as exc:
+        except (LLMQuotaExceeded, UpstreamDeferred) as exc:
             if _sticky_quota_exhaustion(str(exc)):
                 self.monthly_cap_exhausted = True
                 print("Gemini quota/prepaid exhausted; using CPA for this run", flush=True)

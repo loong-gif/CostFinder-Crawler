@@ -9,7 +9,7 @@ from utils.monitor_image_evidence import blind_image_reads, critical_fields
 from utils.monitor_offer_tiers import _visible_key, merge_member_tiers, merge_new_customer_tiers, visible_variant_offers
 from utils.monitor_offer_second_chance import second_chance
 from utils.monitor_price_store import atomic_json
-from utils.monitor_review_policy import exception_service
+from utils.monitor_review_policy import failure_item, preserve_image_failure
 from utils.monitor_rendered_browser import render_page
 from utils.offer_extraction_llm import build_client_from_env
 from utils.offer_schema import base_offer_schema, with_service_enum
@@ -101,6 +101,7 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
         visible_text = browser.get("text", "")
     dual = {"accepted": [], "rejected": [], "complete": not browser.get("image_review_required")}
     image_error = None
+    image_failure = None
     if browser.get("image_review_required") and not exact_human:
         try:
             dual = blind_image_reads(browser, directory, client, extraction_schema(service_names))
@@ -109,8 +110,9 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
                 dual["accepted"] = []
                 dual["complete"] = False
         except Exception as exc:
-            image_error = str(exc) if isinstance(exc, RuntimeError) and str(exc).replace("_", "").isalnum() else type(exc).__name__
-            atomic_json(directory / "image_failure.json", {"reason": image_error, "service": exception_service(exc)})
+            image_failure = failure_item(exc, "image")
+            image_error = image_failure["reason"]
+            atomic_json(directory / "image_failure.json", image_failure)
     ocr = {"text": "\n".join(str(value) for o in dual["accepted"]
                                for value in (o.get("offer_raw_text", ""),o.get("date_evidence")) if value),
            "readable": dual["complete"], "dual_read": True}
@@ -124,19 +126,20 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     if verified_quotes:
         schema["properties"]["offers"]["items"]["properties"]["offer_raw_text"]["enum"] = verified_quotes
     system_prompt = extraction_system_prompt()
-    payload = client.create_json_response([
-        {"role":"system","content": system_prompt},
-        # 非 ASCII 字符原样发送：转义成 ® 后，模型抄写原文时把转义写坏成无尽的 \n，直到输出上限
-        {"role":"user","content":json.dumps({"url":artifact["url"],"content":source_text,
-         "verified_quotes":verified_quotes,"selected_variant_captures":bool(variants),
-         "quote_rule":"When verified_quotes are supplied, select one complete quote verbatim for each offer_raw_text; do not combine or rewrite quotes."},
-         ensure_ascii=False)}], json_schema=schema)
-    atomic_json(directory / "extraction.json", payload)
-    # 校验文本与计划使用的 evidence["markdown"] 相同，即页面文本 source_text
-    text_offers, second_chance_stats = second_chance(
-        client, schema, system_prompt, source_text, source_text,
-        [o for o in payload.get("offers", []) if isinstance(o, dict)], directory,
-        prior_errors=prior_errors)
+    with preserve_image_failure(image_failure):
+        payload = client.create_json_response([
+            {"role":"system","content": system_prompt},
+            # 非 ASCII 字符原样发送：转义成 ® 后，模型抄写原文时把转义写坏成无尽的 \n，直到输出上限
+            {"role":"user","content":json.dumps({"url":artifact["url"],"content":source_text,
+             "verified_quotes":verified_quotes,"selected_variant_captures":bool(variants),
+             "quote_rule":"When verified_quotes are supplied, select one complete quote verbatim for each offer_raw_text; do not combine or rewrite quotes."},
+             ensure_ascii=False)}], json_schema=schema)
+        atomic_json(directory / "extraction.json", payload)
+        # 校验文本与计划使用的 evidence["markdown"] 相同，即页面文本 source_text
+        text_offers, second_chance_stats = second_chance(
+            client, schema, system_prompt, source_text, source_text,
+            [o for o in payload.get("offers", []) if isinstance(o, dict)], directory,
+            prior_errors=prior_errors)
     claims = []
     offers = []
     for offer in text_offers:
@@ -218,6 +221,7 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
                     "image_write_enabled":image_write_enabled,"dual_read_path":str(directory / "image_dual_read.json"),
                     "candidate_facts":[critical_fields(o) for o in image_offers]},
                 "image_candidates":image_offers,"image_rejections":dual["rejected"],"image_retry_reason":image_error,
+                "image_failure":image_failure,
                 "accessible":browser.get("accessible") is True,"complete":complete,
                 "observed_date":date.today().isoformat(),"image_review_complete":image_complete,
                 "explicitly_empty":explicitly_empty}

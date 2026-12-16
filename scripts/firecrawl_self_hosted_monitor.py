@@ -26,6 +26,7 @@ from utils.monitor_capture_record import record_page  # noqa: E402
 from utils.monitor_page_visibility import page_visibility, visibility_row  # noqa: E402
 from utils.monitor_price_store import atomic_json  # noqa: E402
 from utils.monitor_review_policy import failure_item  # noqa: E402
+from utils.monitor_upstream_results import record_firecrawl_success  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -73,8 +74,9 @@ class SelfHostedMonitor:
         self.timeout = timeout
         self.state_dir = state_dir
 
-    def _fast_mode(self, url: str) -> requests.Response:
-        return requests.post(
+    def _fast_mode(self, url: str):
+        started_at = utc_now()
+        response = requests.post(
             f"{self.api_url}/v1/scrape",
             headers=self.headers,
             json={
@@ -86,6 +88,10 @@ class SelfHostedMonitor:
             },
             timeout=self.timeout,
         )
+        payload, data = fast_mode_result(response)
+        if data is not None and payload.get("success") is not False:
+            record_firecrawl_success(started_at)
+        return response, payload, data
 
     def scrape_document(self, url: str) -> dict[str, Any]:
         """先 Firecrawl fastMode；拿不到正文（请求失败、拦截页、空正文）时由 ego-lite 渲染。
@@ -94,11 +100,9 @@ class SelfHostedMonitor:
         不再使用。404/410 是页面下架的证据，照常返回 Firecrawl 的结果。
         fastMode 失败且本机直连不上该网站时，它的域名改经住宅代理出网（utils/egress_proxy.py），再抓一次。
         """
-        response = self._fast_mode(url)
-        payload, data = fast_mode_result(response)
+        response, payload, data = self._fast_mode(url)
         if not (data is not None and (page_gone(data) or fetched_content(data))) and route_if_blocked(self.state_dir, url):
-            response = self._fast_mode(url)
-            payload, data = fast_mode_result(response)
+            response, payload, data = self._fast_mode(url)
         if data is not None and page_gone(data):
             if not response_markdown(payload).strip():
                 raise ScrapeFailure("firecrawl_empty_markdown", payload)

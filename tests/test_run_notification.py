@@ -11,7 +11,7 @@ from utils import firecrawl_monitor
 from utils.monitor_changes import load, sync
 from utils.monitor_price_store import atomic_json, read_json
 from utils.run_notification import report_message
-from utils.state_db import add_record
+from utils.state_db import add_record, latest_record
 
 STARTED = "2026-11-07T08:30:00+00:00"
 REPORT = {
@@ -27,11 +27,11 @@ REPORT = {
 
 def test_summary_lists_captures_events_pending_sql_and_failed_pages():
     text = report_message(REPORT, started_at=STARTED, exit_code=2)
-    assert "【CostFinder 每日监控】2026-11-07 00:30 PT，用时 42 分钟，退出码 2" in text
+    assert "【CostFinder 每周监控】2026-11-07 00:30 PT，用时 42 分钟，退出码 2" in text
     assert "Firecrawl 监控：853 页，本轮读取检查 18 次，有变化 40，判定与促销或会员有关 6，抓不到 29" in text
     assert "抓取：18 页，成功 17，失败 1，入队处理 2" in text
     assert "处理 3 个（pending_sql 1，review 2）" in text
-    assert "待执行 SQL 1 个，需经 Supabase MCP 执行" in text and "https://a.test/specials" in text
+    assert "本轮生成 SQL 1 份" in text and "https://a.test/specials" in text
     assert "写入开关" not in text
     assert "https://down.test/specials — firecrawl_empty_markdown" in text
 
@@ -62,7 +62,7 @@ def test_summary_reports_the_day_of_automatic_remediation():
     assert "  · https://h1.test/specials — ambiguous_offer_match" in text and "https://h2.test" not in text
     assert "基础设施故障（不计入来源天数）：ocr 健康检查失败 HTTP 503；page_not_accessible 40/120 页" in text
     assert "站点无法访问：2 个来源在计数，最长 9/14 天" in text
-    assert "流水线问题（每日自动重试，不移出监控）：image_capture_incomplete 2 个（最长 5 天，最近失败 11-06），ConnectionError 1 个（最长 0 天，最近失败 11-07）" in text
+    assert "历史暂停记录（按阶段统计）：processing image_capture_incomplete 2 条（最近失败 11-06），scrape ConnectionError 1 条（最近失败 11-07）" in text
     assert "页面信息不足、已终结 2 个：no_validated_offers 2，unsupported_price_evidence 1" in text
     assert "暂停小时重试" not in text
 
@@ -99,7 +99,7 @@ def test_only_the_run_that_reads_firecrawl_checks_reports_firecrawl_numbers(tmp_
                   [{"url": url, "status": "error"}])
     monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path)])
     runner.main()
-    daily = notify_monitor_run.notice(tmp_path, "full_monitor", STARTED, 0, [])
+    daily = report_message(latest_record(tmp_path, "monitor_report", "full_monitor"), started_at=STARTED, exit_code=0)
     assert "Firecrawl 监控：1 页，本轮读取检查 1 次，有变化 0，判定与促销或会员有关 0，抓不到 1" in daily
     setup_event(tmp_path)
     event = read_json(tmp_path / "events/1.json")
@@ -109,13 +109,12 @@ def test_only_the_run_that_reads_firecrawl_checks_reports_firecrawl_numbers(tmp_
     monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--retry-transient-only"])
     runner.main()
     retry = notify_monitor_run.notice(tmp_path, "failure_retry", STARTED, 0, [])
-    assert "【CostFinder 失败重试】" in retry and "处理 1 个" in retry
-    assert "Firecrawl" not in retry
+    assert retry is None
     api.server.shutdown()
 
 
-def test_idle_hourly_retry_sends_nothing_and_a_busy_one_is_reported(tmp_path):
+def test_hourly_work_alone_does_not_trigger_alert(tmp_path):
     idle = {**REPORT, "run_type": "failure_retry", "monitors": [], "selected_events": 0}
     assert run(tmp_path, run_type="failure_retry", exit_code=0, report=idle) is None
     busy = {**REPORT, "run_type": "failure_retry"}
-    assert "【CostFinder 失败重试】" in run(tmp_path, run_type="failure_retry", exit_code=2, report=busy)
+    assert run(tmp_path, run_type="failure_retry", exit_code=2, report=busy) is None

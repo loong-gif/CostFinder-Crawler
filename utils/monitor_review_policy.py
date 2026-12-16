@@ -8,7 +8,9 @@ import os
 import re
 import ssl
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import requests
 import urllib3
@@ -16,6 +18,7 @@ import urllib3
 from utils.llm_http_clients import LLMAnswerIncomplete, LLMAnswerNotJson
 from utils.monitor_price_store import digest
 from utils.monitor_price_writer_plan import WriterError
+from utils.monitor_upstream_results import UpstreamDeferred
 
 REVIEW = {"protected_row_or_cascade", "ambiguous_offer_match", "ambiguous_item_match", "ambiguous_source_campaign",
           "source_business_ambiguous", "source_redirect_requires_review", "image_writes_disabled"}
@@ -94,7 +97,7 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
     """事件处理异常转为审查项。reason 是本系统的类别或异常类名；detail 是异常消息（最多 500 字符），
     其中的地址已清理。异常文本可能含带凭据的请求地址，所以地址只保留 scheme://host/path（不含凭据、查询与片段）。
     另附出错的步骤、服务地址、代码位置，以及 OSError 的 errno 与 filename。"""
-    category = type(exc).__name__
+    category = "retry_upstream_deferred" if isinstance(exc, UpstreamDeferred) else type(exc).__name__
     if isinstance(exc, (RuntimeError, WriterError)):
         # 本系统自己抛出的类别名；"类别: 说明" 里的类别属于临时故障时取类别
         prefix = str(exc).split(":", 1)[0]
@@ -102,14 +105,21 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
             category = str(exc)
         elif prefix in TRANSIENT:
             category = prefix
-    if isinstance(exc, RuntimeError) and (str(exc).startswith("Gemini HTTP 429") or str(exc).startswith("LLM HTTP 429")):
-        category = "extraction_rate_limited"
-    if isinstance(exc, RuntimeError) and str(exc).startswith("Gemini HTTP 402"):
-        category = "extraction_quota_exhausted"
+    if isinstance(exc, RuntimeError) and str(exc).startswith(
+            "rendered_browser_command_failed: Page.captureScreenshot: CDP request timed out"):
+        category = "rendered_page_timeout"
+    http_status = None
+    if isinstance(exc, RuntimeError):
+        if str(exc).startswith(("Gemini HTTP 429", "LLM HTTP 429")):
+            http_status = 429
+            category = "extraction_rate_limited"
+        elif str(exc).startswith("Gemini HTTP 402"):
+            http_status = 402
+            category = "extraction_quota_exhausted"
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        http_status = exc.response.status_code
         category = {402: "extraction_quota_exhausted", 429: "extraction_rate_limited",
-                    401: "extraction_credentials_rejected", 403: "extraction_credentials_rejected"}.get(
-                        exc.response.status_code, category)
+                    401: "extraction_credentials_rejected", 403: "extraction_credentials_rejected"}.get(http_status, category)
     unfinished = isinstance(exc, LLMAnswerIncomplete)
     if unfinished:
         category = "llm_answer_not_json" if isinstance(exc, LLMAnswerNotJson) else "llm_answer_incomplete"
@@ -128,7 +138,27 @@ def failure_item(exc: Exception, step: str | None = None) -> dict:
     return {"reason": category, **({"blocking": True} if unfinished else {}),
             **({"transient": True} if isinstance(exc, NETWORK_ERRORS) else {}),
             **({"step": step} if step is not None else {}), **({"service": service} if service is not None else {}),
+            **({"http_status": http_status} if http_status is not None else {}),
             "detail": detail, **os_fields, **({"location": location} if location is not None else {})}
+
+
+@contextmanager
+def preserve_image_failure(image_failure: dict | None) -> Iterator[None]:
+    """把本次已脱敏的图片诊断附到文本阶段抛出的原始异常。"""
+    try:
+        yield
+    except Exception as exc:
+        exc._monitor_image_failure = image_failure
+        raise
+
+
+def failure_items(exc: Exception, step: str | None = None) -> list[dict]:
+    """先返回本次其他阶段的诊断，末项始终是决定事件状态的 failure_item(exc, step)。"""
+    primary = failure_item(exc, step)
+    image_failure = getattr(exc, "_monitor_image_failure", None)
+    if image_failure is not None and image_failure["step"] != step:
+        return [{**image_failure, "diagnostic_only": True}, primary]
+    return [primary]
 
 
 def content_digest(evidence: dict, browser: dict) -> str:
@@ -148,12 +178,12 @@ def rejection_repeated(plan: dict, cached: dict | None) -> bool:
 
 
 def needs_review(item: dict) -> bool:
-    return item.get("reason") in REVIEW
+    return not item.get("diagnostic_only") and item.get("reason") in REVIEW
 
 
 def unexpected(item: dict) -> bool:
     """代码未预料的异常：不是计划内的证据问题（带 blocking 标记），也不是临时故障或已知的审查、排除类别。"""
-    return ("blocking" not in item and not item.get("transient")
+    return (not item.get("diagnostic_only") and "blocking" not in item and not item.get("transient")
             and item.get("reason") not in REVIEW | EXCLUDED | TRANSIENT)
 
 
@@ -169,7 +199,7 @@ def event_status(plan: dict) -> tuple[str, bool]:
         return "planned", False
     if plan.get("rejection_repeated"):
         return "excluded", False
-    items =plan.get("review") or [{}]
+    items = [item for item in (plan.get("review") or []) if not item.get("diagnostic_only")] or [{}]
     reasons = {item.get("reason") for item in items}
     if any(needs_review(item) for item in items):
         return "review", False

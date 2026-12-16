@@ -39,6 +39,12 @@ class WriterError(ValueError):
     """安全的类别名，不含连接串或数据库错误文本。"""
 
 
+def expired_for_activation(previous_end: str | None, effective_end: str | None, as_of: str) -> bool:
+    # 缺少日期证据时，不得清除一个已经过去的结束日期再启用促销。
+    end = effective_end or previous_end
+    return end is not None and end < as_of
+
+
 def normalize_source_url(value):
     try:
         parsed = urlsplit(str(value or "").strip())

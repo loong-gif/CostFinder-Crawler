@@ -6,10 +6,26 @@ import pytest
 
 from monitor_image_support import proof_plan
 from monitor_price_plan_support import RAW
-from utils.monitor_image_gate import image_write_block
+from utils.monitor_image_gate import _confirmed_removal, image_write_block
 from utils.monitor_price_store import atomic_json, now
+from utils.monitor_source_binding import not_found_plan
 
 DEACTIVATE = {"table": "promo_offer_master", "action": "update", "id": 4, "values": {"is_active": False}}
+
+
+def test_run_4408_only_confirmed_removal_qualifies_for_the_404_exception(tmp_path):
+    source = {"business_id": 4828, "url": "https://skindeeplaser.com/products/sculptra-black-friday-2026"}
+    graph = {"promotions": [{"promotion_id": 4095, "is_active": True}], "offers": [], "items": []}
+    plan = not_found_plan(source, graph, {})
+    assert _confirmed_removal(plan)
+    assert not _confirmed_removal({**plan, "evidence_summary": {}})
+    # 同次运行 Baby Face 的促销标题更新仍需要完整覆盖。
+    update = {"table": "clinic_promotions", "action": "update", "id": 134,
+              "values": {"promotion_title": "Babyface Promotions Offers in Costa Mesa: Baby Face Beauty"}}
+    assert not _confirmed_removal({**plan, "operations": [update]})
+    plan["evidence_path"] = str(tmp_path / "evidence.json")
+    atomic_json(tmp_path / "browser.json", {"http_status": 404, "scroll_complete": True})
+    assert image_write_block(plan, tmp_path / "journals") == "breakpoint_coverage_incomplete"
 
 
 def text_plan(tmp_path, offers, browser=None, operations=()):

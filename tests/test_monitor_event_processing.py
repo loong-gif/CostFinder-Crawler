@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -9,6 +9,11 @@ from firecrawl_state_support import firecrawl_changes
 from monitor_health_support import monitor_services  # noqa: F401
 from scripts import run_monitor_price_sync as runner
 from scripts.run_monitor_price_sync import main, process_events
+from test_monitor_price_retry import paused_processing
+from utils.monitor_capture import capture_urls
+from utils.monitor_capture_record import enqueue
+from utils.monitor_changes import CHANGED
+from utils.monitor_event_queue import PAUSED_RETRY_LIMIT
 from utils.monitor_event_selection import select_events
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
@@ -103,6 +108,75 @@ def test_stored_review_events_outside_the_three_categories_are_retried(tmp_path,
                                 probes=set())
     assert read_json(path)["status"] == status
     assert selected == ([path] if status == "retryable" else [])
+
+
+@pytest.mark.parametrize("new_event", [False, True])
+def test_recapture_survives_skipped_round_until_processing_fails_again(tmp_path, new_event):
+    url = "https://www.laseraway.com/promotions/"
+    source = "https://laseraway.com/promotions"
+    limits = RetryLimits(tmp_path)
+    for _ in range(3):
+        limits.failed("processing", source, "extraction_rate_limited")
+    old = tmp_path / "events/3807.json"
+    atomic_json(old, {"event_id": old.stem, "url": source, "status": "retryable",
+                      "created_at": limits.get("processing", source)["last_failed_at"]})
+    artifact = tmp_path / "evidence/laseraway.json"
+    atomic_json(artifact, {"url": url, "captured_at": datetime.now(timezone.utc).isoformat(), "markdown": "Botox $10"})
+    expected = old
+    if new_event:
+        expected = tmp_path / "events/3808.json"
+        enqueue(tmp_path, {"url": url}, CHANGED, expected.stem, artifact.stem, artifact)
+
+    def selected(limit=PAUSED_RETRY_LIMIT):
+        return select_events(tmp_path, RetryLimits(tmp_path), retryable_only=True,
+                             configured_urls={url}, probes=set(), recovery_limit=limit)[1]
+
+    assert selected(0) == []
+    assert selected() == [expected]
+    if new_event:
+        assert read_json(old)["status"] == "superseded"
+    limits.failed("processing", url, "event_timeout")
+    assert selected() == []
+
+
+def test_removed_source_does_not_take_the_last_recapture_slot(tmp_path):
+    at = datetime.now(timezone.utc)
+    removed = "https://www.nakedmd.com/collections/specials"
+    configured = "https://www.laseraway.com/promotions/"
+    recorded = "https://laseraway.com/promotions"
+    config = {"monitors": {"daily": {"targets": [{"urls": [removed, configured]}]}}}
+    paused_processing(tmp_path, removed, at - timedelta(days=5), at - timedelta(days=5))
+    paused_processing(tmp_path, recorded, at - timedelta(days=3), at - timedelta(days=3))
+    atomic_json(tmp_path / "monitor_removals.json", {"entries": [
+        {"url": removed, "next_recheck_at": (at + timedelta(days=30)).isoformat()}]})
+
+    def selected(limit):
+        return capture_urls(tmp_path, config, set(), {}, retry_only=True, capture_all=False,
+                            started=at, paused_retry_limit=limit)
+
+    assert selected(1) == {configured}
+    atomic_json(tmp_path / "failed_evidence/laseraway.json",
+                {"url": recorded, "captured_at": (at - timedelta(days=2)).isoformat(), "error": "HTTPError"})
+    assert selected(0) == set()
+    assert selected(1) == {configured}
+    atomic_json(tmp_path / "failed_evidence/laseraway_recent.json",
+                {"url": recorded, "captured_at": (at - timedelta(hours=1)).isoformat(), "error": "HTTPError"})
+    assert selected(1) == set()
+
+
+def test_expired_recapture_does_not_resume_a_paused_event(tmp_path):
+    url = "https://www.nakedmd.com/collections/specials"
+    at = datetime.now(timezone.utc)
+    limits = RetryLimits(tmp_path)
+    for _ in range(3):
+        limits.failed("processing", url, "unsupported_price_evidence")
+    limits.get("processing", url)["last_failed_at"] = (at - timedelta(days=2)).isoformat()
+    limits.save()
+    artifact = tmp_path / "evidence/nakedmd.json"
+    atomic_json(artifact, {"url": url, "captured_at": (at - timedelta(hours=25)).isoformat(),
+                           "markdown": "Naked TOX non-member 10 units $79.90; member $69.90"})
+    enqueue(tmp_path, {"url": url}, CHANGED, "58", artifact.stem, artifact)
+    assert select_events(tmp_path, limits, retryable_only=True, configured_urls={url}, probes=set())[1] == []
 
 
 def capture_browser_unavailable(*args,**kwargs):

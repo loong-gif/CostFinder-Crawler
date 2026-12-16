@@ -10,8 +10,39 @@ from utils.monitor_pending_sql import render_pending
 from utils.monitor_price_writer import render_apply
 from monitor_price_plan_support import SOURCE, _graph, _offer, _evidence
 from utils.monitor_price_plan import build_plan
+from utils.monitor_review_policy import event_status, failure_item, unexpected
 from monitor_image_support import SERVICE_NAMES, image_offer, proof_plan
 from monitor_price_writer_support import plan_for as rest_plan, state as writer_state
+
+
+def test_run_4408_capture_timeout_is_a_render_retry():
+    detail = "rendered_browser_command_failed: Page.captureScreenshot: CDP request timed out: Page.captureScreenshot"
+    item = failure_item(RuntimeError(detail), "render")
+    assert item["reason"] == "rendered_page_timeout" and item["detail"] == detail
+    assert not unexpected(item)
+    assert event_status({"status": "review", "review": [item]}) == ("retryable", False)
+
+
+def test_run_4408_slate_image_failure_precedes_empty_extraction():
+    url = "https://slatemedspa.com/botox-promo"
+    source = {"business_id": 4458, "url": url}
+    graph = {
+        "promotions": [{"business_id": 4458, "promotion_id": 3864, "source_url": url, "is_active": True}],
+        "offers": [{"business_id": 4458, "promotion_id": 3864, "id": oid, "is_active": oid != 13841}
+                   for oid in [13841, *range(19967, 19973)]],
+        "items": [{"offer_item_id": iid, "offer_id": oid}
+                  for iid, oid in zip([8660, *range(15170, 15176)], [13841, *range(19967, 19973)])],
+        "services": [{"business_id": 4458, "service_id": sid} for sid in (4472, 4473)],
+    }
+    failure = {"reason": "HTTPError",
+               "service": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"}
+    evidence = {"url": url, "offers": [], "complete": False, "accessible": True,
+                "page_title": "BOTOX $50 GIFT CARD PROMO - Slate Medspa", "observed_date": "2026-12-12",
+                "markdown": "Home\n(877) 588-4646\nSchedule", "image_policy": {"hold_parent_fields": True},
+                "image_failure": failure, "image_retry_reason": failure["reason"]}
+    plan = build_plan(source, graph, evidence, {})
+    assert plan["review"][0] == {**failure, "blocking": False}
+    assert plan["operations"] == [] and event_status(plan) == ("retryable", False)
 
 
 def test_shadow_keeps_parent_fields_and_image_siblings_while_text_price_updates():

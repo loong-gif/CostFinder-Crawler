@@ -2,16 +2,20 @@
 # DO 块先在 SQL 中核对业务图快照、保护项与字段白名单，再写入，写后核对不变量，任一不符 raise 并整体回滚。
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from utils.monitor_price_writer_checks import (
     membership_statements, offer_statements, protection_statements, requested_statements,
     row_state_statements, stale_statements, terms_statements, unaffected_statements,
 )
 from utils.monitor_price_writer_plan import (
     BASE_TABLES, TABLES, TERMS, VARIABLE_PREFIX, WriterError, _graph, _protect,
-    normalize_source_url, protected_refs, url_key, validate_plan,
+    expired_for_activation, normalize_source_url, protected_refs, url_key, validate_plan,
 )
 from utils.pipeline_db import body_digest, do_block, literal
 from utils.promo_offer_items_db import BLANKET_CHECK_SQL
+from utils.promotion_rules import CAMPAIGN_TIMEZONE
 from utils.sql_checks import Raw, raise_if as _raise, sql_value as _sql, write_value as _write_value
 
 
@@ -91,6 +95,27 @@ class _Renderer:
                 if key in op["values"] and op["values"][key] != old.get(key):
                     raise WriterError("ownership_changed")
         _protect(self.before, self.operations, self.protections)
+        self.check_campaign_expiry()
+
+    def check_campaign_expiry(self):
+        # 已保存的计划也要检查。准备日期使用数据库判定活动截止日期的时区。
+        as_of = datetime.fromisoformat(self.plan["prepared_at"].replace("Z", "+00:00")).astimezone(
+            ZoneInfo(CAMPAIGN_TIMEZONE)).date().isoformat()
+        parents = {row["promotion_id"]: row for row in self.before["promotions"]}
+        parent_values = {op["id"]: op["values"] for op in self.operations if op["table"] == "clinic_promotions"}
+        offers = {row["id"]: row for row in self.before["offers"]}
+        affected = set(parent_values)
+        for op in self.operations:
+            if op["table"] == "promo_offer_master":
+                offer = {**offers.get(op["id"], {}), **op["values"]}
+                if offer.get("is_active") is True:
+                    affected.add(offer["promotion_id"])
+        for promotion_id in affected:
+            previous = parents.get(promotion_id, {})
+            effective = {**previous, **parent_values.get(promotion_id, {})}
+            if effective.get("is_active") is True and expired_for_activation(
+                    previous.get("campaign_end_date"), effective.get("campaign_end_date"), as_of):
+                raise WriterError("expired_campaign")
 
     def lock_statements(self):
         business_offers = (f"select id from public.promo_offer_master where business_id = {self.business} or promotion_id in "

@@ -5,15 +5,20 @@ import json
 import os
 from collections import Counter
 from datetime import datetime
+from urllib.parse import urlsplit
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 import requests
 
-from utils.monitor_remediation_policy import REMOVAL_DAYS, classify
+from utils.monitor_remediation_policy import INFRA_REASONS, REMOVAL_DAYS, classify, reason_key
+from utils.monitor_daily_summary import (
+    DEFERRED, RUN_NAMES, STALLED_REASON, daily_summary as daily_summary, service_name, source_reasons, source_rows, sql_counts,
+    service_host, stalled_sources, upstream_failures,
+)
+from utils.monitor_review_policy import RECAPTURE_GATES, REVIEW
 
 FEISHU_API = "https://open.feishu.cn/open-apis"
-RUN_NAMES = {"full_monitor": "每日监控", "failure_retry": "失败重试", "event_processing": "事件处理", "data_quality": "数据质量审计"}
 MAX_LISTED = 5
 MAX_HUMAN_LISTED = 2
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -23,12 +28,51 @@ def pacific_time(value: str) -> str:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M PT")
 
 
-def run_has_work(report: Mapping[str, Any]) -> bool:
-    """小时重试没有抓取页面、也没有处理事件时不通知。"""
-    return bool(sum(row.get("total_pages", 0) for row in report.get("monitors", [])) or report.get("selected_events"))
+def run_reasons(report):
+    if stalled_sources(report):
+        yield STALLED_REASON
+    for monitor in report.get("monitors", []):
+        for row in monitor.get("page_errors", []):
+            yield reason_key(row["error"])
+    for row in report.get("sources", []):
+        if row.get("category"):
+            yield row["category"]
+        for reason in {item.get("reason") for item in row.get("review", [])}:
+            if reason and reason != row.get("category"):
+                yield reason
+        if row.get("blocked_branches"):
+            yield "pending_sql_rejected"
 
 
-def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int) -> str:
+def alert_reasons(report):
+    reasons = set(run_reasons(report)) & (INFRA_REASONS | {
+        "event_process_failed", "pending_sql_rejected", "pending_sql_missing", "duplicate_operation", STALLED_REASON})
+    services, hosts = {}, {}
+    faults = [*report.get("health_failures", []), *(report.get("remediation") or {}).get("infra_faults", [])]
+    for fault in faults:
+        if service := fault.get("upstream") or fault.get("service") or fault.get("service_host"):
+            service = service_name(service)
+            reasons.add(service)
+            if fault.get("reason"):
+                services.setdefault(service, set()).add(fault["reason"])
+        else:
+            reasons.add(fault["reason"])
+    for stage, row in source_rows(report):
+        if (category := row.get("category")) and category not in RECAPTURE_GATES | REVIEW | DEFERRED:
+            reasons.add(category)
+        for service, reason in upstream_failures(stage, row, source_reasons(stage, row)):
+            services.setdefault(service, set()).add(reason)
+            hosts.setdefault(service_host(service), set()).add(urlsplit(row["url"]).hostname)
+    grouped = {service: issues for service, issues in services.items()
+               if service in reasons or reasons & issues or len(hosts.get(service_host(service), ())) > 1}
+    for issues in grouped.values():
+        reasons.difference_update(issues)
+    reasons.update(grouped)
+    return sorted(reasons)
+
+
+def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int,
+                   receipts: Mapping[str, dict] | None = None) -> str:
     monitors = report.get("monitors", [])
     pages = sum(row.get("total_pages", 0) for row in monitors)
     failed = sum(row.get("error", 0) for row in monitors)
@@ -46,9 +90,14 @@ def report_message(report: Mapping[str, Any], *, started_at: str, exit_code: int
     status_text = "，".join(f"{status} {count}" for status, count in sorted(counts.items())) or "无"
     lines.append(f"事件：处理 {report.get('selected_events', 0)} 个（{status_text}）；"
                  f"到期活动核验 {report.get('expiry_checks_enqueued', 0)}，数据质量复查 {report.get('quality_checks_enqueued', 0)}")
-    pending = [row for row in report.get("sources", []) if row.get("status") == "pending_sql"]
-    lines.append(f"待执行 SQL {len(pending)} 个"
-                 + ("，需经 Supabase MCP 执行" if pending else ""))
+    pending = [row for row in report.get("sources", [])
+               if row.get("sql_paths") or row.get("sql_path") or row.get("status") == "pending_sql"]
+    if receipts is None:
+        files = sum(len(row.get("sql_paths") or [row]) for row in pending)
+        lines.append(f"本轮生成 SQL {files} 份")
+    else:
+        files, applied, rejected, waiting = sql_counts([report], receipts)
+        lines.append(f"本轮生成 SQL {files} 份，执行成功 {applied} 份，拒绝 {rejected} 份，等待回执 {waiting} 份")
     for row in pending[:MAX_LISTED]:
         lines.append(f"  · {row['url']}")
     lines.extend(remediation_lines(report))
@@ -79,19 +128,16 @@ def remediation_lines(report: Mapping[str, Any]) -> list[str]:
     if remediation["site_failures"]:
         lines.append(f"站点无法访问：{len(remediation['site_failures'])} 个来源在计数，"
                      f"最长 {remediation['site_failures'][0]['days']}/{REMOVAL_DAYS} 天")
-    generated = datetime.fromisoformat(report["generated_at"])
-    groups: dict[str, list[tuple[int, datetime]]] = {}
+    groups = {}
     for row in report.get("paused_retries", []):
         if classify(row["last_reason"]) == "pipeline":
-            days = (generated - datetime.fromisoformat(row["first_failed_at"])).days
-            groups.setdefault(row["last_reason"], []).append(
-                (days, datetime.fromisoformat(row["last_failed_at"].replace("Z", "+00:00"))))
+            groups.setdefault((row["retry_stage"], row["last_reason"]), []).append(
+                datetime.fromisoformat(row["last_failed_at"].replace("Z", "+00:00")))
     if groups:
         ordered = sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0]))
-        lines.append("流水线问题（每日自动重试，不移出监控）：" + "，".join(
-            f"{reason} {len(rows)} 个（最长 {max(day for day, _ in rows)} 天，"
-            f"最近失败 {max(failed for _, failed in rows).astimezone(PACIFIC).strftime('%m-%d')}）"
-            for reason, rows in ordered))
+        lines.append("历史暂停记录（按阶段统计）：" + "，".join(
+            f"{stage} {reason} {len(rows)} 条（最近失败 {max(rows).astimezone(PACIFIC).strftime('%m-%d')}）"
+            for (stage, reason), rows in ordered))
     return lines
 
 

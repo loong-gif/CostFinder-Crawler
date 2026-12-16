@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
 
 from utils import db_rejection
@@ -12,6 +13,7 @@ from utils.monitor_pending_sql import REJECTION_KIND, branch_plans, recorded_rej
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
+from utils.monitor_retry_policy import WRITE_CONFLICTS
 from utils.offer_fingerprint import normalize_offer_raw_text
 from utils.pending_sql import REJECTED_DIR_NAME, pending_dir, read_header
 from utils.state_db import add_record
@@ -19,6 +21,11 @@ from utils.state_db import add_record
 DIGEST_PREFIX = "plan sha256 "
 # 连锁分店的文件名以 -b<序号> 结尾，序号从 1 起对应 plan["branches"]
 BRANCH_SUFFIX = re.compile(r"-b(\d+)$")
+
+
+def is_write_conflict(parsed: dict) -> bool:
+    """数据库已确认的唯一键冲突，抽取结构类冲突仍保留一次重抽。"""
+    return parsed["sqlstate"] == "23505" and not db_rejection.is_extraction_rejection(parsed)
 
 
 def offer_reference(branch: dict, location: dict) -> tuple[str, int | None]:
@@ -67,7 +74,14 @@ def rejected_entries(root: Path, event: dict, receipt: dict) -> list[dict]:
             continue
         branches = branch_plans(plan)
         index = int(BRANCH_SUFFIX.search(path.stem).group(1)) - 1 if len(branches) > 1 else 0
-        entries.append(rejection_entry(branches[index], header, parsed))
+        entry = rejection_entry(branches[index], header, parsed)
+        if is_write_conflict(parsed):
+            # 写入冲突保留 SQL 正文拦截。部署或证据更新后，可以重新规划原有 offer。
+            entry.update(write_conflict=True, scope="file", offer_key=None, offer_id=None)
+            if datetime.fromisoformat(entry["deployed_at"]) > datetime.fromisoformat(plan["prepared_at"]):
+                # 旧版生成的 SQL 在本轮才结算，不能把旧版正文归到目前的部署。
+                entry.update(deployed_at=None, prepared_at=plan["prepared_at"])
+        entries.append(entry)
     return entries
 
 
@@ -102,7 +116,13 @@ def settle_event(root: Path, path: Path, event: dict, limits: RetryLimits) -> bo
     if entries and status in ("pending_sql", "retryable"):
         event.update(status="retryable", retry_reason="pending_sql_rejected", db_rejected=True)
         event.pop("receipt")
-        limits.failed("processing", event["url"], entries[0]["guard"] or "pending_sql_rejected")
+        conflict = next((entry for entry in entries if entry.get("write_conflict")), None)
+        reason = (conflict or entries[0])["guard"] or ("rejected_plan_repeated" if conflict else "pending_sql_rejected")
+        if conflict or reason in WRITE_CONFLICTS:
+            plan = read_json(Path(event["plan_path"]))
+            limits.record_write_block(event, reason, failed_at=plan["prepared_at"])
+        else:
+            limits.failed("processing", event["url"], reason)
     elif state == "completed":
         event.pop("db_rejected", None)
         if status == "pending_sql":
@@ -113,7 +133,8 @@ def settle_event(root: Path, path: Path, event: dict, limits: RetryLimits) -> bo
     else:
         if status == "pending_sql" and receipt.get("blocked_branches"):
             event.update(status="retryable", retry_reason="rejected_plan_repeated")
-            limits.failed("processing", event["url"], "rejected_plan_repeated")
+            plan = read_json(Path(event["plan_path"]))
+            limits.record_write_block(event, "rejected_plan_repeated", failed_at=plan["prepared_at"])
         elif status == "pending_sql":
             event.update(status="retryable", retry_reason="pending_sql_missing")
         event.pop("receipt")

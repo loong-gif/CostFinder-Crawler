@@ -16,28 +16,23 @@ from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.offer_purchase_semantics import new_customer_tier_merge_patch
 from utils.monitor_price_plan_campaign import _campaign, _campaign_key, _date
 from utils.monitor_price_plan_common import (
-    ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _service_name_key, _text,
+    ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _text,
 )
 from utils.monitor_price_plan_empty import deactivate_missing, without_offers_verified as page_without_offers
 from utils.monitor_price_plan_expected import collect_expected_offers
 from utils.monitor_offer_reextract import correction_exemptions
 from utils.monitor_price_plan_identity import (
-    _catalog_items, _identity, _nullable_item_match, _offer_match_key,
-    check_protected_rows, identical_offers, match_existing_item, select_existing_promotion,
+    _identity, check_protected_rows, identical_offers, match_offer_items, membership_candidates,
+    direct_offer_matches,
 )
 from utils.monitor_price_plan_promotion import promotion_values
 from utils.offer_stage_spec import BENIGN_REASONS
-from utils.monitor_price_plan_offer import _term_values
 from utils.offer_stage_sql import _activatable
 from utils.monitor_price_plan_variant import _check_variant_reconciliation
 
 
 def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = ()) -> dict:
-    """Build a reviewable plan without mutating any argument or database.
-
-    Source-wide ambiguity, invalid relationships,
-    and touched protected rows block every operation. Bad/image-only offer
-    evidence instead permits validated additive work and inhibits all removal.
+    """来源身份不明或触及受保护记录时阻止写入。证据不完整时禁止下架。
     rejected 是数据库拒过的写入 {scope, offer_key, offer_id}：命中的 offer 与促销内容不再提交。
     """
     plan = {"schema_version": 1, "status": "ready", "source": deepcopy(source),
@@ -47,13 +42,17 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
     if evidence.get("image_policy") is not None:
         plan["image_policy"] = deepcopy(evidence["image_policy"])
         plan["image_retry_reason"] = evidence.get("image_retry_reason")
+        if evidence.get("image_failure"):
+            plan["image_failure"] = deepcopy(evidence["image_failure"])
+            plan["review"].append({**plan["image_failure"], "blocking": False})
+            plan["evidence_summary"]["complete"] = False
     operations = plan["operations"]
     next_ids = {PROMOTIONS: -1, OFFERS: -1, ITEMS: -1}
     rejected_offers = [r for r in rejected if r["scope"] == "offer"]
     rejected_keys = {r["offer_key"] for r in rejected_offers if r["offer_key"]}
     # 负数是旧计划里新建行的局部编号，只有已有行的 ID 能跨计划识别
     rejected_ids = {r["offer_id"] for r in rejected_offers if r["offer_id"] and r["offer_id"] > 0}
-    promotion_rejected = any(r["scope"] == "promotion" for r in rejected)
+    promotion_rejection_guards = {r.get("guard") for r in rejected if r["scope"] == "promotion"}
 
     def emit(table: str, values: dict, existing: dict | None = None, allowed_ids: frozenset = frozenset()) -> int:
         # 数据库拒过的已有 offer 连同它的 item 与条款都不写；allowed_ids 只放行本条已采用改正所改正的那个已有 offer
@@ -118,6 +117,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         raw_offers = evidence.get("offers")
         if not isinstance(raw_offers, list):
             raise _Review("invalid_evidence_offers")
+        if not raw_offers and plan.get("image_failure"):
+            # 图片读取失败时，空的文字结果不能说明页面不可访问或已无优惠。
+            plan["status"] = "review"
+            return plan
         _check_variant_reconciliation(evidence, raw_offers, warning)
         empty_quote = str(evidence.get("no_current_offers_quote") or "").strip()
         explicitly_empty = (not raw_offers and evidence.get("explicitly_empty") is True
@@ -150,7 +153,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                 # 购买语义复核滤掉了全部 offer：单独命名，不与空页面混淆
                 raise _Review("all_offers_failed_purchase_semantics")
             raise _Review("inaccessible_empty_or_unresolved_evidence")
-        if evidence.get("image_policy", {}).get("hold_parent_fields"):
+        if evidence.get("image_policy", {}).get("hold_parent_fields") and not plan.get("image_failure"):
             warning("image_candidates_shadow_or_unresolved")
         existing_items = {o["id"]: [i for i in items if i["offer_id"] == o["id"]] for o in offers}
         expired_campaigns = list(page_expired_matches)
@@ -177,10 +180,16 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         successful_campaigns: set[tuple] = set()
         for master, _, campaign, _, _ in expected:
             promotion_quotes.setdefault(_campaign_key(campaign), []).append(master["offer_raw_text"])
+        direct_matches, reserved = direct_offer_matches(
+            expected, promotions, source_promotion_id, offers, existing_items, services, raw_offers)
         matched: set[int] = set()
         expected_identities: set[tuple] = set()
-        for master, desired_items, campaign, terms, offer_index in expected:
+        expired_parents = set()
+        for entry, (existing_promotion, candidates) in zip(expected, direct_matches, strict=True):
+            master, desired_items, campaign, terms, offer_index = entry
             campaign_key = _campaign_key(campaign)
+            if campaign_key in expired_parents:
+                continue
             expected_identity = (campaign_key, _identity(master, desired_items),
                                  _raw_identity(master["offer_raw_text"]))
             if expected_identity in expected_identities:
@@ -188,38 +197,31 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                 continue
             expected_identities.add(expected_identity)
             if campaign_key not in selected_promotions:
-                existing_promotion = select_existing_promotion(promotions, campaign, source_promotion_id)
                 if existing_promotion is not None and existing_promotion["promotion_id"] in selected_promotions.values():
                     # 一个来源只有一行促销：同页的另一组活动字段并入同一行
                     selected_promotions[campaign_key] = existing_promotion["promotion_id"]
             if campaign_key not in selected_promotions:
-                promo_values = promotion_values(
-                    existing_promotion, campaign, business_id=business_id, url=url,
-                    quotes=promotion_quotes[campaign_key], complete=complete,
-                    hold_parent=bool(evidence.get("image_policy", {}).get("hold_parent_fields")),
-                    database_rejected=promotion_rejected, notes=plan["notes"])
+                try:
+                    promo_values = promotion_values(
+                        existing_promotion, campaign, business_id=business_id, url=url,
+                        quotes=promotion_quotes[campaign_key], complete=complete,
+                        hold_parent=bool(evidence.get("image_policy", {}).get("hold_parent_fields")),
+                        rejection_guards=promotion_rejection_guards, as_of=observed_date, notes=plan["notes"])
+                except _Review as exc:
+                    if str(exc) != "expired_campaign":
+                        raise
+                    expired_parents.add(campaign_key)
+                    plan["notes"].append({"reason": "expired_campaign_not_written", "offer_index": offer_index,
+                                          "promotion_ids": [existing_promotion["promotion_id"]] if existing_promotion else [],
+                                          "blocking": False})
+                    continue
                 selected_promotions[campaign_key] = emit(PROMOTIONS, promo_values, existing_promotion)
             promotion_id = selected_promotions[campaign_key]
-            candidates = [o for o in offers if o["promotion_id"] == promotion_id
-                          and _offer_match_key(o, existing_items[o["id"]]) == _offer_match_key(master, desired_items)]
-            if len(candidates) > 1:
-                # Several bundles of one service can coexist; a unique fixed
-                # count/threshold preserves its ID without using the changed price.
-                quantities = sorted((str(i.get("service_id") or _service_name_key(i.get("item_name"))),
-                                     i.get("delivered_units")) for i in desired_items)
-                narrower = [o for o in candidates if sorted(
-                    (str(i.get("service_id") or _service_name_key(i.get("item_name"))), i.get("delivered_units"))
-                    for i in existing_items[o["id"]]) == quantities
-                    and _term_values(o)["min_quantity"] == terms["min_quantity"]]
-                if len(narrower) == 1:
-                    candidates = narrower
-            if not candidates and not is_blanket_offer_text(master["offer_raw_text"]):
-                candidates = [o for o in offers if o["promotion_id"] == promotion_id
-                              and _nullable_item_match(o, _catalog_items(existing_items[o["id"]], services), master, desired_items)]
-            if len(candidates) > 1 and raw_offers[offer_index].get("purchase_variant"):
-                exact = [o for o in candidates if _raw_identity(o.get("offer_raw_text")) == _raw_identity(master["offer_raw_text"])]
-                if len(exact) == 1:
-                    candidates = exact
+            if not candidates:
+                candidates = membership_candidates(offers, promotion_id, existing_items, master, desired_items, reserved)
+                if candidates is None:
+                    warning("ambiguous_offer_match", offer_index)
+                    continue
             if len(candidates) > 1:
                 duplicates = identical_offers(candidates, existing_items)
                 if not duplicates:
@@ -244,8 +246,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                     master_values = {**existing_offer, **master_values, **tier}
             old_items = existing_items.get(existing_offer["id"], []) if existing_offer else []
             blanket = is_blanket_offer_text(master["offer_raw_text"])
-            final_items = [match_existing_item(old_items, desired, blanket, services)
-                           for desired in desired_items]
+            final_items = match_offer_items(old_items, desired_items, blanket, services)
             resolved_items = [desired for desired, _ in final_items]
             if not blanket and any(item["service_id"] is None for item in resolved_items):
                 plan["notes"].append({"reason": "service_mapping_pending", "offer_index": offer_index,
@@ -271,7 +272,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         successful_promotion_ids = {selected_promotions[key] for key in successful_campaigns}
         operations[:] = [op for op in operations if op["table"] != PROMOTIONS
                          or op["id"] in successful_promotion_ids]
-        if plan["review"]:
+        if plan["review"] or expired_parents:
             complete = False
             plan["evidence_summary"]["complete"] = False
         deactivate_missing(emit, offers, promotions, complete=complete,
@@ -279,7 +280,10 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                            selected=selected_promotions.values(),
                            expired=expired_campaigns if not expected and expired_page_verified else None)
         check_protected_rows(operations, protections, offers, items, existing_items)
-        if plan["review"] and not operations:
+        # 此分店已过期且无法更新父记录。保留图片诊断，同时允许同页其他分店提交。
+        only_expired_and_held = expired_parents and not selected_promotions and all(
+            item["reason"] == "image_candidates_shadow_or_unresolved" for item in plan["review"])
+        if plan["review"] and not operations and not only_expired_and_held:
             plan["status"] = "review"
     except (_Review, WriterError) as exc:
         plan["status"] = "review"

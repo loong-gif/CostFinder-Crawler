@@ -170,12 +170,13 @@ def test_percent_only_discount_is_not_a_starting_price():
     assert _operation(plan, "promo_offer_master", -1)["values"]["price_model"] == "total"
 
 
-def test_unknown_year_does_not_inherit_expired_parent_date():
+def test_unknown_year_keeps_expired_parent_unchanged():
     graph = _graph()
     graph["promotions"][0]["campaign_end_date"] = "2026-09-30"
     plan = build_plan(SOURCE, graph, _evidence(page_title="Specials", observed_date="2026-10-11"), {})
     assert plan["status"] == "ready", plan
-    assert _operation(plan, "clinic_promotions", 3)["values"]["campaign_end_date"] is None
+    assert plan["operations"] == []
+    assert plan["notes"][-1]["reason"] == "expired_campaign_not_written"
 
 
 def test_yearless_page_date_matches_the_model_date_only_in_the_observed_year():
@@ -185,7 +186,8 @@ def test_yearless_page_date_matches_the_model_date_only_in_the_observed_year():
     evidence["date_text"] = "Offers valid through 10/31. Copyright 2026."
     plan = build_plan(SOURCE, graph, evidence, {})
     assert plan["status"] == "ready", plan
-    assert _operation(plan, "clinic_promotions", 3)["values"]["campaign_end_date"] is None
+    assert plan["operations"] == []
+    assert plan["notes"][-1]["reason"] == "expired_campaign_not_written"
     evidence["campaign_end_date"] = "2026-10-31"
     plan = build_plan(SOURCE, graph, evidence, {})
     assert _operation(plan, "clinic_promotions", 3)["values"]["campaign_end_date"] == "2026-10-31"

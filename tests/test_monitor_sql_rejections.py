@@ -14,6 +14,7 @@ from scripts import run_monitor_price_sync as runner
 from scripts import state_retention
 from utils import state_docs
 from utils import state_retention as retention_rules
+from utils.monitor_event_outcome import finish_event
 from utils.monitor_event_selection import select_events
 from utils.monitor_pending_sql import recorded_rejections, render_pending
 from utils.monitor_price_retry import RetryLimits
@@ -184,24 +185,15 @@ def test_expired_evidence_is_replanned_without_a_record(tmp_path):
     assert recorded_rejections(tmp_path, URL) == [] and failures(tmp_path) == 0
 
 
-def test_resubmitting_the_same_body_is_blocked_and_failures_accumulate_to_the_pause(tmp_path, monkeypatch):
-    path = tmp_path / "events/evt1.json"
-    plan_path = tmp_path / "sync/evt1/plan.json"
-    atomic_json(path, {"event_id": "evt1", "status": "pending", "url": URL, "created_at": "1",
-                       "plan_path": str(plan_path)})
-
-    def prepare(*args):
-        plan = ready_plan()
-        atomic_json(plan_path, plan)
-        return plan
-
-    monkeypatch.setattr(runner, "prepare_event", prepare)
-    [row] = runner.process_events(tmp_path, {})["sources"]
-    mark_rejected(Path(row["sql_paths"][0]), EXISTING_OFFER)
-    [row] = runner.process_events(tmp_path, {})["sources"]
-    assert row["category"] == "rejected_plan_repeated" and failures(tmp_path) == 2
-    runner.process_events(tmp_path, {})
-    assert failures(tmp_path) == 3 and RetryLimits(tmp_path).paused("processing", URL)
+def test_resubmitting_the_same_body_is_blocked_until_the_source_can_recover(tmp_path):
+    path, sql = submitted(tmp_path)
+    plan = read_json(Path(read_json(path)["plan_path"]))
+    mark_rejected(sql, EXISTING_OFFER)
+    assert select(tmp_path) == [path]
+    row = finish_event(path, plan, {}, tmp_path, render=render_pending)
+    assert row["category"] == "rejected_plan_repeated"
+    assert select(tmp_path) == []
+    assert failures(tmp_path) == 1 and RetryLimits(tmp_path).write_block(URL)["reason"] == "rejected_plan_repeated"
     assert read_json(path)["retry_reason"] == "rejected_plan_repeated"
     assert all_records(tmp_path, "dispatch_request") == []
 

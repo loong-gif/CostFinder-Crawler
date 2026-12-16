@@ -205,15 +205,4 @@ python scripts/promo_pipeline.py discover-pages --city "Newport Beach" --limit 1
   `link-services` 关联服务后由 `extract-offers` 重新激活。
 - batch-gate 检查 C 把类别内折扣（「all IV services」「all laser services」）关联到名称含该类别词的服务视为正确（`utils/batch_gate_checks.py`）。
 
-## 促销 / 会员抽取代码的结构（重构后）
-
-统一入口 `python scripts/promo_pipeline.py <command> [...]`，只做分发；命令清单、各命令的用途与写库方式以
-`scripts/promo_pipeline.py` 中的 `COMMANDS` 为准，参数和 `--apply` 门槛与各脚本一致。
-
-共享代码在 `utils/`，脚本之间不互相 import：
-
-- `utils/promo_extraction.py`：LLM 抽取、payload 与证据校验、条目合并。
-- `utils/promo_paths.py`：`normalized_host`、`sanitized_output_path`。
-- `utils/decision_model.py`：StartLux 客户端与回答缓存；URL 和页面类型问题由 `utils/page_decisions.py` 定义，其余语义问题见 `docs/decision_model.md` 列出的模块。
-
-`utils/promo_page_discovery.py` 是候选页启发式，通过后仍需价格证据校验和上面的抽取。
+相关代码见[促销和会员抽取模块](promotion_extraction_modules.md)。

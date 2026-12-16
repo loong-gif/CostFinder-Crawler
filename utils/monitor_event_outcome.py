@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Callable
@@ -11,7 +12,7 @@ from utils.dispatch_requests import request_dispatch
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
-from utils.run_stages import event_steps
+from utils.run_stages import UPSTREAM_RESULTS, event_steps
 from utils.state_db import run_context
 
 WORKERS = 2
@@ -50,6 +51,9 @@ def finish_event(path: Path, plan: dict, protections: dict, root: Path, *, rende
             event["db_rejected"] = True
         if plan.get("image_retry_reason"):
             event.update(status="retryable", retry_reason=plan["image_retry_reason"], text_receipt=receipt)
+            review = [item for item in plan.get("review", []) if item["reason"] == plan["image_retry_reason"]]
+            if not review:
+                review = [{"reason": plan["image_retry_reason"], "blocking": False}]
     atomic_json(path, event)
     return {"url": event["url"], **receipt, "status": event["status"], **({"review": review} if review else {})}
 
@@ -80,17 +84,18 @@ def run_one(path: Path, seconds: float | None, *, root: Path, snapshot: dict, pr
     """在线程里处理一个事件。没有截止时间时直接运行；有截止时间时缓存命中的事件在本进程完成，
     需要渲染的事件在独立进程组里运行并受单项上限约束。返回 ("done", 计划, 各步骤耗时)
     或 ("timeout" / "failed", 事件自身上限, 实际上限, 子进程的失败结果)。"""
+    started_at = datetime.now(timezone.utc)
     if snapshot_file is None:
-        return ("done", *event_steps(prepare, path, snapshot, protections, root))
+        return ("done", *event_steps(prepare, path, snapshot, protections, root), started_at)
     plan, steps = event_steps(partial(prepare, cache_only=True), path, snapshot, protections, root)
     if plan is not None:
-        return "done", plan, steps
+        return "done", plan, steps, started_at
     own = budget.event_limit(seconds)
     limit = run_deadline.item_limit(own)
     status, value = isolated_call.call(target, [str(path), str(root), str(snapshot_file)], limit_seconds=limit,
                                        grace_seconds=budget.EVENT_KILL_GRACE_SECONDS, work_dir=root / "tmp")
     if status == "ok":
-        return "done", value["plan"], value["steps"]
+        return "done", value["plan"], value["steps"], started_at
     return status, own, limit, value
 
 
@@ -116,7 +121,10 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
         results.append(stop_event(path, reason, error))
         print(json.dumps({"phase": phase, "reason": reason, "url": url}), flush=True)
 
-    def count_done(path: Path, url: str, plan: dict, steps: dict) -> None:
+    def count_done(path: Path, url: str, plan: dict, steps: dict, started_at: datetime) -> None:
+        calls = steps.pop(UPSTREAM_RESULTS, [])
+        observed = limits.record_call_results(calls, stage="processing", url=url)
+        failed_upstreams = {item["upstream"] for item in calls if item.get("backoff")}
         event_seconds.append({"url": url, **steps})
         # 只有实际渲染、抽取或规划过的事件代表这个页面的处理用时；缓存命中与绑定失败不改变预估
         if steps.keys() & {"render", "extract", "plan"}:
@@ -124,13 +132,26 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
         settle(path, plan)
         # 按生成 SQL 之后的结果计数：写入阶段被拦下的事件同样累计到暂停
         row = results[-1]
+        review = plan.get("review") or []
+        prepared_at = plan.get("prepared_at")
+        details = list(review) if prepared_at and datetime.fromisoformat(prepared_at) >= started_at else []
+        if details and plan.get("image_failure"):
+            details.append(plan["image_failure"])
         if row["status"] == "retryable":
-            reason = ((plan.get("review") or [{}])[-1].get("reason") if plan["status"] != "ready"
-                      else row.get("category") or plan.get("image_retry_reason"))
-            limits.failed("processing", url, reason)
-        elif not read_json(path).get("db_rejected"):
-            # 数据库拒绝过的事件要等 SQL 执行成功才清零
-            limits.succeeded("processing", url)
+            primary = ((review or [{}])[-1] if plan["status"] != "ready" else
+                       next((item for item in row.get("review", []) if item.get("service")), {}))
+            reason = (primary.get("reason") if plan["status"] != "ready" else
+                      row.get("category") or plan.get("image_retry_reason"))
+            if reason == "retry_upstream_deferred":
+                return
+            limits.failed("processing", url, reason, service=primary.get("service") if details else None,
+                          step=primary.get("step") if details else None, details=details,
+                          observed=observed, failed_upstreams=failed_upstreams)
+        else:
+            limits.record_failure_details("processing", details, observed=observed, at=datetime.now(timezone.utc))
+            if not read_json(path).get("db_rejected"):
+                # 数据库拒绝过的事件要等 SQL 执行成功才清零
+                limits.succeeded("processing", url)
         if plan.get("rejection_repeated"):
             # 同一页面内容上同一内容拒绝：终结，离开暂停清单
             final_rejections.append({"url": url, "reasons": sorted({item["reason"] for item in plan["review"]})})
@@ -162,15 +183,16 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
     def start(path: Path, executor: ThreadPoolExecutor, running: dict) -> None:
         event = read_json(path)
         canonical = normalize_source_url(event["url"])
-        if limits.paused("processing", event["url"]) and canonical not in probes:
-            # 暂停小时重试：这次没有抓到新正文，事件保持待重试
-            event.update(status="retryable")
-            atomic_json(path, event)
-            settle(path, {"status": "retryable", "review": [], "hourly_retry_paused": True})
-            return
+        at = datetime.now(timezone.utc)
+        upstreams = limits.upstreams("processing", event["url"])
+        if upstreams:
+            outages = limits.upstream_retries()
+            if any(at < datetime.fromisoformat(retry_at) for upstream in upstreams
+                   if (retry_at := outages.get(upstream, {}).get("retry_at"))):
+                stop(path, "retry_upstream_deferred", "event_skipped")
+                return
         if limits.paused("processing", event["url"]):
-            # A weekly success permits a fresh evidence probe, never a
-            # timestamp-only refresh of the old failed extraction.
+            # 选择阶段已确认有新证据，处理时重新绑定，避免沿用旧计划。
             event.update(status="retryable", retry_reason="fresh_scrape_required",
                          fresh_evidence_after=limits.get("processing", event["url"])["last_failed_at"])
             atomic_json(path, event)

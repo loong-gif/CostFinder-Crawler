@@ -1,7 +1,8 @@
 # 监控主机的历史文件保留
 
 `promo_pipeline.py state-retention --base /home/loong/costfinder_monitor` 列出可删除的路径与字节数；加 `--apply`
-在持有 `.monitor.lock` 与 `state/scheduled_discovery/.lock` 时删除，删除清单存为 `costfinder.db` 的 `state_retention`
+在持有 `.monitor.lock` 与 `state/scheduled_discovery/.lock` 时删除（等待 discovery 锁的做法见
+[`monitor_run_records.md`](monitor_run_records.md)「运行上限」），删除清单存为 `costfinder.db` 的 `state_retention`
 记录。每日数据质量任务在 `quality` 之后运行一次（`utils/monitor_launchers.data_quality_launcher`）。规则在
 `utils/state_retention.py`，测试在 `tests/test_state_retention.py`。
 

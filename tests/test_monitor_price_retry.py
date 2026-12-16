@@ -8,6 +8,8 @@ import pytest
 from monitor_health_support import monitor_services  # noqa: F401
 from scripts import run_monitor_price_sync as runner
 from scripts.firecrawl_self_hosted_monitor import run_monitor
+from utils.monitor_capture_record import enqueue
+from utils.monitor_changes import CHANGED
 from utils.monitor_event_queue import retry_failed_scrape_urls
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, read_json
@@ -97,18 +99,20 @@ def test_render_failure_limit_survives_new_events_and_weekly_fresh_success_reset
         assert len(calls) == count
     assert RetryLimits(tmp_path).paused("processing", URL)
     assert read_json(path)["status"] == "retryable"
-    # A new event / URL variant must not silently reopen a paused source hourly.
-    newer = setup_event(tmp_path, "2", "http://www.a.test/specials/")
+    # 新事件引用失败前的证据，地址写法变化也不能解除暂停。
+    newer = tmp_path / "events/2.json"
+    enqueue(tmp_path, {"url": "http://www.a.test/specials/"}, CHANGED, "2", "1",
+            Path(read_json(path)["artifact_path"]))
     runner.process_events(tmp_path, SNAPSHOT)
     runner.process_events(tmp_path, SNAPSHOT, retryable_only=True)
-    assert len(calls) == 3 and read_json(newer)["status"] == "retryable"
+    assert len(calls) == 3 and read_json(newer)["status"] == "pending"
     fresh = tmp_path / "evidence/fresh.json"
     atomic_json(fresh, {"url": URL, "captured_at": datetime.now(timezone.utc).isoformat(), "markdown": "fresh $12"})
     monkeypatch.setattr(runner, "render_page", lambda url, *a, **k: calls.append("browser") or {"accessible": True, "final_url": url})
     seen = []
     monkeypatch.setattr(runner, "extract_evidence", lambda artifact, *a: seen.append(artifact["markdown"]) or {})
     monkeypatch.setattr(runner, "build_plan", lambda *a, **k: dict(READY_PLAN))
-    runner.process_events(tmp_path, SNAPSHOT, retry_probe_urls={URL})
+    runner.process_events(tmp_path, SNAPSHOT, retryable_only=True)
     assert len(calls) == 4 and seen == ["fresh $12"]
     assert not RetryLimits(tmp_path).paused("processing", URL)
     assert read_json(newer)["artifact_path"] == str(fresh)
@@ -132,7 +136,7 @@ def test_failed_weekly_capture_does_not_reopen_processing_pause(tmp_path, monkey
     monkeypatch.setattr(runner, "render_page", lambda *a, **k: pytest.fail("No successful weekly capture"))
     monkeypatch.setattr("utils.monitor_rendered_browser.render_page", capture_browser_unavailable)
     monkeypatch.setattr(runner, "database_snapshot", lambda: SNAPSHOT)
-    monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--config", str(config)])
+    monkeypatch.setattr("sys.argv", ["sync", "--state-dir", str(tmp_path), "--config", str(config), "--all-pages"])
     assert runner.main() == 2
     assert RetryLimits(tmp_path).get("processing", URL)["consecutive_failures"] == 3
 

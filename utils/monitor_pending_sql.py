@@ -55,7 +55,8 @@ def render_pending(plan, protections, state_dir: Path) -> dict:
     try:
         rendered = [render_with_digest(branch, protections) for branch in branches]
     except WriterError as exc:
-        return {"status": "review", "category": str(exc), "location": failure_item(exc)["location"]}
+        return {"status": "review", "category": str(exc), "location": failure_item(exc)["location"],
+                **({"blocked_version": deployed_at()} if str(exc) == "duplicate_operation" else {})}
     # GATE-REASON: 数据库拒绝过的事件在页面与现有行都没变时重新规划出相同的 SQL 正文并每小时重交（同一事件相同正文
     # 提交过 20 次）；覆盖整个计划的 plan sha256 含 prepared_at，每次都不同，认不出重复。
     refused = {entry["sql_sha256"] for entry in recorded_rejections(state_dir, plan["source"]["url"])}

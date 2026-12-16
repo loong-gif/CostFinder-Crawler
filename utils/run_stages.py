@@ -6,7 +6,10 @@ import threading
 import time
 from typing import Any, Callable
 
+from utils.monitor_upstream_results import collect_results
+
 _current = threading.local()
+UPSTREAM_RESULTS = "upstream_results"
 
 
 class Stages:
@@ -34,14 +37,17 @@ def timed(step: str, function: Callable, *args: Any, **kwargs: Any) -> Any:
             steps[step] = round(steps.get(step, 0) + time.monotonic() - started, 1)
 
 
-def event_steps(function: Callable, *args: Any) -> tuple[Any, dict[str, float]]:
-    """在当前线程运行一个事件的处理，返回 (结果, 各步骤耗时，total 为整个事件)。"""
+def event_steps(function: Callable, *args: Any) -> tuple[Any, dict[str, float | list[dict]]]:
+    """返回事件结果、各步骤耗时及真实模型调用结果，沿用子进程的 JSON 返回值。"""
     _current.steps = {}
     started = time.monotonic()
     try:
-        result = function(*args)
+        with collect_results() as upstream_results:
+            result = function(*args)
         steps = _current.steps
     finally:
         _current.steps = None
     steps["total"] = round(time.monotonic() - started, 1)
+    if upstream_results:
+        steps[UPSTREAM_RESULTS] = upstream_results
     return result, steps

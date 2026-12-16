@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from utils.monitor_price_store import read_json
 from utils.pipeline_db import EVIDENCE_MAX_AGE
 from utils.monitor_rendered_browser import BREAKPOINT_NAMES
+from utils.monitor_rendered_checks import confirmed_not_found
 from utils.monitor_image_evidence import compare_reads, critical_fields, source_tokens
 from utils.monitor_visibility_evidence import coverage_complete
 
@@ -153,7 +154,18 @@ def _legacy_block(evidence, browser):
     return None
 
 
+def _confirmed_removal(plan):
+    return (plan.get("evidence_summary", {}).get("confirmed_http_and_visible_404") is True
+            and plan.get("status") == "ready"
+            and all(op["table"] in {"clinic_promotions", "promo_offer_master"} and op["action"] == "update"
+                    and set(op["values"]) == {"is_active"} and op["values"]["is_active"] is False
+                    for op in plan["operations"]))
+
+
 def _coverage_block(plan, browser):
+    # 404 页面没有可访问的正文，只有确认下架的停用操作可使用完整滚动截图作为证据。
+    if _confirmed_removal(plan) and confirmed_not_found(browser):
+        return None
     return "breakpoint_coverage_incomplete" if _requires_complete(plan) and not coverage_complete(browser) else None
 
 

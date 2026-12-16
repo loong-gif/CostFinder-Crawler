@@ -11,6 +11,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from utils.llm_quota_fallback import LLMQuotaExceeded
+from utils.monitor_upstream_results import observe_call
 
 # 生成请求的超时（秒）：正常的页面抽取在 6 秒内返回，超过 90 秒按失败处理
 LLM_TIMEOUT_S = 90
@@ -157,6 +158,10 @@ class OpenAICompatibleClient:
             body["response_format"] = {"type": "json_object"}
         if not _is_reasoning_model(self.model):
             body["temperature"] = 0
+        with observe_call(self.api_url, "text"):
+            return self._request(body)
+
+    def _request(self, body: dict) -> dict:
         response = self.session.post(
             self.api_url,
             headers={
@@ -167,11 +172,8 @@ class OpenAICompatibleClient:
             timeout=self.timeout,
         )
         if response.status_code == 429:
-            raise RuntimeError(
-                "LLM HTTP 429: "
-                f"{response.text[:500]} "
-                f"Retry-After: {response.headers.get('Retry-After', '')}"
-            )
+            raise RuntimeError(f"LLM HTTP 429: {response.text[:500]} "
+                               f"Retry-After: {response.headers.get('Retry-After', '')}") from requests.HTTPError(response=response)
         response.raise_for_status()
         payload = response.json()
         choices = payload.get("choices", [])
@@ -212,32 +214,24 @@ class GeminiNativeClient:
 
         model_path = self.model if self.model.startswith("models/") else f"models/{self.model}"
         url = f"{self.base_url}/{model_path}:generateContent"
-        response = self.session.post(
-            url,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": self.api_key,
-            },
-            json=body,
-            timeout=self.timeout,
-        )
-        if response.status_code in (402, 429):
-            # 429：额度/限流重试用尽；402：预付费耗尽/Payment Required。二者都交给 QuotaFallbackClient 改走 CPA。
-            raise LLMQuotaExceeded(
-                f"Gemini HTTP {response.status_code}: "
-                f"{response.text[:500]} "
-                f"Retry-After: {response.headers.get('Retry-After', '')}"
-            )
-        response.raise_for_status()
-        payload = response.json()
-        candidates = payload.get("candidates") or []
-        if not candidates:
-            raise RuntimeError("Gemini response missing candidates")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and not part.get("thought"))
-        if not text.strip():
-            raise RuntimeError("Gemini response missing text")
-        return _json_answer(text, candidates[0].get("finishReason"))
+        with observe_call(url, "text"):
+            response = self.session.post(url, headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
+                                         json=body, timeout=self.timeout)
+            if response.status_code in (402, 429):
+                # 额度或预付费耗尽交给 QuotaFallbackClient，保留原 HTTP 异常中的服务地址。
+                # 保留 1000 字符：Gemini 的 429 正文在约 470 字符处才写明是每日上限
+                raise LLMQuotaExceeded(f"Gemini HTTP {response.status_code}: {response.text[:1000]} "
+                                       f"Retry-After: {response.headers.get('Retry-After', '')}") from requests.HTTPError(response=response)
+            response.raise_for_status()
+            payload = response.json()
+            candidates = payload.get("candidates") or []
+            if not candidates:
+                raise RuntimeError("Gemini response missing candidates")
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and not part.get("thought"))
+            if not text.strip():
+                raise RuntimeError("Gemini response missing text")
+            return _json_answer(text, candidates[0].get("finishReason"))
 
     def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str,
                                         json_schema=None, system_instruction=""):
@@ -262,18 +256,19 @@ class GeminiNativeClient:
         if system_instruction.strip():
             body["systemInstruction"] = {"parts": [{"text": system_instruction.strip()}]}
         model_path = self.model if self.model.startswith("models/") else f"models/{self.model}"
-        response = self.session.post(f"{self.base_url}/{model_path}:generateContent",
-                    headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
-                    json=body, timeout=min(self.timeout, timeout) if timeout is not None else self.timeout)
-        response.raise_for_status()
-        raw = response.json()
-        candidates = raw.get("candidates") or []
-        if not candidates:
-            raise RuntimeError("gemini_missing_candidates")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and not p.get("thought"))
-        if not value.strip():
-            raise RuntimeError("gemini_missing_text")
-        parsed = _json_answer(value, candidates[0].get("finishReason"))
-        return (parsed, {"model": self.model, "model_version": raw.get("modelVersion"),
-                         "usage": raw.get("usageMetadata"), "raw_response": raw}) if return_metadata else parsed
+        url = f"{self.base_url}/{model_path}:generateContent"
+        with observe_call(url, "image"):
+            response = self.session.post(url, headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
+                                         json=body, timeout=min(self.timeout, timeout) if timeout is not None else self.timeout)
+            response.raise_for_status()
+            raw = response.json()
+            candidates = raw.get("candidates") or []
+            if not candidates:
+                raise RuntimeError("gemini_missing_candidates")
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and not p.get("thought"))
+            if not value.strip():
+                raise RuntimeError("gemini_missing_text")
+            parsed = _json_answer(value, candidates[0].get("finishReason"))
+            return (parsed, {"model": self.model, "model_version": raw.get("modelVersion"),
+                             "usage": raw.get("usageMetadata"), "raw_response": raw}) if return_metadata else parsed
