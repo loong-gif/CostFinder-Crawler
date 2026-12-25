@@ -17,7 +17,7 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/llm_quota_fallback.py", "utils/scheduled_discovery.py", "utils/scheduled_discovery_registration.py",
     "utils/topic_search_run.py", "utils/gmaps_scraper_client.py", "scripts/scheduled_discovery.py",
     "scripts/topic_search.py", "scripts/promo_pipeline.py", "utils/monitor_host.py",
-    "utils/paddle_ocr_markdown.py", "utils/render_review.py", "utils/gmaps_scraper_host.py",
+    "utils/paddle_ocr_markdown.py", "utils/render_review.py", "utils/render_pages.py", "utils/gmaps_scraper_host.py",
     "utils/topic_search.py", "utils/discovery_logic.py", "config/discovery_filters.py",
     "utils/service_recognition.py", "utils/service_linking.py", "scripts/render_review_deep.js",
     "utils/offer_stage_reconcile.py", "utils/monitor_pending_sql.py", "scripts/discover_new_promo_pages.py",

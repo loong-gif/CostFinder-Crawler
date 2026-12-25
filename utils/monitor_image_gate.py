@@ -8,6 +8,7 @@ from utils.monitor_rendered_browser import BREAKPOINT_NAMES
 from utils.monitor_rendered_checks import confirmed_not_found
 from utils.monitor_image_evidence import compare_reads, critical_fields, source_tokens
 from utils.monitor_visibility_evidence import coverage_complete
+from utils.monitor_price_plan_variant import variant_failures
 
 
 def capture_is_current(browser):
@@ -133,6 +134,8 @@ def _image_policy_block(plan, policy, evidence, browser, journal_dir):
         return "image_dual_read_required"
     reads = proof.get("reads", {})
     compared = compare_reads(reads.get("a", {}), reads.get("b", {}))
+    if not compared["complete"]:
+        return "image_dual_read_required"
     block = _proof_capture_block(proof, browser) or _parent_facts_block(plan, policy, evidence, browser)
     if block:
         return block
@@ -166,6 +169,8 @@ def _coverage_block(plan, browser):
     # 404 页面没有可访问的正文，只有确认下架的停用操作可使用完整滚动截图作为证据。
     if _confirmed_removal(plan) and confirmed_not_found(browser):
         return None
+    if _requires_complete(plan) and (issues := variant_failures(browser)):
+        return issues[0]
     return "breakpoint_coverage_incomplete" if _requires_complete(plan) and not coverage_complete(browser) else None
 
 

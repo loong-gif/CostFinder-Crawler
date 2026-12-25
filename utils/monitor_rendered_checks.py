@@ -29,8 +29,15 @@ def images_to_review(frames: list[dict]) -> list[dict]:
     return unclassified + [image for image, kind in zip(images, kinds) if kind != SITE_GRAPHIC]
 
 
-def resources_complete(frames: list[dict], review_images: list[dict], *, has_text_promotion: bool = False) -> bool:
-    return (all(frame.get("ready") for frame in frames)
+def resources_complete(frames: list[dict], review_images: list[dict], *, has_text_promotion: bool = False,
+                       captured_height: int = 0) -> bool:
+    # 页面可能因第三方脚本一直未触发 load。仅在滚动稳定且截图覆盖全页、资源均已加载时接受。
+    return (bool(frames) and all(frame.get("ready") or (
+                frame.get("ready") is False and 0 < frame.get("height", 0) <= captured_height
+                and not frame.get("unreviewed_regions")
+                and all(i.get("loaded") is True for i in frame.get("images", []))
+                and all(bg.get("decoded") and not bg.get("network_failed") for bg in frame.get("backgrounds", []))
+            ) for frame in frames)
             and all(image.get("loaded") is True for image in review_images)
             and (has_text_promotion or not any(frame.get("unreviewed_regions") for frame in frames)))
 

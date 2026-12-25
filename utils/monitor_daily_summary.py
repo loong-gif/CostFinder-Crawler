@@ -15,7 +15,7 @@ from utils.monitor_upstream_results import GEMINI_DECISION_URL, STARTLUX_URL
 BEIJING = ZoneInfo("Asia/Shanghai")
 STAGES = {"scrape": "抓取", "processing": "处理"}
 RUN_NAMES = {"full_monitor": "每周监控", "failure_retry": "失败重试",
-             "event_processing": "事件处理", "data_quality": "数据质量审计"}
+             "event_processing": "事件处理", "data_quality": "数据质量审计", "state_retention": "历史清理"}
 PROTECTIONS = RECAPTURE_GATES | REVIEW | CONTENT_REJECTIONS | NO_ATTEMPT | {
     "fresh_scrape_required", "inaccessible_empty_or_unresolved_evidence", "image_candidates_shadow_or_unresolved",
     "image_capture_incomplete", "image_tiles_missing", "rejected_plan_repeated",

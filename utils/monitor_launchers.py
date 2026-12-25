@@ -29,7 +29,7 @@ def monitor_launcher(run_type: str, extra_args: str, *, yield_to_running: bool =
 
 
 def data_quality_launcher() -> bytes:
-    """Daily deactivate-expired, quality, then state-retention; the host has no Supabase CLI, so quality runs its
+    """Daily deactivate-expired and quality; the host has no Supabase CLI, so quality runs its
     read.sql through the Supabase Management API read-only endpoint.
 
     Triggered hourly in server (Pacific) time; only the 09:00 Shanghai hour runs, so DST cannot shift it.
@@ -40,8 +40,13 @@ def data_quality_launcher() -> bytes:
                 "data_quality",
                 "sh -c '\"$PY\" \"$BASE/scripts/promo_pipeline.py\" deactivate-expired "
                 "--out-dir \"$BASE/state/pending_sql\" && \"$PY\" \"$BASE/scripts/promo_pipeline.py\" quality "
-                "--state-dir \"$BASE/state\" --management-api --recheck && \"$PY\" \"$BASE/scripts/promo_pipeline.py\" "
-                "state-retention --base \"$BASE\" --apply'", notify=True)).encode()
+                "--state-dir \"$BASE/state\" --management-api --recheck'", notify=True)).encode()
+
+
+def state_retention_launcher() -> bytes:
+    return (_HEADER + 'mkdir -p "$BASE/state"\n' + run_task(
+        "state_retention", '"$PY" "$BASE/scripts/promo_pipeline.py" state-retention --base "$BASE" --apply --scheduled',
+        notify=True)).encode()
 
 
 def discovery_launcher() -> bytes:

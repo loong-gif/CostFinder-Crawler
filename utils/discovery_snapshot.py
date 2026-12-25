@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,8 @@ DISCOVERY_TABLES = {
 
 
 def read_discovery_snapshot(batch: Path) -> dict[str, list[dict[str, Any]]]:
-    return load_snapshot(fresh_snapshot(snapshot_dir(batch), DISCOVERY_TABLES), DISCOVERY_TABLES)
+    snapshot = os.environ.get("COSTFINDER_DISCOVERY_SNAPSHOT")
+    return load_snapshot(Path(snapshot) if snapshot else fresh_snapshot(snapshot_dir(batch), DISCOVERY_TABLES), DISCOVERY_TABLES)
 
 
 def business_rows(snapshot: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:

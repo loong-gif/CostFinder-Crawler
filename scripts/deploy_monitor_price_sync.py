@@ -17,14 +17,14 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from utils.deploy_credentials import host_env, sync_cpa_key  # noqa: E402
+from utils.deploy_credentials import KEEP_HOST_ENV_SCRIPT, host_env, sync_cpa_key  # noqa: E402
 from utils.deploy_discovery import (DISCOVERY_COMPONENTS, DISCOVERY_IMPORT_CHECK,  # noqa: E402
                                     deploy_discovery_components)
 from utils.monitor_host import BASE, remote_python  # noqa: E402
 from utils.monitor_host_tasks import ensure_host_tasks, restart_qa_dashboard  # noqa: E402
 from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, discovery_launcher,  # noqa: E402
                                      monitor_launcher, ocr_service_launcher, qa_dashboard_launcher,
-                                     services_launcher)
+                                     services_launcher, state_retention_launcher)
 
 
 def require_deployable_commit(root: Path) -> str:
@@ -70,7 +70,7 @@ def code_files() -> list[Path]:
     return files + [ROOT / relative for relative in (
         "scripts/qa_dashboard.py",
         "scripts/firecrawl_self_hosted_monitor.py","scripts/run_monitor_price_sync.py",
-        "scripts/notify_monitor_run.py","scripts/run_task.py","scripts/state_retention.py",
+        "scripts/notify_monitor_run.py","scripts/report_webhook.py","scripts/run_task.py","scripts/state_retention.py",
         "scripts/state_docs_import.py",
         "scripts/run_data_quality_audit.py",
         "scripts/crawl_scheduler.py","scripts/read_snapshot.py",
@@ -102,6 +102,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
     payload["run_monitor_validation.sh"] = monitor_launcher("full_monitor", "")
     payload["run_monitor_retry.sh"] = monitor_launcher("failure_retry", " --retry-transient-only", yield_to_running=True)
     payload["run_data_quality_daily.sh"] = data_quality_launcher()
+    payload["run_state_retention.sh"] = state_retention_launcher()
     payload["run_ocr_service.sh"] = ocr_service_launcher()
     payload["run_qa_dashboard.sh"] = qa_dashboard_launcher()
     stream = io.BytesIO()
@@ -120,10 +121,15 @@ fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 discovery=state/"scheduled_discovery"; discovery.mkdir(exist_ok=True)
 discovery_lock=open(discovery/".lock","a+")
 fcntl.flock(discovery_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+archive=tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode="r:gz")
+contents={member.name:archive.extractfile(member).read() for member in archive.getmembers() if member.isfile()}
+# 改动任何文件之前先合并 .env：合并失败时主机保持原样
+if ".env" in contents and (base/".env").exists():
+    contents[".env"]=subprocess.run([str(base/".venv/bin/python"),"-c",KEEP_HOST_ENV,str(base/".env")],
+                                    input=contents[".env"],stdout=subprocess.PIPE,check=True).stdout
 backup=base/"price_sync_backups"/datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
 backup.mkdir(parents=True,exist_ok=True)
 (backup/".full_deploy").touch()
-archive=tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode="r:gz")
 absent=[member.name for member in archive.getmembers() if not (base/member.name).exists()]
 count=0
 for member in archive.getmembers():
@@ -133,7 +139,7 @@ for member in archive.getmembers():
     if target.exists():
         prior=backup/relative; prior.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(target,prior)
     target.parent.mkdir(parents=True,exist_ok=True)
-    target.write_bytes(archive.extractfile(member).read()); target.chmod(member.mode); count+=1
+    target.write_bytes(contents[member.name]); target.chmod(member.mode); count+=1
 deployed=set(json.loads((base/MANIFEST).read_text()))
 removed=[]
 for folder in MIRRORED_DIRS:
@@ -147,6 +153,7 @@ for folder in MIRRORED_DIRS:
 (base/"run_monitor_validation.sh").chmod(0o755)
 (base/"run_monitor_retry.sh").chmod(0o755)
 (base/"run_data_quality_daily.sh").chmod(0o755)
+(base/"run_state_retention.sh").chmod(0o755)
 (base/"run_crawl_due.sh").chmod(0o755)
 (base/"run_scheduled_discovery.sh").chmod(0o755)
 (base/"run_ocr_service.sh").chmod(0o755)
@@ -166,7 +173,8 @@ for name,arguments in (("import check",["-c",IMPORT_CHECK]),("model check",["-m"
 (base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
 print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
 '''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
-        "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE))
+        "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE)).replace(
+        "KEEP_HOST_ENV", repr(KEEP_HOST_ENV_SCRIPT))
     # 导入检查在主机忙时要一两分钟，模型检查最多再要几分钟
     print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host,timeout=900))
 

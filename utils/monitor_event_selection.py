@@ -6,6 +6,7 @@ from pathlib import Path
 from utils import state_docs
 from utils.monitor_changes import CHANGED, UNREACHABLE, load as load_changes
 from utils.monitor_event_queue import PAUSED_RETRY_LIMIT, interleave, newest_evidence
+from utils.monitor_fallback_routes import blocking_backoff
 from utils.monitor_price_retry import EPOCH, RetryLimits
 from utils.monitor_price_store import atomic_json, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
@@ -103,13 +104,12 @@ def select_events(root: Path, limits: RetryLimits, *, retryable_only: bool,
                 atomic_json(path, event)
         if retry_due is not None and retryable_only:
             retry_due.add(event["url"])
-        retry_at = {name: datetime.fromisoformat(outages[name]["retry_at"]) for name in upstreams
-                    if outages.get(name, {}).get("retry_at")}
+        retry_at = {name for name in upstreams if outages.get(name, {}).get("retry_at")}
         if retry_at or (retryable_only and (paused or upstreams or block)):
-            if unavailable & (upstreams | {"egress-proxy"}) or any(at < when for when in retry_at.values()):
+            if unavailable & (upstreams | {"egress-proxy"}) or blocking_backoff(retry_at, outages, at):
                 continue
             attempted = datetime.fromisoformat(row["last_failed_at"]) if row else EPOCH
-            recovery.append((attempted, path, set(retry_at)))
+            recovery.append((attempted, path, retry_at))
         else:
             ordinary.append(path)
     batch, used = [], set()

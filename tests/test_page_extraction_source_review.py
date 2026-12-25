@@ -124,13 +124,33 @@ def test_cached_alchemy43_rf_cards_with_different_content_are_not_merged():
     assert _pair_with_source_cards(fixture["blocks"], fixture["promotion_quotes"]) is None
 
 
+def test_newskin_pricing_keeps_confirmed_cards_with_unmatched_cards():
+    from utils.page_extraction_source_review import _pair_with_source_cards
+
+    # 复核表第 972 行，保留原始价格与标点。
+    quotes = [{"title": "Dysport $4.50 per unit -", "lines": []},
+              {"title": "Microneedling Special (package 3 Sessions) $795", "lines": []}]
+    blocks = [["Melasma Treatment (3 Microneedling with Tranexamic)",
+               "3 microneedling treatments with Tranexamic: $795"],
+              ["Dysport special", "Dysport: $4.50 per unit"]]
+    assert _pair_with_source_cards(blocks, quotes) == ([1], {0})
+    assert _pair_with_source_cards(blocks[::-1], quotes) == ([0], {0})
+
+
+def test_toxwell_explicit_us_dollars_match_currency_symbol():
+    from utils.page_extraction_source_review import _card_facts
+
+    assert _card_facts(["699 US dollars"]) == frozenset({"$699"})
+
+
 def test_one_review_card_split_into_several_extracted_cards_is_confirmed_card_by_card():
     from utils.page_extraction_source_review import _pair_with_source_cards
 
     quotes = [{"title": "Botox & Dysport", "lines": ["Botox Per Unit $12.50 ~$14~", "Botox 50 Units $490 ~$630~"]}]
     blocks = [["Botox & Dysport", "Botox Per Unit $12.50 ~$14~"], ["Botox & Dysport", "Botox 50 Units $490 ~$630~"]]
     assert _pair_with_source_cards(blocks, quotes) == ([0, 1], {0})
-    # 价格不在复核卡片里：标题对上而价格证据不一致，整页进入复核
+    # 价格不在复核卡片里，只拒绝这一张
+    assert _pair_with_source_cards([blocks[0], ["Botox & Dysport", "Botox Per Unit $11"], blocks[1]], quotes) == ([0, 2], {0})
     assert _pair_with_source_cards([["Botox & Dysport", "Botox Per Unit $11"]], quotes) is None
 
 

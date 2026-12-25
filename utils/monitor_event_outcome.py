@@ -9,6 +9,7 @@ from typing import Callable
 
 from utils import isolated_call, monitor_event_budget as budget, monitor_review_policy, run_deadline
 from utils.dispatch_requests import request_dispatch
+from utils.monitor_fallback_routes import blocking_backoff
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
@@ -185,12 +186,9 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
         canonical = normalize_source_url(event["url"])
         at = datetime.now(timezone.utc)
         upstreams = limits.upstreams("processing", event["url"])
-        if upstreams:
-            outages = limits.upstream_retries()
-            if any(at < datetime.fromisoformat(retry_at) for upstream in upstreams
-                   if (retry_at := outages.get(upstream, {}).get("retry_at"))):
-                stop(path, "retry_upstream_deferred", "event_skipped")
-                return
+        if upstreams and blocking_backoff(upstreams, limits.upstream_retries(), at):
+            stop(path, "retry_upstream_deferred", "event_skipped")
+            return
         if limits.paused("processing", event["url"]):
             # 选择阶段已确认有新证据，处理时重新绑定，避免沿用旧计划。
             event.update(status="retryable", retry_reason="fresh_scrape_required",

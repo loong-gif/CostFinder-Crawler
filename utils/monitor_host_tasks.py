@@ -38,6 +38,7 @@ DISCOVERY_TASK = "CostFinderScheduledDiscovery"
 MONITOR_TASK = "CostFinderFirecrawlMonitor"
 MONITOR_RETRY_TASK = "CostFinderFirecrawlMonitorRetry"
 DATA_QUALITY_TASK = "CostFinderDataQualityDaily"
+STATE_RETENTION_TASK = "CostFinderStateRetention"
 CRAWL_DUE_TASK = "CostFinderCrawlDue"
 # 一次性任务，运行上限分别为 7 和 12 小时，超过 2 小时的规则；由 remove_retired_tasks 手动执行一次删除
 RETIRED_TASKS = ("CostFinderBacklogRetry", "CostFinderGroup3Reprocess")
@@ -245,6 +246,12 @@ def ensure_data_quality_task(host: str) -> str:
     return _ensure_wsl_task(host, DATA_QUALITY_TASK, "run_data_quality_daily.sh", _hourly_trigger("00:05"), "data_quality", False)
 
 
+def ensure_state_retention_task(host: str) -> str:
+    """历史清理每小时 20 分触发，由清理命令判断当天是否已完成。"""
+    return _ensure_wsl_task(host, STATE_RETENTION_TASK, "run_state_retention.sh",
+                            _hourly_trigger("00:20"), "state_retention", False)
+
+
 def ensure_crawl_due_task(host: str) -> str:
     """到期抓取：每天 03:30。"""
     return _ensure_wsl_task(host, CRAWL_DUE_TASK, "run_crawl_due.sh",
@@ -270,5 +277,6 @@ def ensure_host_tasks(host: str) -> dict[str, str]:
              "services_task": ensure_services_task, "ocr_task": ensure_ocr_task, "port_watch_task": ensure_port_watch_task,
              "ego_proxy_policy": ensure_ego_proxy_policy, "monitor_task": ensure_monitor_task,
              "monitor_retry_task": ensure_monitor_retry_task, "data_quality_task": ensure_data_quality_task,
+             "state_retention_task": ensure_state_retention_task,
              "crawl_due_task": ensure_crawl_due_task, "qa_dashboard_task": ensure_qa_dashboard_task}
     return {name: step(host).strip().splitlines()[-1] for name, step in steps.items()}

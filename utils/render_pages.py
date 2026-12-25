@@ -74,7 +74,9 @@ def review_batch(batch: Path, *, shards: int = 4, run: ShardRunner = run_shard) 
     payload = json.loads(decisions_path(batch).read_text())
     items = build_deep_items(payload["decisions"])
     work = render_dir(batch)
-    records = render_pages(items, work, name=Path(batch).name, shards=shards, run=run)
+    # 定时批次的子目录都叫 pages，使用批次名避免并行渲染共用 Ego 任务空间。
+    name = batch.parent.name if batch.name == "pages" else batch.name
+    records = render_pages(items, work, name=name, shards=shards, run=run)
     verdicts, needs_ocr = text_verdicts(items, records)
     if needs_ocr:
         image_dir = work / "images"

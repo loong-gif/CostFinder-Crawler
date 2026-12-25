@@ -9,18 +9,7 @@
 每周日当地时间 00:30 运行 `run_monitor_validation.sh`，按太平洋时区处理夏令时，错过可补跑。
 部署由 `ensure_host_tasks` 注册任务，时限见 [运行上限](monitor_run_records.md#运行上限)。
 
-### OCR 服务
-
-图片里的促销与会员权益由服务器上的 PaddleOCR 识别（`utils/ocr_service.py`，PP-OCRv6 模型）。它运行在独立的
-Python 3.12 环境 `/home/loong/ocr_service`（PaddlePaddle 3.x 没有 Python 3.14 的安装包；系统库 `libgomp` 解压在该目录的
-`lib_root/`，不改系统；关闭 oneDNN 加速以避开 PaddlePaddle 3.x 的 `ConvertPirAttribute2RuntimeAttribute` 报错），
-监听服务器 8082 端口（服务器的 Tailscale-In 规则放行 tailnet 内的全部端口），由 Windows 任务 `CostFinderOcrService`（部署时由 `ensure_ocr_task` 注册：登录时启动，之后每 5 分钟检查一次，进程不在就重新启动，不设运行时长上限，
-`wsl.exe -d Ubuntu -- /home/loong/costfinder_monitor/run_ocr_service.sh`，运行记录为 `costfinder.db` 中任务 `ocr_service`）启动。
-流水线的唯一入口是 `utils.paddle_ocr_markdown.ocr_lines`，直接调用 `utils.service_endpoints` 中的地址（本机经 Tailscale
-地址 `http://100.66.84.101:8082`，监控主机上的任务 `http://127.0.0.1:8082`）。服务暂时不可用时 `ocr_lines` 按递增间隔重试，
-仍失败即终止命令。
-同一行的多个检测框按纵向位置合并为一行（`utils/ocr_rows.py`），服务名与价格因此保持在同一行。
-`tests/test_image_ocr.py` 里三个依赖真实识别的测试在服务不可达时跳过。
+图片里的促销与会员权益由服务器上的 PaddleOCR 识别，见 [`ocr_service.md`](ocr_service.md)。
 
 ### 监控队列
 
@@ -65,8 +54,8 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 不会被每小时重新打开。
 数据质量审计入口为 `run_data_quality_daily.sh`，由每小时 05 分触发的 Windows 任务
 `CostFinderDataQualityDaily` 运行；脚本只在上海时间 **09** 点执行，其余小时直接退出，因此不受太平洋
-夏令时影响。它依次运行 `deactivate-expired`、`quality --management-api --recheck` 与 `state-retention --apply`，
-任一步失败即停止并通知。任务结束时一并发送截至本小时开始前 24 小时的监控摘要。
+夏令时影响。它依次运行 `deactivate-expired` 和 `quality --management-api --recheck`。历史清理由[独立任务](monitor_state_retention.md)执行。
+质检流程中任一步失败即停止并通知。任务结束时一并发送截至本小时开始前 24 小时的监控摘要。
 监控主机没有 Supabase CLI，同一条只读快照查询 `read.sql` 经 Supabase Management API 的
 只读端点执行（`utils/monitor_database_snapshot.py`，逐表核对行数）；快照、计划与报告存为 `costfinder.db` 的
 `data_quality_snapshot`、`data_quality_plan`、`data_quality_report` 记录，`quality --snapshot-record <ID>` 可重放；
@@ -98,6 +87,11 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 运行时使用专用 `.venv`。Firecrawl 固定使用 `http://127.0.0.1:3002`，收集原始正文与原始 HTML；
 爬虫内容经页面自身的 CSS 判定完全可见时即为可见性证据，其余页面由 ego-lite 渲染并保存整页截图。
 WSL 1 无法运行原容器里的 Chromium，因此不依赖该容器做可见性证明。
+
+渲染记录的 `capture_complete` 表示页面采集完整，`complete` 还要求商品选项核验通过。页面尚未触发
+`load` 时，必须已滚动到底且高度稳定、截图覆盖页面高度、可见图片和背景资源正常、没有未核实区域，
+并通过原有的可访问性和遮挡检查。找不到购买按钮记为 `purchase_button_missing`，找不到可见选项价格
+记为 `visible_variant_price_missing`。集合页保留商品详情页的选项问题。依赖图片的写入需要两轮读图均完成且核验一致。
 
 通过门禁的冻结计划直接渲染为 `state/pending_sql/` 下的 SQL 文件；服务器不写库，SQL 只有经 MCP 执行才生效，
 执行本身就是写入的把关，没有另外的写入开关。图片里的 offer 经 OCR 双读核验后照常写入；

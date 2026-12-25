@@ -9,6 +9,7 @@ from utils.monitor_image_evidence import blind_image_reads, critical_fields
 from utils.monitor_offer_tiers import _visible_key, merge_member_tiers, merge_new_customer_tiers, visible_variant_offers
 from utils.monitor_offer_second_chance import second_chance
 from utils.monitor_price_store import atomic_json
+from utils.monitor_price_plan_variant import variant_failures
 from utils.monitor_review_policy import failure_item, preserve_image_failure
 from utils.monitor_rendered_browser import render_page
 from utils.offer_extraction_llm import build_client_from_env
@@ -188,8 +189,13 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
         offers.extend(image_offers)
     elif image_offers:
         image_pending=True
-    if browser.get("image_review_required") and not browser.get("complete") and not image_error:
-        image_error = "image_capture_incomplete"
+    if browser.get("image_review_required") and not exact_human and not image_error:
+        if not browser.get("capture_complete", browser.get("complete")):
+            image_error = "image_capture_incomplete"
+        elif problems := variant_failures(browser):
+            image_error = problems[0]
+        elif not dual["complete"]:
+            image_error = "image_dual_read_required"
     image_complete = (dual["complete"] or exact_human) and not image_pending and browser.get("complete") is True
     if browser.get("image_review_required") and not image_write_enabled:
         image_complete=False

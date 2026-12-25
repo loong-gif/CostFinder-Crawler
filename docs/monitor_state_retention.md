@@ -3,7 +3,9 @@
 `promo_pipeline.py state-retention --base /home/loong/costfinder_monitor` 列出可删除的路径与字节数；加 `--apply`
 在持有 `.monitor.lock` 与 `state/scheduled_discovery/.lock` 时删除（等待 discovery 锁的做法见
 [`monitor_run_records.md`](monitor_run_records.md)「运行上限」），删除清单存为 `costfinder.db` 的 `state_retention`
-记录。每日数据质量任务在 `quality` 之后运行一次（`utils/monitor_launchers.data_quality_launcher`）。规则在
+记录。独立任务 `CostFinderStateRetention` 每小时 20 分运行 `state-retention --apply --scheduled`，按上海日期每天完成一次。
+当天已完成则直接退出。CPU 达到 80% 或可用内存低于 8192 MB 时延后。等待发现批次释放锁最多 5 分钟，等待期间不占用监控锁。
+锁冲突或主机负载过高时将原因与首次推迟时间记入 `retention_schedule`，下小时补跑，连续推迟满 24 小时告警一次。其余异常立即报告。规则在
 `utils/state_retention.py`，测试在 `tests/test_state_retention.py`。
 
 ## 规则

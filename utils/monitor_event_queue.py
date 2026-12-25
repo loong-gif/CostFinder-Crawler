@@ -7,6 +7,7 @@ from pathlib import Path
 
 from utils import promotion_rules
 from utils.monitor_changes import due_again
+from utils.monitor_fallback_routes import blocking_backoff
 from utils.monitor_price_retry import EPOCH, RetryLimits
 from utils.monitor_queue import config_urls
 from utils.monitor_remediation import removed_until_recheck
@@ -137,10 +138,9 @@ def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSE
         dependencies = upstream | downstream
         if unavailable & ({"firecrawl", "egress-proxy"} | dependencies):
             continue
-        # 两个阶段涉及的接口都须到期，同一接口每批仅选择一个探测来源。
-        retry_at = {name: _parse_time(outages[name]["retry_at"]) for name in dependencies
-                    if outages.get(name, {}).get("retry_at")}
-        if probes & retry_at.keys() or any(at < time for time in retry_at.values()):
+        # 与处理阶段共用备用通道判断，仍限制每个退避接口每批一个探测来源。
+        retry_at = {name for name in dependencies if outages.get(name, {}).get("retry_at")}
+        if probes & retry_at or blocking_backoff(retry_at, outages, at):
             continue
         probes.update(retry_at)
         group = recovery if upstream or downstream or paused or block else ordinary

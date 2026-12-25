@@ -17,7 +17,20 @@ def _variant_reconciliation_records(evidence: dict) -> list[dict]:
     return []
 
 
+def variant_failures(evidence: dict) -> list[str]:
+    """区分选项核验与页面采集，集合页也保留各商品的失败原因。"""
+    reasons = [item["reason"] for rec in _variant_reconciliation_records(evidence)
+               for item in rec.get("variant_skipped") or [] if item.get("reason") not in (None, "not_purchasable")]
+    if reasons:
+        return list(dict.fromkeys(reasons))
+    if evidence.get("variants_complete", evidence.get("variant_capture_complete")) is False:
+        return ["variant_reconciliation_mismatch"]
+    return []
+
+
 def _variant_catalog_complete(evidence: dict) -> bool:
+    if variant_failures(evidence):
+        return False
     records = _variant_reconciliation_records(evidence)
     if records:
         return all((rec.get("variant_capture_count") or 0) + len(rec.get("variant_skipped") or [])

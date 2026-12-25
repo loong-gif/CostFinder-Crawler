@@ -28,6 +28,7 @@ TASK_TIMEOUT_MINUTES = {
     # 每小时 41 分启动，45 分钟内结束：不跨过下一个 30 分启动的完整监控
     "failure_retry": 45,
     "data_quality": 120,
+    "state_retention": 30,
     "scheduled_discovery": 120,
     "crawl_due": 30,
     "services": 20,

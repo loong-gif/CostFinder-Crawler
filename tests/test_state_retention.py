@@ -12,6 +12,19 @@ NOW = time.time()
 OLD = NOW - 40 * 86400
 
 
+def test_retention_deferral_alerts_once_per_unresolved_period(tmp_path):
+    from datetime import timedelta
+    from scripts.notify_monitor_run import notice
+
+    start = datetime.now(state_retention.SHANGHAI)
+    for hours, expected in [(0, 0), (23, 0), (24, 1), (25, 0)]:
+        previous = latest_record(tmp_path, "retention_schedule") or {}
+        at = start + timedelta(hours=hours)
+        code = state_retention.deferred(tmp_path, previous, "scheduled_discovery", at)
+        assert code == expected
+        assert bool(notice(tmp_path, "state_retention", at.isoformat(), code, [])) == bool(expected)
+
+
 def put(path, value=None, *, at=OLD):
     """记录路径（utils/state_docs.locate）存进 costfinder.db 并设定其更新时间，其余写成文件并设定修改时间。"""
     body = json.dumps(value if value is not None else {})

@@ -8,7 +8,7 @@ import pytest
 
 from scripts import run_data_quality_audit as audit
 from utils.monitor_host import BASE
-from utils.monitor_launchers import data_quality_launcher
+from utils.monitor_launchers import data_quality_launcher, state_retention_launcher
 from utils.monitor_price_store import atomic_json
 from utils.state_db import latest_record
 from utils.data_quality_writer import SNAPSHOT_TABLES
@@ -70,10 +70,14 @@ def test_a_failed_deactivate_expired_skips_quality(tmp_path):
     assert code == 1 and commands == ["run-task", "deactivate-expired"]
 
 
-def test_a_successful_daily_quality_run_exits_zero_after_state_retention(tmp_path):
-    code, commands = _run_daily_quality(tmp_path, "none")
-    assert code == 0 and commands == ["run-task", "deactivate-expired", "quality", "state-retention"]
-    assert "state-retention --base " + str(tmp_path) + " --apply" in (tmp_path / "calls").read_text()
+def test_state_retention_runs_separately_from_daily_quality():
+    quality = data_quality_launcher()
+    retention = state_retention_launcher()
+    for launcher in (quality, retention):
+        subprocess.run(["sh", "-n"], input=launcher, check=True)
+    assert b"state-retention" not in quality
+    assert b'--task state_retention --notify -- "$PY" "$BASE/scripts/promo_pipeline.py" ' in retention
+    assert b'state-retention --base "$BASE" --apply --scheduled' in retention
 
 
 def test_captures_without_breakpoint_coverage_load_as_unverified(tmp_path):

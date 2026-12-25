@@ -68,6 +68,7 @@ COMMANDS: Dict[str, Tuple[str, str, str]] = {
     "monitor": ("scripts.run_monitor_price_sync",
                 "daily: capture and sync the pages Firecrawl's monitors judged meaningfully changed",
                 "control file"),
+    "report-webhook": ("scripts.report_webhook", "Send the run result or a heartbeat to the configured webhook", "yes"),
     "notify-run": ("scripts.notify_monitor_run", "Feishu notice of a recorded run (costfinder.db runs.id)", "no"),
     "run-task": ("scripts.run_task", "run a scheduled task and record it and its output in costfinder.db",
                  "state database"),

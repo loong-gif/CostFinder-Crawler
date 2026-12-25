@@ -171,7 +171,7 @@ AI 能依据证据确认的事项自动处理，人工审查只保留三类：�
 
 ### 5.3 数据质量任务
 
-每天上海时间 09:00 依次运行 `deactivate-expired`、`quality --management-api --recheck`（只读审计，定向重抓到期、缺权益与超过 7 天未核验的来源）与 `state-retention --apply`，任一步失败即停止并通知。
+每天上海时间 09:00 依次运行 `deactivate-expired` 和 `quality --management-api --recheck`（只读审计，定向重抓到期、缺权益与超过 7 天未核验的来源），任一步失败即停止并通知。
 
 ### 5.4 运行记录
 
@@ -184,9 +184,10 @@ AI 能依据证据确认的事项自动处理，人工审查只保留三类：�
 | `full_monitor` | 每周日太平洋时间 00:30 | 120 分钟 |
 | `failure_retry` | 每小时 41 分 | 45 分钟 |
 | `data_quality` | 每天 UTC 01:05 | 120 分钟 |
+| `state_retention` | 每小时 20 分触发，每天完成一次 | 30 分钟 |
 | `scheduled_discovery` | 每 5 分钟 | 2 小时 |
 | `crawl_due` | 每天太平洋时间 03:30 | 30 分钟 |
 | `services` | 登录时 | 20 分钟 |
 | `ocr_service` | 常驻，每 5 分钟检查进程 | 无 |
 
-历史文件按 `docs/monitor_state_retention.md` 的规则清理。
+历史文件由独立任务 `CostFinderStateRetention` 按 `docs/monitor_state_retention.md` 的规则清理。

@@ -31,7 +31,7 @@ def combine_breakpoint_reports(url: str, reports: list[dict]) -> dict:
     """Only a complete union of every BREAKPOINTS viewport can establish absence."""
     good = [row for row in reports if row.get("accessible")]
     base = dict(good[0] if good else reports[0])
-    coverage = {row["breakpoint"]: {"width": row["width"], "complete": row.get("complete") is True,
+    coverage = {row["breakpoint"]: {"width": row["width"], "complete": row.get("capture_complete", row.get("complete")) is True,
                  "accessible": row.get("accessible") is True, "captured_at": row.get("captured_at"),
                  "screenshot_path": row.get("screenshot_path"), "failures": row.get("failures", [])}
                 for row in reports}
@@ -39,7 +39,8 @@ def combine_breakpoint_reports(url: str, reports: list[dict]) -> dict:
     texts = list(dict.fromkeys(row.get("text", "") for row in good if row.get("text")))
     tiles = {round_name: [tile for row in reports for tile in row.get("image_tiles", {}).get(round_name, [])]
              for round_name in ("a", "b")}
-    base.update(url=url, text="\n".join(texts), accessible=bool(good), complete=complete,
+    base.update(url=url, text="\n".join(texts), accessible=bool(good), capture_complete=complete,
+        complete=complete and all(row.get("complete") is True for row in reports),
         breakpoint_coverage=coverage, frames=[frame for row in reports for frame in row.get("frames", [])],
         failures=list(dict.fromkeys(failure for row in reports for failure in row.get("failures", []))),
         image_review_required=any(row.get("image_review_required") for row in reports), image_tiles=tiles,
@@ -74,6 +75,8 @@ def render_page(url: str, directory: Path, *, force_ocr: bool = False, product_d
             detail.get("complete") and detail.get("variants_complete") and detail.get("variant_captures")
             for detail in result["product_details"])
         result["complete"] = result["complete"] and result["variants_complete"]
+        result["capture_complete"] = result["capture_complete"] and all(
+            detail["capture_complete"] for detail in result["product_details"])
         result["text"] += "\n" + "\n".join(detail.get("text", "") for detail in result["product_details"])
         result["image_review_required"] = result["image_review_required"] or any(d.get("image_review_required") for d in result["product_details"])
         for round_name in ("a", "b"):
@@ -207,13 +210,15 @@ def _render_page(url: str, directory: Path, *, force_ocr: bool = False, width: i
             "image_tiles":tiles,"visual_digest":visual_digest,"context_digest":digest(text),
             "image_seconds_remaining":max(0,300-(time.monotonic()-started)),"scroll_complete":bool(stable),
             "complete":bool(accessible and stable and not failures
-                            and resources_complete(scans, review_images, has_text_promotion=has_text_promotion)),
+                            and resources_complete(scans, review_images, has_text_promotion=has_text_promotion,
+                                                   captured_height=height)),
             "image_review_required":image_review_required,
             "failures":failures,"screenshot_path":shot["screenshot_path"]}
         report["product_links"] = page.evaluate(PRODUCT_LINKS) if accessible else []
         if accessible and "/collections/" in urlsplit(url).path and page.evaluate("""(()=>[...document.querySelectorAll('a[rel="next"],.pagination a[href*="page="],.pagination__item--next')].some(a=>a.getClientRects().length&&a.href&&a.href!==location.href))()"""):
             report["complete"] = False
             report["failures"].append("collection_pagination_unchecked")
+        report["capture_complete"] = report["complete"]
         if accessible and collect_variants:
             variant_result = capture_product_variants(page, directory, width)
             report.update(variant_result)

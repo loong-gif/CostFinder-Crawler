@@ -29,7 +29,7 @@ from utils.run_records import output_tail, run_row  # noqa: E402
 from utils.state_db import latest_record, transaction  # noqa: E402
 
 LOG_TAIL_LINES = 15
-RUN_TYPES = ("full_monitor", "failure_retry", "data_quality")
+RUN_TYPES = ("full_monitor", "failure_retry", "data_quality", "state_retention")
 
 
 def attach_historical_render_failures(report: dict, started_at: str | None) -> None:
@@ -119,6 +119,9 @@ def notice(state_dir: Path, run_type: str, started_at: str, exit_code: int, log_
         return crash_message(run_type=run_type, started_at=started_at, exit_code=exit_code, log_tail=log_tail)
     if run_type not in RUN_TYPES:
         raise ValueError(f"unknown run type: {run_type}")
+    if run_type == "state_retention":
+        return None if exit_code == 0 else crash_message(run_type=run_type, started_at=started_at,
+                                                         exit_code=exit_code, log_tail=log_tail)
     if run_type == "data_quality":
         messages = []
         if exit_code:

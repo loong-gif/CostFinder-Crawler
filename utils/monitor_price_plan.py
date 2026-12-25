@@ -28,7 +28,7 @@ from utils.monitor_price_plan_identity import (
 from utils.monitor_price_plan_promotion import promotion_values
 from utils.offer_stage_spec import BENIGN_REASONS
 from utils.offer_stage_sql import _activatable
-from utils.monitor_price_plan_variant import _check_variant_reconciliation
+from utils.monitor_price_plan_variant import _check_variant_reconciliation, variant_failures
 
 
 def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = ()) -> dict:
@@ -108,6 +108,8 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         markdown = str(evidence.get("markdown") or "")
         observed_date = _date(evidence.get("observed_date"))
         coverage = evidence.get("breakpoint_coverage")
+        for reason in variant_failures(evidence):
+            warning(reason)
         if coverage is not None and (set(coverage) != BREAKPOINT_NAMES
                 or not all(row.get("complete") is True for row in coverage.values())):
             warning("breakpoint_coverage_incomplete")
