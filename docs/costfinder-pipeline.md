@@ -20,7 +20,7 @@
 | 6 | `link-services` | 识别服务，回填 `clinic_services` 与 `service_id` |
 | 维护 | `merge-promotions`、`enforce-promotion-rules`、`correct-rows`、`split-offers`、`rename-items`、`delete-offer-shells`、`deactivate-expired` | 合并重复促销、停用违规促销、按修正清单启用或停用、拆分多服务 Offer、重写项目名、删除空壳 Offer、停用过期促销 |
 | 监控 | `monitor`、`quality`、`qa-dashboard`、`batch-gate`、`crawl-schedule`、`crawl-record` | 优惠变化同步、数据质量审计、QA 看板、批次闸门、抓取排期 |
-| 运维 | `run-task`、`notify-run`、`failure-dispatch`、`pending-sql`、`read-snapshot`、`state-docs-import`、`state-retention`、`egress-proxy`、`deploy-firecrawl-monitor`、`service-access` | 定时任务记录、通知、失败分派、待执行 SQL、只读快照、记录文件导入状态库、历史清理、出网分流、部署 |
+| 运维 | `run-task`、`notify-run`、`failure-dispatch`、`pending-sql`、`read-snapshot`、`state-docs-import`、`state-retention`、`egress-proxy`、`deploy-firecrawl-monitor`、`service-access`、`sync-host-env`、`sync-host-code` | 定时任务记录、通知、失败分派、待执行 SQL、只读快照、记录文件导入状态库、历史清理、出网分流、部署、主机密钥与代码同步 |
 
 ### 3.2 商家发现与登记
 

@@ -37,6 +37,9 @@ def test_scheduled_task_limit_trigger_and_start_when_available(monkeypatch, task
     assert ("-StartWhenAvailable" in script) is start_when_available
     assert "-MultipleInstances IgnoreNew" in script
     assert "-UserId 'loong' -LogonType Interactive" in script
+    # 停用状态在注册之前读取并写进新的设置：注册那一刻就是停用的，错过的触发不会补跑
+    keep = f"if ((Get-ScheduledTask -TaskName '{task_name}' -ErrorAction SilentlyContinue).State -eq 'Disabled')"
+    assert script.index("$settings = ") < script.index(keep) < script.index("Register-ScheduledTask")
 
 
 def test_full_monitor_start_boundary_is_local_time(monkeypatch):

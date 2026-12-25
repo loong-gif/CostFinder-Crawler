@@ -181,6 +181,12 @@ def ensure_ego_proxy_policy(host: str) -> str:
     return remote_powershell(script, host=host)
 
 
+def _keep_disabled(task_name: str) -> str:
+    """人工停用的任务重新注册后仍然停用：-Force 覆盖注册默认启用，部署代码不能顺带恢复它。"""
+    return (f"if ((Get-ScheduledTask -TaskName '{task_name}' -ErrorAction SilentlyContinue).State -eq 'Disabled') "
+            "{ $settings.Enabled = $false }\n")
+
+
 def ensure_discovery_task(host: str) -> str:
     script = (
         "$action = New-ScheduledTaskAction -Execute 'C:\\Windows\\System32\\wsl.exe' "
@@ -190,6 +196,7 @@ def ensure_discovery_task(host: str) -> str:
         "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
         f"$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit {windows_limit('scheduled_discovery')} "
         "-StartWhenAvailable\n"
+        + _keep_disabled(DISCOVERY_TASK) +
         f"Register-ScheduledTask -TaskName '{DISCOVERY_TASK}' -Action $action "
         "-Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null\n"
         f"(Get-ScheduledTask -TaskName '{DISCOVERY_TASK}').State\n")
@@ -208,6 +215,7 @@ def _ensure_wsl_task(host: str, task_name: str, launcher: str, trigger: str, run
         f"$trigger = {trigger}\n"
         "$principal = New-ScheduledTaskPrincipal -UserId 'loong' -LogonType Interactive\n"
         f"$settings = New-ScheduledTaskSettingsSet {settings}\n"
+        + _keep_disabled(task_name) +
         f"Register-ScheduledTask -TaskName '{task_name}' -Action $action -Trigger $trigger "
         "-Principal $principal -Settings $settings -Force | Out-Null\n"
         f"(Get-ScheduledTask -TaskName '{task_name}').State\n")

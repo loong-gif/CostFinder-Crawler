@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.costfinder.sync-host-code</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/wyl/BrandRap/costfinder/.venv/bin/python3</string>
+		<string>/Users/wyl/BrandRap/costfinder/scripts/promo_pipeline.py</string>
+		<string>sync-host-code</string>
+		<string>--apply</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/wyl/BrandRap/costfinder</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/Users/wyl/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>StartInterval</key>
+	<integer>600</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/wyl/BrandRap/costfinder/output/launchd/sync_host_code.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/wyl/BrandRap/costfinder/output/launchd/sync_host_code.log</string>
+</dict>
+</plist>

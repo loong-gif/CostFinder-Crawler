@@ -43,7 +43,7 @@ All data work runs through `python scripts/promo_pipeline.py <command>`; running
 | 5. Extract offers | `extract-offers`, `split-offers`, `rename-items` |
 | 6. Link services | `link-services` |
 
-Maintenance and monitoring commands: `merge-promotions`, `enforce-promotion-rules`, `delete-offer-shells`, `deactivate-expired`, `monitor`, `notify-run`, `run-task`, `quality`, `batch-gate`, `crawl-schedule`, `crawl-record`, `state-docs-import`, `state-retention`, `egress-proxy`, `deploy-firecrawl-monitor`, `read-snapshot`, `service-access`, `pending-sql`, `correct-rows`, `qa-dashboard`, `failure-dispatch`.
+Maintenance and monitoring commands: `merge-promotions`, `enforce-promotion-rules`, `delete-offer-shells`, `deactivate-expired`, `monitor`, `notify-run`, `run-task`, `quality`, `batch-gate`, `crawl-schedule`, `crawl-record`, `state-docs-import`, `state-retention`, `egress-proxy`, `deploy-firecrawl-monitor`, `read-snapshot`, `service-access`, `pending-sql`, `correct-rows`, `qa-dashboard`, `failure-dispatch`, `sync-host-env`, `sync-host-code`.
 
 Writes are two steps: `plan` generates `plan.json`, then `apply-sql --plan` renders it as SQL that runs through the Supabase MCP.
 

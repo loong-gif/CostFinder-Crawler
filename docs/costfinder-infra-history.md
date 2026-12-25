@@ -15,6 +15,13 @@
 
 本机经服务器的 Tailscale 地址访问 Firecrawl、抓取服务与 OCR，服务器的 Tailscale-In 规则放行 tailnet 内的全部端口，与本机公网 IP 无关；监控主机上的任务用 127.0.0.1（`utils/service_endpoints.py`）。监控主机的计划任务 CostFinderPortWatch 每分钟检查动态端口，超过 8000 时记录占用最多的进程。
 
+监控主机与本机的同步由两个本机 launchd 任务完成，日志在 `output/launchd/`，结果有变化时发飞书：
+
+- **密钥**（`com.costfinder.sync-host-env`，每 5 分钟）：主机 `.env` 的 `LLM_API_KEY` 与 `GEMINI_API_KEY` 以本机 `.env` 为准，其余变量不改动。有变化的密钥先按主机的模型设置各请求一次，不可用就不写入；旧文件保存为主机上的 `.env.previous`。
+- **代码**（`com.costfinder.sync-host-code`，每 10 分钟）：把本机 `main` 上已提交的版本检出到 `output/host_release/` 后部署，不读写工作区里未提交的内容。完整测试相比主机当前版本新增失败，或主机上有没有提交到 `main` 的改动时不部署。部署后在主机上运行 `utils/host_model_check.py`（Gemini 抽取、决策、读图与 CPA 读图回退），不通过就恢复部署前的文件，等 `main` 有新提交再试。人工停用的计划任务保持停用。
+
+主机上直接替换过的文件必须提交到 `main`，否则代码同步一直停在“没有部署”。
+
 ### 6.2 使用的技术
 
 | 技术 | 用途 |

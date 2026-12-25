@@ -106,6 +106,13 @@ COMMANDS: Dict[str, Tuple[str, str, str]] = {
                          "hand failed scheduled runs of the monitor host to a Claude session in a new jj workspace and "
                          "send Feishu notices (launchd every 5 minutes, --install-schedule); --show-run prints a run's output",
                          "monitor host records (failure_dispatch), local jj workspaces"),
+    "sync-host-env": ("scripts.sync_host_env",
+                      "keep the two Gemini keys of the monitor host's .env the same as this machine's (launchd every 5 "
+                      "minutes, --install-schedule); changed keys are tried first", "--apply (monitor host .env)"),
+    "sync-host-code": ("scripts.sync_host_code",
+                       "deploy the committed main branch to the monitor host when its tests add no failure (launchd every "
+                       "10 minutes, --install-schedule); verified on the host, rolled back on failure",
+                       "--apply (monitor host code and scheduled tasks)"),
 }
 
 
