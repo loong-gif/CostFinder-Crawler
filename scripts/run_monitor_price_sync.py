@@ -32,7 +32,7 @@ from utils.monitor_run_args import parse_args
 from utils.run_deadline import MONITOR_PARTIAL_EXIT
 from utils.run_stages import Stages, event_steps, timed
 from utils.monitor_review_policy import (
-    content_digest, event_status, failure_item, needs_review, rejection_repeated,
+    TRANSIENT, content_digest, event_status, failure_item, needs_review, rejection_repeated,
 )
 from utils.monitor_event_outcome import run_events
 from utils.monitor_price_visual_receipts import stored_browser
@@ -171,8 +171,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
     if reason != "fresh_scrape_required":
         event.pop("fresh_evidence_after", None)
         event.pop("retry_reason", None)
-        if status == "retryable" and reason in {"retry_upstream_deferred", "image_capture_incomplete",
-                                              "image_stage_timeout", "image_tiles_missing"}:
+        if status == "retryable" and reason in TRANSIENT:
             event["retry_reason"] = reason
     if recapture:
         # 证据不足以判定：现有记录不动，等新的抓取（含 ego-lite 渲染）后重新处理

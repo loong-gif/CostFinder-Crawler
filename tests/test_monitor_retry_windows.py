@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 
 from utils.monitor_event_budget import estimate, event_limit
 from utils.monitor_event_queue import PAUSED_INTERVAL, PAUSED_RETRY_LIMIT, usable_capture
-from utils.monitor_review_policy import gate_status
+from utils.monitor_review_policy import TRANSIENT, UNPROCESSED, gate_status
 from utils.pipeline_db import EVIDENCE_MAX_AGE
 
 
@@ -24,3 +24,7 @@ def test_evidence_windows_across_retry_runs():
     assert PAUSED_INTERVAL < EVIDENCE_MAX_AGE
     assert PAUSED_RETRY_LIMIT * (PAUSED_INTERVAL // timedelta(hours=1)) >= 266
     assert gate_status("breakpoint_coverage_incomplete") == ("retryable", True)
+
+
+def test_deferred_retries_do_not_resolve_reviews():
+    assert {"retry_upstream_deferred", "fresh_scrape_required", "run_budget_exhausted"} <= TRANSIENT & UNPROCESSED

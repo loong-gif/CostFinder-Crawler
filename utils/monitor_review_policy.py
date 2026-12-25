@@ -29,7 +29,8 @@ TRANSIENT = {"rendered_page_failed", "page_not_accessible", "rendered_page_timeo
              # 搜索后端连金丝雀查询也没有结果（utils/topic_search.py）：服务故障，恢复后重试即可
              "SearchUnavailable"}
 # 本轮没有处理完的事件（剩余时间不够、单项超时、子进程异常退出）：没有新结论，审查记录保持原状
-UNPROCESSED = frozenset({"run_budget_exhausted", "event_timeout", "event_process_failed"})
+UNPROCESSED = frozenset({"run_budget_exhausted", "event_timeout", "event_process_failed",
+                         "retry_upstream_deferred", "fresh_scrape_required"})
 # 写入门禁拦下的证据问题：重新抓取渲染即可
 RECAPTURE_GATES = {"evidence_expired", "breakpoint_coverage_incomplete", "legacy_image_evidence_requires_refresh",
                    "human_capture_proof_mismatch", "image_capture_expired_requires_refresh",

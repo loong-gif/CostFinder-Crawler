@@ -134,7 +134,7 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
         if row["status"] == "retryable":
             reason = ((plan.get("review") or [{}])[-1].get("reason") if plan["status"] != "ready"
                       else row.get("category") or plan.get("image_retry_reason"))
-            if reason not in {"fresh_scrape_required", "retry_upstream_deferred"}:
+            if reason not in {"fresh_scrape_required", "retry_upstream_deferred", "extraction_credentials_missing"}:
                 limits.failed("processing", url, reason, upstreams={c["upstream"] for c in calls if c["backoff"]})
         elif not read_json(path).get("db_rejected"):
             # 数据库拒绝过的事件要等 SQL 执行成功才清零
