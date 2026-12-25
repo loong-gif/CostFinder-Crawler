@@ -28,14 +28,19 @@ _SCHEMA = {"type": "object", "properties": {"price": {"type": "number"}}, "requi
            "additionalProperties": False}
 
 
-def _decision(values: Mapping[str, str], settings: Mapping[str, str]) -> None:
-    os.environ["GEMINI_API_KEY"] = values["GEMINI_API_KEY"]
+def _ask_gemini(key: str) -> None:
+    os.environ["GEMINI_API_KEY"] = key
     decision_model._post_gemini("Text from a clinic website.", _QUESTION)
+
+
+def _decision(values: Mapping[str, str], settings: Mapping[str, str]) -> None:
+    _ask_gemini(values["GEMINI_API_KEY"])
 
 
 def _extraction(values: Mapping[str, str], settings: Mapping[str, str]) -> None:
     if settings["LLM_BACKEND"].strip().lower() == "cpa":
-        return  # 主机的抽取直接用 CPA，不读 LLM_API_KEY
+        # 主机的抽取直接用 CPA，LLM_MODEL 不是 Gemini 模型：改用 Gemini 决策接口确认这把密钥可用
+        return _ask_gemini(values["LLM_API_KEY"])
     # 与主机抽取入口相同的客户端选择；不带 CPA_API_KEY，主模型不可用时不会被备用模型掩盖
     os.environ.update({name: settings[name] for name in MODEL_SETTINGS}, LLM_API_KEY=values["LLM_API_KEY"], CPA_API_KEY="")
     client = build_client_from_env()
@@ -93,7 +98,7 @@ def main() -> int:
         return 0
     if problems := unusable(values, changed, current["settings"]):
         return refuse("；".join(problems))
-    print("synced: " + ", ".join(sync(values, checked=changed, host=args.host)["changed"]), flush=True)
+    print("synced: " + ", ".join(sync(values, checked=current, host=args.host)["changed"]), flush=True)
     return 0
 
 

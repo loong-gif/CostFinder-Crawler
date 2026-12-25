@@ -1,4 +1,4 @@
-# 监控主机上的代码：读取现状、找出不属于任何已提交版本的改动、部署后验证、恢复到部署前。
+# 监控主机上的代码：读取现状、找出不属于任何已提交版本的改动、恢复到部署前。
 # 规则与流程见 scripts/sync_host_code.py。
 from __future__ import annotations
 
@@ -43,41 +43,42 @@ generated = json.loads(subprocess.run([str(base / ".venv/bin/python"), "-c", req
                                       capture_output=True, text=True, check=True).stdout)
 print(json.dumps({
     "commit": (base / "DEPLOYED_COMMIT").read_text().strip(),
+    "deployed_at": (base / "DEPLOYED_AT").read_text(),
     "files": {str(p.relative_to(base)): blob(p) for p in paths},
     "generated": generated,
     "launchers": {name: base64.b64encode((base / name).read_bytes()).decode() for name in generated if (base / name).is_file()},
     "backups": sorted(p.name for p in (base / "price_sync_backups").iterdir())}))
 '''
-# 恢复部署前的文件：备份里有的放回去，部署新增、备份里没有的删除。先等正在运行的监控与发现批次，最多 2 分钟
+# 恢复部署前的文件与 DEPLOYED_AT：备份里有的放回去，这次部署新增的删除。取得监控与发现的两把锁之后才改文件，
+# 等满 2 分钟仍取不到就不改动，由调用者下一轮再试。备份目录里的 .full_deploy 由完整部署写入，用来区分组件部署的备份
 _ROLLBACK = '''
 import fcntl, json, shutil, sys, time
 from pathlib import Path
 request = json.load(sys.stdin)
-base = Path(request["base"])
-new = [p for p in sorted((base / "price_sync_backups").iterdir()) if p.name not in request["backups"]]
-if not new:
-    print("nothing_deployed"); sys.exit()
-backup = new[0]
+base, before = Path(request["base"]), request["before"]
 locks = [open(base / "state" / name, "a") for name in (".monitor.lock", "scheduled_discovery/.lock")]
-until = time.monotonic() + 120
+until = time.monotonic() + request["wait_seconds"]
 for lock in locks:
     while True:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); break
         except BlockingIOError:
-            if time.monotonic() > until: break
+            if time.monotonic() > until:
+                sys.exit("host_busy: nothing restored")
             time.sleep(2)
-for folder in request["dirs"]:
-    for path in list((base / folder).rglob("*")):
-        relative = str(path.relative_to(base))
-        if path.is_file() and "__pycache__" not in path.parts and relative not in request["files"]:
-            path.unlink()
-for path in backup.rglob("*"):
-    if path.is_file():
-        target = base / path.relative_to(backup)
+new = [p for p in sorted((base / "price_sync_backups").iterdir()) if p.name not in before["backups"] and (p / ".full_deploy").exists()]
+if not new:
+    print("nothing_deployed"); sys.exit()
+added = set(json.loads((base / "DEPLOYED_FILES.json").read_text())) - set(before["files"])
+for name in added | (set(before["generated"]) - set(before["launchers"])):
+    (base / name).unlink(missing_ok=True)
+for path in new[0].rglob("*"):
+    if path.is_file() and path.name != ".full_deploy":
+        target = base / path.relative_to(new[0])
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
-print("restored " + backup.name)
+(base / "DEPLOYED_AT").write_text(before["deployed_at"])
+print("restored " + new[0].name)
 '''
 
 
@@ -89,18 +90,13 @@ def host_state(host: str = HOST, base: str = BASE) -> dict:
     return json.loads(_remote(_STATE, {"base": base, "dirs": CODE_DIRS, "launchers": LAUNCHERS}, host, 120))
 
 
-def rollback(before: dict, host: str = HOST, base: str = BASE) -> str:
-    return _remote(_ROLLBACK, {"base": base, "dirs": CODE_DIRS, "files": before["files"], "backups": before["backups"]},
-                   host, 240).strip()
+def rollback(before: dict, host: str = HOST, base: str = BASE, wait_seconds: int = 120) -> str:
+    """主机任务占着锁时抛出 RuntimeError，文件不变。"""
+    return _remote(_ROLLBACK, {"base": base, "before": before, "wait_seconds": wait_seconds}, host, 240).strip()
 
 
-def verify(host: str = HOST, base: str = BASE) -> tuple[bool, str]:
-    """在主机上用已部署的代码运行 utils/host_model_check.py。"""
-    code = ("import subprocess\n"
-            f"r=subprocess.run([{base + '/.venv/bin/python'!r},'-m','utils.host_model_check'],cwd={base!r},capture_output=True,text=True)\n"
-            "print(r.returncode); print((r.stdout.strip() or r.stderr[-500:]))\n")
-    status, _, detail = remote_python(code, host=host, timeout=300).partition("\n")
-    return status == "0", detail.strip()
+def unchanged(before: dict, now: dict) -> bool:
+    return all(before[key] == now[key] for key in ("commit", "deployed_at", "files", "launchers"))
 
 
 def blobs(root: Path, commit: str) -> dict[str, str]:

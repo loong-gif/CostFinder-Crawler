@@ -110,7 +110,7 @@ COMMANDS: Dict[str, Tuple[str, str, str]] = {
                       "keep the two Gemini keys of the monitor host's .env the same as this machine's (launchd every 5 "
                       "minutes, --install-schedule); changed keys are tried first", "--apply (monitor host .env)"),
     "sync-host-code": ("scripts.sync_host_code",
-                       "deploy the committed main branch to the monitor host when its tests add no failure (launchd every "
+                       "deploy the committed main branch to the monitor host when all its tests pass (launchd every "
                        "10 minutes, --install-schedule); verified on the host, rolled back on failure",
                        "--apply (monitor host code and scheduled tasks)"),
 }

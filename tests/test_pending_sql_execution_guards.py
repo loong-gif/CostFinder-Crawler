@@ -81,15 +81,16 @@ def test_launchd_agent_runs_the_apply_every_5_minutes_with_logs_in_the_repositor
     assert subprocess.run(["plutil", "-lint", str(path)], capture_output=True).returncode == 0
     agent = plistlib.loads(path.read_bytes())
     assert agent["Label"] == apply.LAUNCHD_LABEL
-    assert agent["ProgramArguments"] == [str(ROOT / ".venv" / "bin" / "python3"),
-                                         str(ROOT / "scripts" / "promo_pipeline.py"), "pending-sql", "--apply"]
-    assert agent["WorkingDirectory"] == str(ROOT)
+    # 配置写的是主仓库的路径，在其他检出目录里运行测试时与 ROOT 不同
+    checkout = Path(agent["WorkingDirectory"])
+    assert agent["ProgramArguments"] == [str(checkout / ".venv" / "bin" / "python3"),
+                                         str(checkout / "scripts" / "promo_pipeline.py"), "pending-sql", "--apply"]
     assert agent["StartInterval"] == 300
     assert "StartCalendarInterval" not in agent
-    log_dir = ROOT / "output" / "launchd"
+    log_dir = checkout / "output" / "launchd"
     assert agent["StandardOutPath"] == str(log_dir / "pending_sql_apply.log")
     assert agent["StandardErrorPath"] == str(log_dir / "pending_sql_apply.log")
-    assert subprocess.run(["git", "check-ignore", "-q", str(log_dir / "pending_sql_apply.log")], cwd=ROOT).returncode == 0
+    assert subprocess.run(["git", "check-ignore", "-q", "output/launchd/pending_sql_apply.log"], cwd=ROOT).returncode == 0
 
 
 def test_install_copies_the_repository_plist_and_creates_the_log_directory(tmp_path):

@@ -241,7 +241,9 @@ discovery_lock=open(discovery/".lock","a+")
 fcntl.flock(discovery_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 backup=base/"price_sync_backups"/datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
 backup.mkdir(parents=True,exist_ok=True)
+(backup/".full_deploy").touch()
 archive=tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode="r:gz")
+absent=[member.name for member in archive.getmembers() if not (base/member.name).exists()]
 count=0
 for member in archive.getmembers():
     relative=Path(member.name)
@@ -269,16 +271,23 @@ for folder in MIRRORED_DIRS:
 (base/"run_ocr_service.sh").chmod(0o755)
 (base/"run_qa_dashboard.sh").chmod(0o755)
 (base/"run_services.sh").chmod(0o755)
-# DEPLOYED_AT 只在导入检查通过后更新：按部署时间暂停的页面与批次在代码可用时才恢复
-check=subprocess.run([str(base/".venv/bin/python"),"-c",IMPORT_CHECK],cwd=base,capture_output=True,text=True)
-if check.returncode:
-    raise SystemExit("import check failed, backup "+str(backup)+": "+check.stderr[-500:])
+# 两把锁一直持有到检查结束：定时任务不会运行没有通过检查的代码。任一检查不通过就恢复原来的文件，DEPLOYED_AT 不变；
+# 它只在全部通过后更新，按部署时间暂停的页面与批次在代码可用时才恢复
+for name,arguments in (("import check",["-c",IMPORT_CHECK]),("model check",["-m","utils.host_model_check"])):
+    check=subprocess.run([str(base/".venv/bin/python"),*arguments],cwd=base,capture_output=True,text=True)
+    if check.returncode:
+        for relative in absent:
+            (base/relative).unlink(missing_ok=True)
+        for prior in backup.rglob("*"):
+            if prior.is_file() and prior.name != ".full_deploy":
+                target=base/prior.relative_to(backup); target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(prior,target)
+        raise SystemExit(name+" failed, restored: "+(check.stdout.strip() or check.stderr)[-200:])
 (base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
 print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
 '''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
         "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE))
-    # 与组件部署相同：导入检查在主机忙时超过默认的 60 秒
-    print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host,timeout=300))
+    # 导入检查在主机忙时要一两分钟，模型检查最多再要几分钟
+    print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host,timeout=900))
 
 
 def main():

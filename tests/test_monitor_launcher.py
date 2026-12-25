@@ -71,27 +71,40 @@ def test_deploy_leaves_the_server_control_file_alone(monkeypatch):
     assert len(sent) == 1 and "price_sync_control" not in sent[0] and "write_enabled" not in sent[0]
 
 
-def test_deploy_removes_code_deleted_from_the_repository_and_keeps_state(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model_check", [0, 1])
+def test_deploy_removes_code_deleted_from_the_repository_and_keeps_state(tmp_path, monkeypatch, model_check):
     from scripts import deploy_monitor_price_sync as deploy
     server = tmp_path / "server"
     stale = {"utils/monitor_frequency.py": "old", "scripts/monitor_schedule.py": "old",
              "config/firecrawl_monitor_migration.json": "{}"}
     for relative, text in {**stale, "utils/__pycache__/monitor_frequency.cpython-314.pyc": "pyc",
-                           "state/firecrawl_monitors.json": "{}", "state/costfinder.db": "db"}.items():
+                           "state/firecrawl_monitors.json": "{}", "state/costfinder.db": "db",
+                           "DEPLOYED_AT": "earlier\n", "utils/monitor_changes.py": "previous", "run_services.sh": "previous"}.items():
         (server / relative).parent.mkdir(parents=True, exist_ok=True)
         (server / relative).write_text(text)
-    # 部署后用服务器的 venv 做导入检查：测试目录的 venv 指向本机解释器
+    # 部署后用服务器的 venv 做导入检查：测试目录的 venv 指向本机解释器；模型检查的结果由参数给出
     (server / ".venv" / "bin").mkdir(parents=True)
     venv_python = server / ".venv" / "bin" / "python"
-    venv_python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    venv_python.write_text(f'#!/bin/sh\ncase "$*" in *host_model_check*) echo checked; exit {model_check};; esac\n'
+                           f'exec "{sys.executable}" "$@"\n')
     venv_python.chmod(0o755)
+
+    def files():
+        return {str(path.relative_to(server)): path.read_bytes() for path in server.rglob("*") if path.is_file()
+                and not {"__pycache__", "price_sync_backups"} & set(path.relative_to(server).parts) and path.suffix != ".lock"
+                and path.name not in (".lock", ".monitor.lock")}
+    before = files()
     sent = []
     monkeypatch.setattr(deploy, "remote_python", lambda code, **kwargs: sent.append((code, kwargs["stdin"])) or "")
     deploy.deploy("firecrawl", False, "0" * 40)
     [(code, stdin)] = sent
     # 运行服务器上执行的那段代码，部署目录换成测试目录
-    result = subprocess.run([sys.executable, "-c", code.replace(BASE, str(server))], input=stdin,
-                            capture_output=True, check=True)
+    result = subprocess.run([sys.executable, "-c", code.replace(BASE, str(server))], input=stdin, capture_output=True)
+    if model_check:
+        # 模型检查不通过：替换的、删除的、新增的文件与 DEPLOYED_AT 全部回到部署前
+        assert result.returncode and b"model check failed, restored: checked" in result.stderr
+        assert files() == before
+        return
     report = json.loads(result.stdout)
     assert sorted(report["files_removed"]) == sorted(stale)
     for relative in stale:
@@ -101,7 +114,7 @@ def test_deploy_removes_code_deleted_from_the_repository_and_keeps_state(tmp_pat
     assert (server / "utils" / "monitor_changes.py").is_file() and (server / "scripts" / "topic_search.py").is_file()
     assert (server / "state" / "firecrawl_monitors.json").read_text() == "{}"
     assert (server / "state" / "costfinder.db").read_text() == "db"
-    assert (server / "DEPLOYED_AT").read_text().strip()
+    assert (server / "DEPLOYED_AT").read_text() != "earlier\n"
 
 
 def test_services_launcher_starts_dockerd_only_when_it_is_down_then_the_containers(tmp_path):

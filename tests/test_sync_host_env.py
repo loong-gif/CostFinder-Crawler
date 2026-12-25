@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 import sys
@@ -105,16 +106,32 @@ def test_the_extraction_check_uses_the_client_the_host_would_build(host, monkeyp
     # 模型名不含 gemini 时按主机的 LLM_BACKEND 选客户端
     [problem] = sync_host_env.unusable(NEW, ["LLM_API_KEY"], {**settings, "LLM_BACKEND": "gemini_native", "LLM_MODEL": "tuned"})
     assert "404" in problem and asked == [("GeminiNativeClient", "tuned", "new-key")]
-    assert sync_host_env.unusable(NEW, ["LLM_API_KEY"], {**settings, "LLM_BACKEND": "cpa", "LLM_MODEL": "gpt-6-luna"}) == []
+    # 主机的抽取用 CPA 时，这把密钥仍要经 Gemini 接口确认可用
+    keys = []
+
+    def post_gemini(state, questions):
+        keys.append(os.environ["GEMINI_API_KEY"])
+        raise requests.HTTPError("402 depleted")
+
+    monkeypatch.setattr(sync_host_env.decision_model, "_post_gemini", post_gemini)
+    [problem] = sync_host_env.unusable(NEW, ["LLM_API_KEY"], {**settings, "LLM_BACKEND": "cpa", "LLM_MODEL": "gpt-6-luna"})
+    assert "402" in problem and keys == ["new-key"] and len(asked) == 1
 
 
-def test_overlapping_syncs_write_once_and_an_unchecked_change_is_refused(host):
+@pytest.mark.parametrize("line", ['LLM_MODEL="other-model"', 'LLM_BACKEND="cpa"', 'LLM_API_KEY="new-key"'])
+def test_a_host_change_after_the_check_is_not_written(host, line):
+    remote, local, sent = host
+    checked = host_env.sync(NEW, base=str(remote.parent))
+    remote.write_text(REMOTE + line + "\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        host_env.sync(NEW, checked=checked, base=str(remote.parent))
+    assert remote.read_text() == REMOTE + line + "\n"
+
+
+def test_overlapping_syncs_write_once(host):
     remote, local, sent = host
     base = str(remote.parent)
-    with pytest.raises(subprocess.CalledProcessError):
-        host_env.sync(NEW, checked=["GEMINI_API_KEY"], base=base)
-    assert remote.read_text() == REMOTE
-    checked = host_env.sync(NEW, base=base)["changed"]
+    checked = host_env.sync(NEW, base=base)
     with ThreadPoolExecutor(6) as pool:
         written = list(pool.map(lambda _: host_env.sync(NEW, checked=checked, base=base)["changed"], range(6)))
     assert sorted(written) == [[]] * 5 + [["LLM_API_KEY", "GEMINI_API_KEY"]]

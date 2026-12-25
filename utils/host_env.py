@@ -25,9 +25,11 @@ def write(target, content):
 lock = open(path.with_name(".env.lock"), "a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 content, old = path.read_bytes(), dotenv_values(path)
-changed = [name for name, value in request["values"].items() if old.get(name) != value]
+current = {"changed": [name for name, value in request["values"].items() if old.get(name) != value],
+           "settings": {name: old.get(name) or "" for name in request["settings"]}}
+changed = current["changed"]
 if changed and request["checked"] is not None:
-    if changed != request["checked"]:
+    if current != request["checked"]:
         sys.exit("host_env_changed_since_check")
     kept = [line for line in content.decode().splitlines() if line.partition("=")[0].strip() not in changed]
     lines = kept + [name + "=" + json.dumps(request["values"][name]) for name in changed]
@@ -38,13 +40,13 @@ if changed and request["checked"] is not None:
         sys.exit("host_env_rewrite_mismatch")
     write(path.with_name(".env.previous"), content)
     os.replace(staged, path)
-print(json.dumps({"changed": changed, "settings": {name: old.get(name) or "" for name in request["settings"]}}))
+print(json.dumps(current))
 '''
 
 
-def sync(values: Mapping[str, str], *, checked: list[str] | None = None, host: str = HOST, base: str = BASE) -> dict:
+def sync(values: Mapping[str, str], *, checked: dict | None = None, host: str = HOST, base: str = BASE) -> dict:
     """返回 changed（主机上与 values 不同的变量名）与 settings（主机的模型设置）。
-    checked 是上一次返回并已通过预检的变量名，给出时写入主机。"""
+    checked 是上一次的返回值，按它通过预检之后给出，写入主机；主机在此期间变了就不写入，下一轮重新预检。"""
     code = ("import subprocess,sys\n"
             f"sys.exit(subprocess.run([{base + '/.venv/bin/python'!r},'-c',{_REMOTE!r}],"
             "input=sys.stdin.buffer.read()).returncode)\n")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import plistlib
 import subprocess
 import sys
@@ -12,15 +13,17 @@ from utils import host_code
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHERS = ("def {name}():\n    return b'daily {version}'\n")
-# 与真实部署脚本相同的约定：先备份被替换与被删除的文件，再写入代码、启动文件与 DEPLOYED_COMMIT
+# 与真实部署脚本相同的约定：先备份被替换与被删除的文件，再写入代码、启动文件、文件清单、DEPLOYED_COMMIT 与 DEPLOYED_AT。
+# 主机端检查不通过时就地恢复由 tests/test_monitor_launcher.py 用真实部署代码验证；提交里有 interrupted 时模拟写完后连接中断
 DEPLOY = '''
-import shutil, subprocess, sys
+import json, shutil, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, ".")
 from utils.monitor_launchers import data_quality_launcher
 base = Path({base!r})
 backup = base / "price_sync_backups" / "20261226_000000"
 backup.mkdir()
+(backup / ".full_deploy").touch()
 def keep(path):
     if path.exists():
         (backup / path.relative_to(base)).parent.mkdir(parents=True, exist_ok=True)
@@ -33,6 +36,10 @@ for path in [p for d in ("utils", "scripts") for p in (base / d).rglob("*.py") i
 keep(base / "run_data_quality_daily.sh"); (base / "run_data_quality_daily.sh").write_bytes(data_quality_launcher())
 keep(base / "DEPLOYED_COMMIT")
 (base / "DEPLOYED_COMMIT").write_text(subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout)
+keep(base / "DEPLOYED_FILES.json"); (base / "DEPLOYED_FILES.json").write_text(json.dumps(sorted(new)))
+(base / "DEPLOYED_AT").write_text("now")
+if Path("interrupted").exists():
+    sys.exit("RuntimeError: remote_operation_failed:connection lost")
 '''
 
 
@@ -73,8 +80,8 @@ def setup(tmp_path, monkeypatch) -> Setup:
     first = env.commit({
         ".gitignore": "output/\noutputs/\nstate/\n__pycache__/\n", "utils/__init__.py": "", "utils/a.py": "VALUE = 1\n", "utils/removed.py": "",
         "utils/monitor_launchers.py": LAUNCHERS.format(name="data_quality_launcher", version=1),
-        "utils/host_model_check.py": "print('ok')\n", "scripts/deploy_monitor_price_sync.py": DEPLOY.format(base=str(base)),
-        "tests/test_known.py": "def test_known():\n    assert False\n"})
+        "scripts/deploy_monitor_price_sync.py": DEPLOY.format(base=str(base)),
+        "tests/test_known.py": "def test_known():\n    pass\n"})
     for folder in ("price_sync_backups", "state/scheduled_discovery", ".venv/bin"):
         (base / folder).mkdir(parents=True)
     python = base / ".venv" / "bin" / "python"
@@ -86,16 +93,16 @@ def setup(tmp_path, monkeypatch) -> Setup:
         target.write_bytes(path.read_bytes())
     (base / "run_data_quality_daily.sh").write_bytes(b"daily 1")
     (base / "DEPLOYED_COMMIT").write_text(first + "\n")
+    (base / "DEPLOYED_AT").write_text("earlier\n")
+    (base / "DEPLOYED_FILES.json").write_text("[]")
 
     def remote_python(code, *, stdin=b"", host=None, timeout=None):
         return subprocess.run([sys.executable, "-B", "-c", code], input=stdin, capture_output=True, check=True).stdout.decode()
 
     monkeypatch.setattr(host_code, "remote_python", remote_python)
-    for name in ("host_state", "verify"):
-        real = getattr(host_code, name)
-        monkeypatch.setattr(host_code, name, lambda host, real=real: real(host, str(base)))
-    rollback = host_code.rollback
-    monkeypatch.setattr(host_code, "rollback", lambda before, host: rollback(before, host, str(base)))
+    host_state, rollback = host_code.host_state, host_code.rollback
+    monkeypatch.setattr(host_code, "host_state", lambda host: host_state(host, str(base)))
+    monkeypatch.setattr(host_code, "rollback", lambda before, host: rollback(before, host, str(base), wait_seconds=0))
     monkeypatch.setattr(sync_host_code, "PROJECT_ROOT", repo)
     monkeypatch.setattr(sync_host_code, "RELEASES", repo / "output" / "host_release")
     monkeypatch.setattr(sync_host_code, "RECORD_PATH", repo / "state" / "host_code_sync.json")
@@ -124,14 +131,13 @@ def test_only_the_committed_version_is_deployed_and_the_working_copy_is_untouche
     assert run(monkeypatch, "--apply") == 0 and len(setup.sent) == 1
 
 
-def test_a_new_test_failure_blocks_the_deploy_and_is_reported_once(setup, monkeypatch):
-    # test_known 在主机当前版本上同样失败，不阻止部署；新增的失败阻止
+def test_any_test_failure_blocks_the_deploy_and_is_reported_once(setup, monkeypatch):
     setup.commit({"utils/a.py": "VALUE = 2\n", "tests/test_new.py": "import pytest\n@pytest.mark.parametrize('v', ['a b'])\n"
                                                                     "def test_new(v):\n    assert False\n"})
     before = setup.host()
     assert [run(monkeypatch, "--apply") for _ in range(2)] == [1, 1]
     assert setup.host() == before and len(setup.sent) == 1
-    assert "tests/test_new.py::test_new[a b]" in setup.sent[0] and "test_known" not in setup.sent[0]
+    assert "1 项测试没有通过" in setup.sent[0] and "tests/test_new.py::test_new[a b]" in setup.sent[0]
 
 
 @pytest.mark.parametrize("path", ["utils/a.py", "utils/host_only.py", "run_data_quality_daily.sh"])
@@ -162,14 +168,42 @@ def test_a_reviewed_host_change_may_be_replaced_until_it_changes_again(setup, mo
     assert run(monkeypatch, "--apply") == 0 and setup.host()["utils/a.py"] == b"VALUE = 2\n"
 
 
-def test_a_failed_host_check_restores_every_file_and_is_not_retried(setup, monkeypatch):
-    commit = setup.commit({"utils/a.py": "VALUE = 2\n", "utils/removed.py": None, "utils/added.py": "",
-                           "utils/monitor_launchers.py": LAUNCHERS.format(name="data_quality_launcher", version=2),
-                           "utils/host_model_check.py": "raise SystemExit('cpa_image_fallback wrong_answer')\n"})
+INTERRUPTED = {"utils/a.py": "VALUE = 2\n", "utils/removed.py": None, "utils/added.py": "", "interrupted": "",
+               "utils/monitor_launchers.py": LAUNCHERS.format(name="data_quality_launcher", version=2)}
+
+
+def test_an_interrupted_deploy_is_restored_and_not_retried(setup, monkeypatch):
+    commit = setup.commit(INTERRUPTED)
     before = setup.host()
     assert run(monkeypatch, "--apply") == 1
-    assert setup.host() == before and "cpa_image_fallback" in setup.sent[0] and commit[:8] in setup.sent[0]
+    assert setup.host() == before and "connection lost" in setup.sent[0] and commit[:8] in setup.sent[0]
     assert run(monkeypatch, "--apply") == 0 and setup.host() == before and len(setup.sent) == 1
+
+
+@pytest.mark.parametrize("obstacle", ["busy", "unreachable"])
+def test_recovery_waits_for_the_host_and_never_reports_an_unrestored_host_as_in_sync(setup, monkeypatch, obstacle):
+    setup.commit(INTERRUPTED)
+    before = setup.host()
+    if obstacle == "busy":
+        with (setup.base / "state" / "scheduled_discovery" / ".lock").open("a") as running:
+            fcntl.flock(running, fcntl.LOCK_EX)
+            assert run(monkeypatch, "--apply") == 1
+            broken = setup.host()
+            assert broken != before
+            assert run(monkeypatch, "--apply") == 1 and setup.host() == broken
+    else:
+        rollback = host_code.rollback
+
+        def unreachable(*args):
+            raise RuntimeError("remote_operation_failed:timed out")
+
+        monkeypatch.setattr(host_code, "rollback", unreachable)
+        assert [run(monkeypatch, "--apply") for _ in range(2)] == [1, 1] and setup.host() != before
+        monkeypatch.setattr(host_code, "rollback", rollback)
+    assert len(setup.sent) == 1 and "还没有恢复" in setup.sent[0]
+    assert run(monkeypatch) == 1 and setup.host() != before  # 不带 --apply 时不改主机
+    assert run(monkeypatch, "--apply") == 1 and setup.host() == before and "已恢复" in setup.sent[1]
+    assert run(monkeypatch, "--apply") == 0 and len(setup.sent) == 2
 
 
 def test_a_host_version_outside_main_is_refused(setup, monkeypatch):
