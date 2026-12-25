@@ -143,13 +143,16 @@ def non_promotable_reason(offer: Dict[str, Any], card: str | None = None) -> str
     # offer 原文本身必须是完整陈述（只有价格的 "$689" 不是，即使卡片里写了套餐内容）
     if price_only([raw])[0]:
         return "fragment_offer_text"
+    # 从条款里截出的残缺片段也带有购买限制，先判断是否完整，再判断是不是条款段落
+    kind = offer_kind(raw, card)
+    if kind == "fragment_offer_text":
+        return kind
     # 卡片后追加的条款段落是条件证据（决策第 4 条），offer 原文应取自卡片正文
     if terms_paragraphs([raw])[0]:
         return TERMS_PARAGRAPH
     # 卡片条款写明价格就是常规（批量）价格时，所谓节省是相对单次价格的比较，不是促销
     if regular_prices([(raw, card)])[0]:
         return REGULAR_PRICE
-    kind = offer_kind(raw, card)
     if kind in UNPROMOTABLE_KINDS:
         return kind
     # 折扣对象看全部 item 名称（名称有结构问题时同样要问对象是什么）

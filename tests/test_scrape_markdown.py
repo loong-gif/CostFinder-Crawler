@@ -64,6 +64,17 @@ def test_denoise_removes_growth99_and_tracking_debug() -> None:
     assert "Tracking Debug" not in out
 
 
+def test_denoise_keeps_sections_after_a_price_followed_by_a_form() -> None:
+    raw = (
+        "# Membership\n\n$295/month\n\n"
+        "Growth99+\n\nLead Capture Form\n\n"
+        "## Botox Special\n\nBotox $10/unit through August 31.\n"
+    )
+    out = denoise_scrape_markdown(raw)
+    assert "$295/month" in out and "Botox $10/unit" in out
+    assert "Growth99" not in out
+
+
 def test_denoise_trims_leading_skip_link() -> None:
     raw = "[Skip to content](https://x.com)\n\n- phone\n\n# Pricing\n\nBotox $12/unit"
     out = denoise_scrape_markdown(raw)

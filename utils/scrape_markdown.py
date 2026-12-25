@@ -96,19 +96,28 @@ def _cut_trailing_widget_blocks(text: str) -> str:
     return text
 
 
+def _section_entry(part: str) -> tuple[str, str]:
+    heading, _, body = part.lstrip("#").strip().partition("\n")
+    return heading.strip(), " ".join(body.split())[:300]
+
+
 def _drop_noise_sections(text: str) -> str:
     parts = re.split(r"(?m)(?=^#{1,6}\s+)", text)
     if len(parts) <= 1:
         return text
     sections = [part for part in parts if part.strip()]
-    headed = [part for part in sections if part.startswith("#")]
+    # 段落正文后面可能接着表单等小组件：整段像模板文字时，去掉小组件后仍是正文的部分照常保留
+    trimmed = {part: _cut_trailing_widget_blocks(part) for part in sections if part.startswith("#")}
+    asked = list(dict.fromkeys(text for pair in trimmed.items() for text in pair))
     # 各小标题连同段落开头一次请求判断是否是网站模板文字（表单、cookie、订阅、页脚、调试输出等）
-    entries = []
-    for part in headed:
-        heading, _, body = part.lstrip("#").strip().partition("\n")
-        entries.append((heading.strip(), " ".join(body.split())[:300]))
-    noise = {id(part) for part, flag in zip(headed, boilerplate(entries)) if flag}
-    return _normalize_blank_lines("".join(part for part in sections if id(part) not in noise))
+    noise = dict(zip(asked, boilerplate([_section_entry(text) for text in asked])))
+    kept = []
+    for part in sections:
+        if not noise.get(part):
+            kept.append(part)
+        elif not noise[trimmed[part]] and _section_entry(trimmed[part])[1]:
+            kept.append(trimmed[part] + "\n\n")
+    return _normalize_blank_lines("".join(kept))
 
 
 def _drop_skip_lines(text: str) -> str:

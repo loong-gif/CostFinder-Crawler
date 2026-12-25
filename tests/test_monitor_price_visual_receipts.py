@@ -48,7 +48,7 @@ def test_prepare_event_refreshes_old_ego_record_for_current_dual_evidence(tmp_pa
         rendered.append(url)
         return {"url":url,"final_url":url,"accessible":True,"text":"current DOM","image_review_required":True}
     monkeypatch.setattr(runner, "render_page", current_render)
-    monkeypatch.setattr(runner, "extract_evidence", lambda artifact, browser, directory, client, service_names: {"browser": browser})
+    monkeypatch.setattr(runner, "extract_evidence", lambda artifact, browser, *a: {"browser": browser})
     monkeypatch.setattr(runner, "build_plan", lambda source, graph, evidence, protections, rejected=():
                         {"status": "ready", "operations": [], "review": [], "evidence": evidence})
     plan = runner.prepare_event(path, snapshot, {}, tmp_path)

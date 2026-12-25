@@ -37,13 +37,13 @@ def test_scrape_response_to_row_fields_api_envelope() -> None:
             "id": "job-1",
             "creditsUsed": 2,
             "data": {
-                "markdown": "# hi",
+                "markdown": "# Botox Specials\n\nBotox $10/unit",
                 "links": ["https://example.com/a"],
                 "metadata": {"title": "Hi", "statusCode": 200},
             },
         }
     )
-    assert row["markdown"] == "# hi"
+    assert row["markdown"] == "# Botox Specials\n\nBotox $10/unit"
     assert row["links"] == ["https://example.com/a"]
     assert row["metadata"]["title"] == "Hi"
     assert row["scrape_job_id"] == "job-1"

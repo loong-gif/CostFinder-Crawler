@@ -1,4 +1,5 @@
 from utils.recent_raw_extraction import (
+    SWAPPED_ZERO,
     build_promotion_content,
     expand_promotion_content,
     extract_promotion_content_from_markdown,
@@ -223,6 +224,13 @@ def test_validate_promotion_rejects_ocr_garbage() -> None:
         "promotion_content": ["BUY 4O UNITS", "&GETFREEA SKINBETTER", "20%0FF"],
     }
     assert not validate_promotion(item, "").accepted
+
+
+def test_swapped_zero_check_only_matches_misread_digits() -> None:
+    for text in ("BUY 4O UNITS", "20%0FF", "SAVE $1O TODAY"):
+        assert SWAPPED_ZERO.search(text), text
+    for text in ("20% OFF", "H2O Facial", "CO2 Laser $1,000", "0% APR", "$100 OFF", "40 UNITS", "O2 facial"):
+        assert not SWAPPED_ZERO.search(text), text
 
 
 def test_build_promotion_content_prefers_markdown_over_ocr_llm() -> None:

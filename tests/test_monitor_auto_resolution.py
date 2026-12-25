@@ -50,12 +50,26 @@ def test_duplicate_quote_on_the_page_is_written_once():
     assert sum(op["table"] == "promo_offer_master" and op["action"] == "insert" for op in plan["operations"]) == 1
 
 
-def test_offer_that_differs_only_by_membership_is_added_as_its_own_offer():
+def _offer_inserts(plan):
+    return [op for op in plan["operations"] if op["table"] == "promo_offer_master" and op["action"] == "insert"]
+
+
+def test_offer_that_now_requires_membership_updates_its_own_record():
+    # 同价、同项目，页面改写为仅限会员：沿用原记录，不另外新增
     member = _offer(offer_raw_text="Members: " + RAW, is_membership_required=True)
     plan = build_plan(SOURCE, _graph(), _evidence([member]), {})
     assert plan["status"] == "ready" and plan["review"] == [], plan
-    inserted = [op for op in plan["operations"] if op["table"] == "promo_offer_master" and op["action"] == "insert"]
-    assert len(inserted) == 1 and inserted[0]["values"]["is_membership_required"] is True
+    assert _operation(plan, "promo_offer_master", 4)["values"]["is_membership_required"] is True
+    assert _offer_inserts(plan) == []
+
+
+def test_member_price_beside_the_public_price_is_added_as_its_own_offer():
+    member = _offer(offer_raw_text="Members: " + RAW.replace("$350", "$300"), discount_price=300,
+                    is_membership_required=True)
+    plan = build_plan(SOURCE, _graph(), _evidence([_offer(), member]), {})
+    assert plan["status"] == "ready" and plan["review"] == [], plan
+    assert [op["values"]["discount_price"] for op in _offer_inserts(plan)] == [300]
+    assert not any(op["table"] == "promo_offer_master" and op["id"] == 4 for op in plan["operations"])
 
 
 def test_contradictory_savings_keep_the_stated_prices_and_drop_the_derived_amount():
@@ -92,8 +106,10 @@ def test_member_price_without_a_non_member_price_stores_null_regular_price():
     offer = _offer(offer_raw_text=raw, regular_price=None, is_membership_required=True)
     plan = build_plan(SOURCE, _graph(), _evidence([offer]), {})
     assert plan["status"] == "ready" and plan["review"] == [], plan
-    inserted = next(op for op in plan["operations"] if op["table"] == "promo_offer_master")
-    assert inserted["values"]["regular_price"] is None and inserted["values"]["discount_price"] == 350
+    # 现有记录的折后价同为 $350，计划只写有变化的字段
+    values = _operation(plan, "promo_offer_master", 4)["values"]
+    assert values["regular_price"] is None and values["is_membership_required"] is True
+    assert "discount_price" not in values and _offer_inserts(plan) == []
 
 
 def test_several_items_without_a_package_flag_are_written_as_a_package():

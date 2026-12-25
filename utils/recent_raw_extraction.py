@@ -13,6 +13,8 @@ SHARED_HOSTS = {"facebook.com", "zoca.com"}
 # 金额、百分比与单价的书写格式
 PRICE_FORMAT = re.compile(r"[$€£]\s?\d|\d+(?:\.\d+)?\s*%|\bper\s+unit\b|/\s?unit\b", re.IGNORECASE)
 PROMOTION_SMASHED_WORD = re.compile(r"[a-z][A-Z]{2,}[a-zA-Z]*")
+# OCR 把数字 0 与字母 O 认反：数字后面跟字母 O（4O UNITS），或单词以数字 0 开头（0FF）
+SWAPPED_ZERO = re.compile(r"(?<!\w)(?:\d+O(?!\w)|0[A-Z]{2,})")
 
 
 @dataclass(frozen=True)
@@ -158,9 +160,10 @@ class Judged(NamedTuple):
 
 def _judge(texts: Sequence[str]) -> dict[str, Judged]:
     """每段文字（按 _normalize_compare_text 规范化）的判断；同一页面的文字一起问决策模型。
-    单词粘连、过长无空格的文字是结构问题，不再问模型；短文字只有写了价格或折扣才合格。"""
+    单词粘连、0 与 O 认反、过长无空格的文字是结构问题，不再问模型；短文字只有写了价格或折扣才合格。"""
     unique = list(dict.fromkeys(text for text in (_normalize_compare_text(t) for t in texts) if text))
-    broken = {text for text in unique if PROMOTION_SMASHED_WORD.search(text) or (len(text) > 18 and " " not in text)}
+    broken = {text for text in unique if PROMOTION_SMASHED_WORD.search(text) or SWAPPED_ZERO.search(text)
+              or (len(text) > 18 and " " not in text)}
     asked = [text for text in unique if text not in broken]
     kinds = dict(zip(asked, segment_kinds(asked)))
     judged: dict[str, Judged] = {}
