@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import sys
+import time
 import tempfile
 from pathlib import Path
 from typing import Any, Mapping
@@ -30,14 +32,40 @@ MONITOR_TABLES = {
 }
 
 
+READ_ONLY_RETRIES = 4
+READ_ONLY_BACKOFF_SECONDS = 2
+# 只读查询遇到这些 HTTP 状态时重试；4xx 不在其中
+RETRY_STATUS_CODES = frozenset({500, 502, 503, 504, 520, 521, 522, 523, 524})
+
+
 def run_read_only(query: str) -> list[dict[str, Any]]:
     """在只读事务中执行查询并返回结果行；写入语句由数据库拒绝（SQLSTATE 25006）。"""
     # 主机上的启动脚本不导出令牌，从部署目录的 .env 读取
     load_dotenv(ENV_FILE)
     session = requests.Session()
     session.trust_env = False
-    response = session.post(QUERY_URL, json={"query": query}, timeout=600,
-                            headers={"Authorization": f"Bearer {os.environ['SUPABASE_READONLY_TOKEN']}"})
+    # api.supabase.com 偶发 DNS 解析失败或连接超时：只读查询按 2/4/8/16 秒退避重试
+    for attempt in range(READ_ONLY_RETRIES + 1):
+        try:
+            response = session.post(QUERY_URL, json={"query": query}, timeout=600,
+                                    headers={"Authorization": f"Bearer {os.environ['SUPABASE_READONLY_TOKEN']}"})
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            if attempt >= READ_ONLY_RETRIES:
+                raise
+            delay = READ_ONLY_BACKOFF_SECONDS * (2 ** attempt)
+            print(f"supabase_snapshot_retry: {type(exc).__name__} on attempt {attempt + 1}; retrying in {delay:g}s",
+                  file=sys.stderr, flush=True)
+            time.sleep(delay)
+            continue
+        # 网关偶发 5xx（run 7214：一次 502 即让 failure_retry 以退出码 1 结束）同样按 2/4/8/16 秒退避重发；
+        # 4xx（令牌、SQL、写入被拒）不重试；重试用尽后照旧抛出最后一次的 HTTP 错误
+        if response.status_code in RETRY_STATUS_CODES and attempt < READ_ONLY_RETRIES:
+            delay = READ_ONLY_BACKOFF_SECONDS * (2 ** attempt)
+            print(f"supabase_snapshot_retry: HTTP {response.status_code} on attempt {attempt + 1}; retrying in {delay:g}s",
+                  file=sys.stderr, flush=True)
+            time.sleep(delay)
+            continue
+        break
     response.raise_for_status()
     return response.json()
 

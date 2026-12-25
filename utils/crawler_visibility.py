@@ -77,17 +77,27 @@ def _image_hint(element) -> Tuple[str, str, str]:
     return str(element.get("alt", "")).strip(), url, str(element.get("title", "")).strip()
 
 
-def _markup_reasons(elements: List, boxes: Dict[int, Box], classify_images: bool) -> Set[str]:
+def _markup_reasons(elements: List, boxes: Dict[int, Box], classify_images: bool,
+                    visibility_keyframes: bool) -> Set[str]:
     reasons: Set[str] = set()
+    hints = []
     # 页面发现只判定可见文字；监控还要检查用途未能确认的图片。
-    hints = [_image_hint(element) for element in elements if not boxes[id(element)].hidden
-             and element.name in ("img", "source")] if classify_images else []
-    if any(not any(hint) for hint in hints) or any(kind != SITE_GRAPHIC for kind in image_kinds(hints)):
-        reasons.add("image_promo_candidate")
     for element in elements:
         box = boxes[id(element)]
+        if classify_images and element.name == "source" and element.parent.name == "picture":
+            image = element.find_next_sibling("img")
+            if image is not None:
+                image_box = boxes[id(image)]
+                if not image_box.hidden and image_box.values["visibility"] not in ("hidden", "collapse"):
+                    hints.append(_image_hint(element))
         if box.hidden:
             continue
+        if classify_images and element.name == "img":
+            if box.values["visibility"] not in ("hidden", "collapse"):
+                hints.append(_image_hint(element))
+            elif visibility_keyframes:
+                # shortcut: 不匹配动画名称，有可见性关键帧即复核隐藏图片；误触发复核增多时再细化。
+                reasons.add("css_image_visibility_animation")
         if element.name in EMBEDDED_TAGS:
             reasons.add("embedded_content")
         classes = element.get("class", [])
@@ -96,6 +106,8 @@ def _markup_reasons(elements: List, boxes: Dict[int, Box], classify_images: bool
         animated = any(str(element.get(name, "none")).strip().lower() not in ("none", "") for name in ANIMATION_ATTRIBUTES)
         if animated or ANIMATION_CLASSES & set(classes):
             reasons.add("js_animation")
+    if any(not any(hint) for hint in hints) or any(kind != SITE_GRAPHIC for kind in image_kinds(hints)):
+        reasons.add("image_promo_candidate")
     return reasons
 
 
@@ -122,7 +134,7 @@ def assess_page(markdown: str, raw_html: Optional[str], facts: Iterable[str] = (
     boxes, value_reasons = compute_boxes(cascade)
     text = _visible_text(soup, boxes)
     reasons |= (collector.reasons | cascade.reasons | value_reasons
-                | _markup_reasons(cascade.index.elements, boxes, classify_images)
+                | _markup_reasons(cascade.index.elements, boxes, classify_images, collector.visibility_keyframes)
                 | _text_reasons(text, len(soup.find_all("script")), facts))
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
     return PageAssessment(bool(reasons), tuple(sorted(reasons)), text, digest)

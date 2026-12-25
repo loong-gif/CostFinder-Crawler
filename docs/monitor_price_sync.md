@@ -70,7 +70,7 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 不会被每小时重新打开。
 数据质量审计入口为 `run_data_quality_daily.sh`，由每小时 05 分触发的 Windows 任务
 `CostFinderDataQualityDaily` 运行；脚本只在上海时间 **09** 点执行，其余小时直接退出，因此不受太平洋
-夏令时影响。它依次运行 `deactivate-expired`、`quality --management-api --recheck` 与 `state-retention --apply`，
+夏令时影响。它依次运行 `deactivate-expired` 和 `quality --management-api --recheck`。历史清理由[独立任务](monitor_state_retention.md)执行。质检流程中
 任一步失败即停止，并由 `run-task --notify` 发送失败通知（成功不通知；其他小时的空运行以 0 退出并覆盖任务的上次结果，
 失败只能靠通知被看见）。监控主机没有 Supabase CLI，同一条只读快照查询 `read.sql` 经 Supabase Management API 的
 只读端点执行（`utils/monitor_database_snapshot.py`，逐表核对行数）；快照、计划与报告存为 `costfinder.db` 的

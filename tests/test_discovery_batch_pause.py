@@ -1,11 +1,13 @@
 import fcntl
 import json
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from scripts import state_retention
 from utils import deployed_version, scheduled_discovery
 from utils.crawl_schedule_state import save_state
 from utils.discovery_failures import record
@@ -27,6 +29,8 @@ batch = Path(sys.argv[-1])
 mode = (batch / "mode").read_text() if (batch / "mode").exists() else ""
 if mode == "slow":
     time.sleep(60)
+if mode == "brief":
+    time.sleep(3)
 if mode == "key":
     raise KeyError("missing")
 if mode == "value":
@@ -249,6 +253,34 @@ def test_run_returns_when_the_previous_run_still_holds_the_lock(root, capsys):
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
         run()
     assert "scheduled_discovery_already_running" in capsys.readouterr().out
+
+
+def test_state_retention_gets_the_lock_because_discovery_stops_starting_batches(tmp_path, root, fake, monkeypatch,
+                                                                               capsys):
+    # run 5485：discovery 一轮接一轮持有 .lock，state-retention 等到 data_quality 截止时间仍取不到锁
+    discovery = tmp_path / "state" / "scheduled_discovery"
+    discovery.mkdir(parents=True)
+    monkeypatch.setattr(scheduled_discovery, "ROOT", discovery)
+    monkeypatch.setattr(scheduled_discovery, "MAX_PARALLEL_BATCHES", 1)
+    # 截止时间只给 state-retention：discovery 那一轮仍有时间开始下一个批次
+    monkeypatch.setattr(scheduled_discovery, "fits", lambda seconds: True)
+    first, second = crawl_batch(discovery, FIRST, "brief"), crawl_batch(discovery, SECOND, "slow")
+    worker = threading.Thread(target=run)
+    worker.start()
+    while not runs(first):
+        time.sleep(0.1)
+    monkeypatch.setenv("COSTFINDER_RUN_DEADLINE", repr(time.time() + 20))
+    monkeypatch.setattr("sys.argv", ["state-retention", "--base", str(tmp_path), "--apply"])
+    assert state_retention.main() == 0
+    worker.join()
+    assert [runs(first), runs(second)] == [1, 0]
+    assert '"phase": "discovery_yielded_to_state_retention"' in capsys.readouterr().out
+    # 等待结束后新一轮照常推进；等待期间的新一轮直接结束
+    with (discovery / scheduled_discovery.RETENTION_WAITING_LOCK).open("a") as waiting:
+        fcntl.flock(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run()
+    assert "scheduled_discovery_yields_to_state_retention" in capsys.readouterr().out
+    assert runs(second) == 0
 
 
 def test_no_batch_starts_when_the_remaining_time_is_below_the_batch_limit(root, fake, monkeypatch, capsys):

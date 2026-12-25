@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
+from uuid import uuid4
 
 from utils.ego_browser import ego_command
 from utils.page_title import is_block_page
@@ -31,9 +33,35 @@ def shard_command(shard_path: Path, out_path: Path, timeout_ms: int) -> tuple[li
     return [command, "nodejs"], f"globalThis.RR = {json.dumps(config)};\n" + RENDER_SCRIPT.read_text()
 
 
+class EgoBrowserElevated(subprocess.CalledProcessError):
+    """ego_browser_elevated：ego-browser 以管理员权限运行，被 ego lite 拒绝连接（退出码 9）。"""
+
+
+# ego lite 拒绝以管理员权限运行的 ego-browser 时输出的原文（run 7088 等 8 次 reviewed_pair_recheck 退出码 1）
+ELEVATED_MARKER = "running as administrator"
+ELEVATED_EXIT_CODE = 9
+
+
 def run_shard(shard_path: Path, out_path: Path, timeout_ms: int) -> None:
     argv, script = shard_command(shard_path, out_path, timeout_ms)
-    subprocess.run(argv, input=script, text=True, encoding="utf-8", check=True)
+    # 捕获输出后原样转发，日志与直接输出时相同；据此识别提权导致的拒绝
+    result = subprocess.run(argv, input=script, text=True, encoding="utf-8", capture_output=True)
+    if result.stdout:
+        sys.stdout.write(result.stdout)
+        sys.stdout.flush()
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+        sys.stderr.flush()
+    if result.returncode == 0:
+        return
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    if ELEVATED_MARKER in output.lower() or result.returncode == ELEVATED_EXIT_CODE:
+        message = ("ego_browser_elevated: ego lite 拒绝了以管理员权限运行的 ego-browser（退出码 "
+                   f"{result.returncode}）。不要在提权的终端或 SSH 会话里直接运行渲染任务，"
+                   "请通过非提权的 Windows 计划任务启动。")
+        print(message, file=sys.stderr, flush=True)
+        raise EgoBrowserElevated(result.returncode, argv, output=result.stdout, stderr=(result.stderr or "") + "\n" + message)
+    raise subprocess.CalledProcessError(result.returncode, argv, output=result.stdout, stderr=result.stderr)
 
 
 def render_failure(record: Optional[Mapping[str, Any]]) -> Optional[str]:
@@ -66,6 +94,10 @@ def render_pages(items: List[Dict[str, Any]], work_dir: Path, *, name: str, shar
                  timeout_ms: int = RENDER_TIMEOUT_MS, attempts: int = MAX_ATTEMPTS,
                  run: ShardRunner = run_shard) -> Dict[str, Dict[str, Any]]:
     """渲染全部页面，没有得到可用页面的再渲染，返回 {url: 渲染记录}（最后一次渲染的结果）。"""
+    # 分片名称就是 ego-lite 的任务空间名称，同名即进入同一个任务空间。并行的发现批次传入相同的 name
+    # （如 visibility-0），先结束的批次关闭共用的空间后，另一个批次报 Task space does not exist（run 7158）：
+    # 每次调用加一段随机后缀
+    name = f"{name}-{uuid4().hex[:8]}"
     records: Dict[str, Dict[str, Any]] = {}
     pending = items
     for attempt in range(1, attempts + 1):

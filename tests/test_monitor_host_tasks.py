@@ -12,6 +12,8 @@ SCHEDULED = {
                                         "-Once -At (Get-Date '00:41') -RepetitionInterval (New-TimeSpan -Hours 1)", True),
     "CostFinderDataQualityDaily": (tasks.ensure_data_quality_task, "data_quality",
                                    "-Once -At (Get-Date '00:05') -RepetitionInterval (New-TimeSpan -Hours 1)", False),
+    "CostFinderStateRetention": (tasks.ensure_state_retention_task, "state_retention",
+                                  "-Once -At (Get-Date '00:20') -RepetitionInterval (New-TimeSpan -Hours 1)", False),
     "CostFinderCrawlDue": (tasks.ensure_crawl_due_task, "crawl_due", "-Daily -At '03:30'", False),
     "CostFinderScheduledDiscovery": (tasks.ensure_discovery_task, "scheduled_discovery", "-Once -At (Get-Date '04:30')", True),
 }

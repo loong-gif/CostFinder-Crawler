@@ -46,9 +46,12 @@ def _title_key(value: str) -> str:
     return _without_marks(re.sub(r"[-‐‑–—]", " ", comparison_key(_unescape(value))))
 
 
+_US_DOLLARS = re.compile(r"(?<![\w.,$])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s+US dollars?\b", re.I)
+
+
 def _card_facts(lines: list[str]) -> frozenset[str]:
     """卡片中的金额与百分比（与渲染核验同一套规范化），用于判定价格证据是否一致。"""
-    return frozenset(anchor for line in lines for anchor in claim_anchors(line))
+    return frozenset(anchor for line in lines for anchor in claim_anchors(_US_DOLLARS.sub(r"$\1\2", line)))
 
 
 def _card_content(lines: list[str]) -> str:
@@ -83,7 +86,7 @@ def _pair_with_source_cards(blocks: list[list[str]],
       没有标题对应时，恰好一张复核卡片须同时包含全部金额与百分比及标题中的服务名称。
     - 抽取卡片的金额与百分比必须都出现在对应的复核卡片里，一张复核卡片可以对应多张抽取卡片（抽取把一张卡片拆开）；
       没有金额的抽取卡片要求复核卡片也没有金额。同一来源卡片下规范化后的完整抽取卡片重复时只写一次。
-    - 复核中没有对应的抽取卡片不写入。标题同时对应多张不同的复核卡片且无法按原文唯一对应，或价格证据不一致时返回 None，整页进入复核。
+    - 跳过无法唯一对应或价格证据不一致的卡片。没有任何卡片通过时返回 None。
     """
     titles = [_title_key(offer["title"]) for offer in quotes]
     facts = [_card_facts([offer["title"], *offer["lines"]]) for offer in quotes]
@@ -107,29 +110,31 @@ def _pair_with_source_cards(blocks: list[list[str]],
                 candidates = [index for index in candidates
                               if body and all(line in contents[index] for line in body)]
                 if len(candidates) != 1:
-                    return None
+                    continue
             index = candidates[0]
             if not (block_facts <= facts[index] if block_facts else not facts[index]):
-                return None
+                continue
         else:
             service = _service_key(block[0])
             commercial_title = _service_commercial_title(block[0])
+            # 正文开头已重复服务名时只比对一次，允许名称后的冒号有差异。
             commercial_excerpt = _card_content([commercial_title, *block[1:]])
+            body_key = _card_content(block[1:]).replace(commercial_title + ": ", commercial_title + " ", 1)
+            excerpt = body_key if body_key.startswith(commercial_title + " ") else commercial_excerpt
             price_candidates = [index for index in distinct if block_facts and block_facts <= facts[index]]
             by_price = [index for index in price_candidates if service
                         and block_facts <= _card_facts([commercial_title, *block[1:]])
-                        and commercial_excerpt and commercial_excerpt in contents[index]]
-            if not price_candidates:
-                continue
+                        and commercial_excerpt and (commercial_excerpt in contents[index]
+                            or excerpt in contents[index].replace(commercial_title + ": ", commercial_title + " "))]
             if len(by_price) != 1:
-                return None
+                continue
             index = by_price[0]
         if block_content in paired_content[index]:
             continue
         paired_content[index].add(block_content)
         confirmed.append(position)
         used.update(other for other in range(len(quotes)) if canonical[other] == index)
-    return confirmed, used
+    return (confirmed, used) if confirmed else None
 
 
 def _source_review(page: Mapping[str, Any], row: Mapping[str, Any], *, llm: Any, cache_dir: Path) -> dict[str, Any]:

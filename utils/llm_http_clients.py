@@ -184,6 +184,62 @@ class OpenAICompatibleClient:
         finish = choices[0].get("finish_reason")
         return _json_answer(content, "STOP" if finish == "stop" else finish)
 
+    def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str, **kwargs):
+        return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)], **kwargs)
+
+    def create_json_response_with_images(self, prompt: str, *, images, json_schema=None,
+                                         system_instruction="", return_metadata=False, timeout=None):
+        """OpenAI 兼容接口读图（CPA gpt-6-luna 作为 Gemini 图片读取的备用）：返回格式与 GeminiNativeClient 相同。"""
+        if not 1 <= len(images) <= 8 or sum(len(data) for data, _ in images) > 10 * 1024 * 1024:
+            raise ValueError("image_batch_limit")
+        if any(not data or not str(mime).startswith("image/") for data, mime in images):
+            raise ValueError("invalid_image")
+        content = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
+                   for data, mime in images] + [{"text": str(prompt or "")}]
+        messages: List[Dict[str, Any]] = []
+        if system_instruction.strip():
+            messages.append({"role": "system", "content": system_instruction.strip()})
+        messages.append({"role": "user", "content": content})
+        body: Dict[str, Any] = {"model": self.model, "messages": messages}
+        if json_schema:
+            body["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "structured_output", "strict": True,
+                "schema": _schema_for_structured_output(_schema_for_gemini(json_schema))}}
+        else:
+            body["response_format"] = {"type": "json_object"}
+        if not _is_reasoning_model(self.model):
+            body["temperature"] = 0
+        parsed = self._request(body, timeout=min(self.timeout, timeout) if timeout is not None else None)
+        return (parsed, {"model": self.model, "model_version": None, "usage": None}) if return_metadata else parsed
+
+    def _request(self, body: dict, timeout: float | None = None) -> dict:
+        response = self.session.post(
+            self.api_url,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+            timeout=self.timeout if timeout is None else timeout,
+        )
+        if response.status_code == 429:
+            raise RuntimeError(
+                "LLM HTTP 429: "
+                f"{response.text[:500]} "
+                f"Retry-After: {response.headers.get('Retry-After', '')}"
+            )
+        response.raise_for_status()
+        payload = response.json()
+        choices = payload.get("choices", [])
+        if not choices:
+            raise RuntimeError("LLM response missing choices")
+        message = choices[0].get("message", {})
+        content = message.get("content", "")
+        if isinstance(content, list):
+            content = "".join(item.get("text", "") for item in content if isinstance(item, dict))
+        finish = choices[0].get("finish_reason")
+        return _json_answer(content, "STOP" if finish == "stop" else finish)
+
 
 @dataclass
 class GeminiNativeClient:
@@ -225,18 +281,18 @@ class GeminiNativeClient:
             # 429：额度/限流重试用尽；402：预付费耗尽/Payment Required。二者都交给 QuotaFallbackClient 改走 CPA。
             raise LLMQuotaExceeded(
                 f"Gemini HTTP {response.status_code}: "
-                f"{response.text[:500]} "
+                f"{response.text[:1000]} "
                 f"Retry-After: {response.headers.get('Retry-After', '')}"
             )
         response.raise_for_status()
         payload = response.json()
         candidates = payload.get("candidates") or []
         if not candidates:
-            raise RuntimeError("Gemini response missing candidates")
+            raise LLMAnswerIncomplete("Gemini response missing candidates")
         parts = (candidates[0].get("content") or {}).get("parts") or []
         text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and not part.get("thought"))
         if not text.strip():
-            raise RuntimeError("Gemini response missing text")
+            raise LLMAnswerIncomplete(f"Gemini response missing text: finish_reason={candidates[0].get('finishReason')}")
         return _json_answer(text, candidates[0].get("finishReason"))
 
     def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str,
@@ -269,11 +325,11 @@ class GeminiNativeClient:
         raw = response.json()
         candidates = raw.get("candidates") or []
         if not candidates:
-            raise RuntimeError("gemini_missing_candidates")
+            raise LLMAnswerIncomplete("gemini_missing_candidates")
         parts = (candidates[0].get("content") or {}).get("parts") or []
         value = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and not p.get("thought"))
         if not value.strip():
-            raise RuntimeError("gemini_missing_text")
+            raise LLMAnswerIncomplete(f"gemini_missing_text: finish_reason={candidates[0].get('finishReason')}")
         parsed = _json_answer(value, candidates[0].get("finishReason"))
         return (parsed, {"model": self.model, "model_version": raw.get("modelVersion"),
                          "usage": raw.get("usageMetadata"), "raw_response": raw}) if return_metadata else parsed

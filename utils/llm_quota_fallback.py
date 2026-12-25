@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
 
 from utils.service_endpoints import CPA_URL
 
@@ -15,10 +20,13 @@ class LLMQuotaExceeded(RuntimeError):
 
 
 def _sticky_quota_exhaustion(message: str) -> bool:
-    """月度上限或预付费耗尽应在本进程内持续走备用模型，避免每个请求再打一次已失败的 Gemini。"""
+    """月度上限、预付费或每日请求数耗尽应在本进程内持续走备用模型，避免每个请求再打一次已失败的 Gemini。
+    每个 429 请求要先等 urllib3 重试约 60 秒才交给备用模型：每日上限耗尽时不按本进程处理，
+    发现批次的页面抽取每页都多等 60 秒，整批超过 40 分钟上限（2026-12-15 免费层每日 20 次耗尽）。"""
     text = message.lower()
     return (
         "monthly spending cap" in text
+        or "per day" in text
         or "http 402" in text
         or "payment required" in text
         or "prepay" in text
@@ -31,6 +39,7 @@ class QuotaFallbackClient:
         self.primary = primary
         self.fallback = fallback
         self.monthly_cap_exhausted = False
+        self.image_fallback_active = False
         self._answered = threading.local()
 
     @property
@@ -59,9 +68,64 @@ class QuotaFallbackClient:
         self._answered.model = str(client.model)
         return payload
 
+    def _image_fallback_reason(self, exc: Exception) -> str | None:
+        """图片请求失败时是否改用备用模型：额度/鉴权类 HTTP 状态、5xx、连接失败与退避跳过。"""
+        if _is_upstream_deferred(exc):
+            return "retry_upstream_deferred"
+        if isinstance(exc, LLMQuotaExceeded):
+            return "quota"
+        network_error = exc if isinstance(exc, requests.RequestException) else exc.__cause__
+        if isinstance(network_error, (requests.ConnectionError, requests.Timeout)):
+            return type(network_error).__name__
+        status = getattr(getattr(network_error, "response", None), "status_code", None)
+        if status in (401, 402, 403, 429) or (status is not None and 500 <= status < 600):
+            return f"HTTP {status}"
+        return None
+
+    def _gemini_image_backed_off(self) -> bool:
+        try:
+            from utils.monitor_fallback_routes import _backed_off
+            from utils.monitor_price_store import read_json
+            from utils.decision_model import _state_dir
+            outages = read_json(_state_dir() / "retry_limits.json", {}).get("upstream_retries", {})
+            return _backed_off("gemini-image", outages, datetime.now(timezone.utc))
+        except Exception:
+            return False
+
+    def _images_from(self, client, prompt, kwargs):
+        result = client.create_json_response_with_images(prompt, **kwargs)
+        self._answered.model = str(client.model)
+        return result
+
+    def create_json_response_with_images(self, prompt: str, **kwargs):
+        if self.monthly_cap_exhausted or self.image_fallback_active:
+            return self._images_from(self.fallback, prompt, kwargs)
+        if self._gemini_image_backed_off() and hasattr(self.fallback, "create_json_response_with_images"):
+            self.image_fallback_active = True
+            print("Gemini image upstream is backed off; using CPA for image reads in this run", flush=True)
+            return self._images_from(self.fallback, prompt, kwargs)
+        try:
+            return self._images_from(self.primary, prompt, kwargs)
+        except Exception as exc:
+            reason = self._image_fallback_reason(exc)
+            if reason is None or not hasattr(self.fallback, "create_json_response_with_images"):
+                raise
+            self.image_fallback_active = True
+            print(f"Gemini image read failed ({reason}); using CPA for image reads in this run",
+                  file=sys.stderr, flush=True)
+            return self._images_from(self.fallback, prompt, kwargs)
+
+    def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str, **kwargs):
+        return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)], **kwargs)
+
     def __getattr__(self, name):
-        # 图片等其余方法只由主客户端提供，不走备用模型
+        # 其余方法只由主客户端提供
         return getattr(self.primary, name)
+
+
+def _is_upstream_deferred(exc: BaseException) -> bool:
+    # 监控机的 utils.monitor_upstream_results.UpstreamDeferred；本地仓库没有该模块时按类名与消息识别
+    return type(exc).__name__ == "UpstreamDeferred" or str(exc) == "retry_upstream_deferred"
 
 
 # 抽取缓存键的一部分。此前的缓存把备用模型的回答存在主模型名下，无法分辨回答来自哪个模型：换用这个版本后旧缓存一律不再命中

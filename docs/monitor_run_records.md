@@ -5,7 +5,7 @@
 
 | 表 | 内容 |
 | --- | --- |
-| `runs` | 每次运行：任务名（`full_monitor`、`failure_retry`、`data_quality`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`qa_dashboard`、`services`）、命令、起止时间、退出码；永久保留 |
+| `runs` | 每次运行的任务名（`full_monitor`、`failure_retry`、`data_quality`、`state_retention`、`scheduled_discovery`、`crawl_due`、`ocr_service`、`qa_dashboard`、`services`）、命令、起止时间、退出码，永久保留 |
 | `run_output` | 运行输出逐行（标准输出与标准错误合并），保留 90 天 |
 | `records` | 结构化输出，`kind` 区分：`monitor_report`（`subject` 为运行类型）、`review_queue`、`capture_report`、`firecrawl_change`（`subject` 为页面地址，Firecrawl 判定的有意义变化）、`data_quality_snapshot`、`data_quality_plan`、`data_quality_report`、`data_quality_promotion_recheck`、`pending_sql_status`（`subject` 为文件名，含状态、错误与 SQL 全文）、`remediation`（自动处理的每个动作）、`state_retention`、`failure_dispatch`（`subject` 为任务名，失败运行与分派请求交给 Claude 处理的记录，见 [`monitor_failure_dispatch.md`](monitor_failure_dispatch.md)）、`dispatch_request`（`subject` 为请求键，同一键只写一条，等待本机失败分派处理的请求）、`pending_sql_rejection`（`subject` 为归一化页面地址，监控事件的 SQL 被数据库按内容拒绝的累积条目，当前部署版本的条目生效）、`discovery_page_rejection`（发现批次中正文与当前部署版本内被拒文件相同、没有入队的页面 SQL）、`discovery_place_rejection`（`subject` 为批次名，登记阶段逐个拒绝的地点与原因）、`qa_recheck_request`（monitor 处理过的 QA 看板复查请求，见 [`qa_dashboard.md`](qa_dashboard.md)） |
 | `documents` | 监控的记录，键为相对状态目录的路径（`utils/state_docs.locate`）：`events/<ID>.json`（事件与状态）、`evidence/<ID>.json`（每次抓取的原始响应、原文与可见性证据）、`failed_evidence/<ID>.json`、`sync/<事件ID>/*.json`（冻结计划、提取、OCR、可见性门禁、图片双读，`browser.json` 除外）、`data_quality/captures/<目录>/*.json`、`scheduled_discovery/<批次>/state.json` |
@@ -45,7 +45,7 @@ with transaction(Path('state')) as db:
    - monitor 的事件：预估为该页面上一次实际处理的用时，没有记录时取 120 秒；没开始的事件记为 retryable，
      原因 `run_budget_exhausted`，不计失败，由每小时重试接着处理。
    - `scheduled_discovery` 的批次：剩余不足 40 分钟时不再开始批次。
-   - `data_quality`：先给 `state-retention` 留 10 分钟（实测 2.5–3.9 分钟）；重新抓取在截止时间前 30 分钟停止开始新页面，
+   - `data_quality` 在截止时间前 30 分钟停止开始抓取新页面，
      把这 30 分钟留给随后处理这些页面事件的 monitor 子进程。
    - `state-retention`：剩余不足 60 秒时停止删除并跳过 vacuum。
 3. **单项**：需要渲染的 monitor 事件、`scheduled_discovery` 的批次在独立进程组中运行，到上限整组结束。
@@ -57,10 +57,12 @@ with transaction(Path('state')) as db:
 每个事件准备完成即生成它的 pending SQL，运行被中途结束时已完成的事件不受影响。渲染槽位与 ego-lite 任务空间用
 `<状态目录>/render_locks/` 下的 flock 跨进程互斥，进程被结束时由内核释放。
 
-等锁也计入运行时间：`full_monitor`、`data_quality` 与 `state-retention` 在 `.monitor.lock` 被占用时等到截止时间，仍取不到即以
+等锁也计入运行时间。`full_monitor`、`data_quality` 与手动清理在 `.monitor.lock` 被占用时等到截止时间，仍取不到即以
 `lock_wait_timeout:monitor` 失败；不经 `run-task` 运行时立即以 `lock_busy:monitor` 失败。每小时重试在锁被占用时直接以 0 退出。
 `scheduled_discovery` 发现上一轮仍在运行时打印 `scheduled_discovery_already_running` 并以 0 退出。抓取调度锁与
-`state-retention` 对 discovery 锁的等待同样以截止时间为限。
+手动清理对 discovery 锁的等待同样以截止时间为限。
+独立定时清理最多等待 discovery 锁 5 分钟，随后立即尝试获取监控锁。锁冲突或资源不足时，
+在 `records` 中以 `retention_schedule` 记录推迟原因、首次推迟时间和告警状态。成功后记录上海日期，当天跳过后续运行。
 
 Windows 任务计划（`utils/monitor_host_tasks.py`，部署时注册）的时间上限是 `run-task` 上限加 10 分钟。Windows 的上限只结束
 `wsl.exe`，不能可靠结束 WSL1 里的进程，所以主要限制在 `run-task`；它兜底 `run-task` 之外的环节停住的情形：任务都设为
@@ -73,6 +75,7 @@ IgnoreNew，没有这个上限时停住的任务在 Windows 默认的 72 小时�
 | `full_monitor`（每天 00:30 太平洋时间） | 31–121 分钟；每个事件中位数 2 秒、95% 107 秒、99% 381 秒，最长 54 分钟（`/collections/` 页面逐个渲染商品链接） | 120 分钟 |
 | `failure_retry`（每小时 41 分） | 多数不到 3 分钟，单个停住的页面曾使一次运行达到 55 分钟 | 45 分钟（在下一个 30 分启动的 `full_monitor` 之前结束） |
 | `data_quality`（每天 UTC 01:05） | 26–100 分钟 | 120 分钟 |
+| `state_retention`（每小时 20 分，每天成功一次） | 拆分前清理耗时 2.5–3.9 分钟 | 30 分钟 |
 | `scheduled_discovery`（每 5 分钟） | 无事可做时 0 分钟，正常推进 54 分钟以内 | 120 分钟；单个批次 40 分钟 |
 | `crawl_due`（每天 03:30 太平洋时间） | 12.5 分钟以内 | 30 分钟 |
 | `services`（登录时） | 等待 dockerd 最多 3 分钟，再启动容器 | 20 分钟 |

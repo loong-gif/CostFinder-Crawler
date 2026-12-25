@@ -20,7 +20,7 @@ from utils.monitor_host import BASE, remote_python  # noqa: E402
 from utils.monitor_host_tasks import ensure_host_tasks, restart_qa_dashboard  # noqa: E402
 from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, discovery_launcher,  # noqa: E402
                                      monitor_launcher, ocr_service_launcher, qa_dashboard_launcher,
-                                     services_launcher)
+                                     services_launcher, state_retention_launcher)
 
 
 # 主机 .env 由部署整体替换：只读令牌必须存在，其余凭据存在才写入
@@ -29,13 +29,31 @@ from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, 
 REQUIRED_KEYS = ("SUPABASE_READONLY_TOKEN", "BAMBOO_API_KEY", "GEMINI_API_KEY", "APIFY_PROXY_PASSWORD")
 OPTIONAL_KEYS = ("FIRECRAWL_SELF_HOSTED_API_KEY",
                  "LLM_API_KEY", "LLM_API_URL", "LLM_API_BASE", "LLM_MODEL", "LLM_BACKEND", "CPA_API_KEY",
-                 "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_NOTIFY_OPEN_ID")
+                 "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_NOTIFY_OPEN_ID",
+                 "COSTFINDER_WEBHOOK_URL", "COSTFINDER_WEBHOOK_SECRET")
+
+# 本地 .env 未配置这些 key 时，部署保留监控机原有 .env 中的值，避免整体替换清掉 Webhook 配置
+HOST_PRESERVED_KEYS = ("COSTFINDER_WEBHOOK_URL", "COSTFINDER_WEBHOOK_SECRET")
 
 
 def host_env(values) -> bytes:
     lines = [key+"="+json.dumps(values[key]) for key in REQUIRED_KEYS]
     lines += [key+"="+json.dumps(values[key]) for key in OPTIONAL_KEYS if values.get(key)]
     return ("\n".join(lines)+"\n").encode()
+
+
+def keep_host_env(new: bytes, old: bytes) -> bytes:
+    """部署整体替换监控机 .env 时：本地未配置的 HOST_PRESERVED_KEYS 沿用监控机原有 .env 中的值。"""
+    incoming = dotenv_values(stream=io.StringIO(new.decode()))
+    existing = dotenv_values(stream=io.StringIO(old.decode()))
+    kept = [key + "=" + json.dumps(existing[key]) for key in HOST_PRESERVED_KEYS
+            if not incoming.get(key) and existing.get(key)]
+    if not kept:
+        return new
+    text = new.decode()
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return (text + "\n".join(kept) + "\n").encode()
 
 
 def sync_cpa_key(host: str) -> None:
@@ -63,7 +81,7 @@ DISCOVERY_COMPONENTS = frozenset({
     "utils/llm_quota_fallback.py", "utils/scheduled_discovery.py", "utils/scheduled_discovery_registration.py",
     "utils/topic_search_run.py", "utils/gmaps_scraper_client.py", "scripts/scheduled_discovery.py",
     "scripts/topic_search.py", "scripts/promo_pipeline.py", "utils/monitor_host.py",
-    "utils/paddle_ocr_markdown.py", "utils/render_review.py", "utils/gmaps_scraper_host.py",
+    "utils/paddle_ocr_markdown.py", "utils/render_review.py", "utils/render_pages.py", "utils/gmaps_scraper_host.py",
     "utils/topic_search.py", "utils/discovery_logic.py", "config/discovery_filters.py",
     "utils/service_recognition.py", "utils/service_linking.py", "scripts/render_review_deep.js",
     "utils/offer_stage_reconcile.py", "utils/monitor_pending_sql.py", "scripts/discover_new_promo_pages.py",
@@ -218,6 +236,7 @@ def deploy(host: str, include_credentials: bool, commit: str):
     payload["run_monitor_validation.sh"] = monitor_launcher("full_monitor", "")
     payload["run_monitor_retry.sh"] = monitor_launcher("failure_retry", " --retry-transient-only", yield_to_running=True)
     payload["run_data_quality_daily.sh"] = data_quality_launcher()
+    payload["run_state_retention.sh"] = state_retention_launcher()
     payload["run_ocr_service.sh"] = ocr_service_launcher()
     payload["run_qa_dashboard.sh"] = qa_dashboard_launcher()
     stream = io.BytesIO()
@@ -225,7 +244,20 @@ def deploy(host: str, include_credentials: bool, commit: str):
         for name,content in payload.items():
             info=tarfile.TarInfo(name); info.size=len(content); info.mode=0o600 if name == ".env" else 0o644
             archive.addfile(info,io.BytesIO(content))
-    code = '''import base64,io,tarfile,sys,json,os,shutil,fcntl,subprocess
+    code = '''def keep_host_env(new, old):
+    from dotenv import dotenv_values
+    import io as _io
+    incoming=dotenv_values(stream=_io.StringIO(new.decode()))
+    existing=dotenv_values(stream=_io.StringIO(old.decode()))
+    kept=[key+"="+json.dumps(existing[key]) for key in __HOST_PRESERVED_KEYS__
+          if not incoming.get(key) and existing.get(key)]
+    if not kept:
+        return new
+    text=new.decode()
+    if text and not text.endswith("\\n"):
+        text+="\\n"
+    return (text+"\\n".join(kept)+"\\n").encode()
+import base64,io,tarfile,sys,json,os,shutil,fcntl,subprocess
 from pathlib import Path
 from datetime import datetime,timezone
 base=Path("/home/loong/costfinder_monitor")
@@ -247,7 +279,10 @@ for member in archive.getmembers():
     if target.exists():
         prior=backup/relative; prior.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(target,prior)
     target.parent.mkdir(parents=True,exist_ok=True)
-    target.write_bytes(archive.extractfile(member).read()); target.chmod(member.mode); count+=1
+    content=archive.extractfile(member).read()
+    if member.name == ".env" and target.exists():
+        content=keep_host_env(content, target.read_bytes())
+    target.write_bytes(content); target.chmod(member.mode); count+=1
 deployed=set(json.loads((base/MANIFEST).read_text()))
 removed=[]
 for folder in MIRRORED_DIRS:
@@ -261,6 +296,7 @@ for folder in MIRRORED_DIRS:
 (base/"run_monitor_validation.sh").chmod(0o755)
 (base/"run_monitor_retry.sh").chmod(0o755)
 (base/"run_data_quality_daily.sh").chmod(0o755)
+(base/"run_state_retention.sh").chmod(0o755)
 (base/"run_crawl_due.sh").chmod(0o755)
 (base/"run_scheduled_discovery.sh").chmod(0o755)
 (base/"run_ocr_service.sh").chmod(0o755)
@@ -273,7 +309,8 @@ if check.returncode:
 (base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
 print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
 '''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
-        "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE))
+        "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE)).replace(
+        "__HOST_PRESERVED_KEYS__", repr(HOST_PRESERVED_KEYS))
     # 与组件部署相同：导入检查在主机忙时超过默认的 60 秒
     print(remote_python(code,stdin=base64.b64encode(stream.getvalue()),host=host,timeout=300))
 

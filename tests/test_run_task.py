@@ -154,6 +154,7 @@ def test_every_scheduled_task_has_a_run_limit(tmp_path, monkeypatch):
     launchers = [monitor_launchers.monitor_launcher("full_monitor", ""),
                  monitor_launchers.monitor_launcher("failure_retry", " --retry-transient-only", yield_to_running=True),
                  monitor_launchers.data_quality_launcher(), monitor_launchers.discovery_launcher(),
+                 monitor_launchers.state_retention_launcher(),
                  monitor_launchers.crawl_due_launcher(), monitor_launchers.services_launcher(),
                  monitor_launchers.ocr_service_launcher(), monitor_launchers.qa_dashboard_launcher()]
     tasks = {re.search(r"--task (\w+)", launcher.decode())[1] for launcher in launchers}

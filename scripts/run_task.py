@@ -99,6 +99,12 @@ def run(state_dir: Path, task: str, command: list[str], notify: bool, timeout_mi
     if notify or code == TIMEOUT_EXIT:
         from scripts.notify_monitor_run import notify as send_notice
         send_notice(state_dir, task, started_at, code, output_tail(state_dir, run_id, NOTIFY_TAIL_LINES))
+    # 上报 Webhook（失败只告警，不改变任务退出码）
+    try:
+        from scripts.report_webhook import report_run
+        report_run(state_dir, task, run_id)
+    except Exception as exc:
+        print(f"webhook_warning: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr, flush=True)
     return code
 
 

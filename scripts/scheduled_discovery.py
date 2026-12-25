@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 import json
 import time
 from pathlib import Path
 
 from utils.area_discovery import add_area_arguments, area_from_args
+from utils.gmaps_scraper_host import powershell
 from utils.monitor_host import remote_powershell, remote_venv_python
-from utils.scheduled_discovery import run, run_batch
+from utils.scheduled_discovery import (COMMAND, ROOT, claims, ids_args, load,
+                                       run, run_batch, run_parallel, save)
+from utils.run_deadline import fits, wait_flock, run_group, item_limit
+from utils.discovery_snapshot import DISCOVERY_TABLES, load_snapshot
 from utils.topic_search_run import add_topic_arguments, topic_from_args
 
 FOLLOW_INTERVAL_S = 300
@@ -45,9 +51,63 @@ def follow(name: str) -> dict:
         time.sleep(FOLLOW_INTERVAL_S)
 
 
+def site_capacity(*, wait: bool = True) -> bool:
+    # WSL1 内的进程统计不包含宿主机浏览器，直接读取 Windows 总负载。
+    while fits(180):
+        cpu, free = json.loads(powershell(
+            r"ConvertTo-Json -Compress -InputObject (Get-Counter -Counter '\Processor(_Total)\% Processor Time','\Memory\Available MBytes').CounterSamples.CookedValue"
+        ))
+        if cpu < 80 and free >= 8192:
+            return True
+        print(f"waiting for host capacity: cpu={cpu:.1f}% free={free:.0f}MB", flush=True)
+        if not wait:
+            return False
+        time.sleep(30)
+    return False
+
+
+def site_stages(args) -> int:
+    snapshot = args.snapshot.resolve(strict=True)
+    businesses = {r["business_id"] for r in load_snapshot(snapshot, DISCOVERY_TABLES)["businesses"]}
+    paths = [ROOT / name for name in args.batches]
+    if any(p.resolve().parent != ROOT or not p.is_dir() for p in paths) or len(paths) != len(set(paths)):
+        raise ValueError("invalid discovery batches")
+    env = dict(os.environ, COSTFINDER_DISCOVERY_SNAPSHOT=str(snapshot), TMPDIR=str(ROOT.parent / "tmp"))
+    def advance(path):
+        state = load(path)
+        for current, action, after in (("discover", "discover-pages", "review"), ("review", "review-pages", "render"),
+                                       ("render", "render-pages", "crawl")):
+            if state["stage"] != current or not fits(180):
+                continue
+            command = [sys.executable, str(COMMAND), action, "--batch-dir", str(path / "pages")]
+            if current == "discover":
+                ids = state["business_ids"]
+                if not ids or not set(ids) <= businesses:
+                    raise ValueError(path.name)
+                command.extend(["--limit", str(len(ids)), *ids_args(ids)])
+            if current == "render":
+                command.extend(["--shards", "2"])
+            code, timeout = run_group(command, item_limit(2400), 60, env=env, line_prefix=f"[{path.name}] ")
+            if code or timeout:
+                return code or 124
+            state["stage"] = after
+            state.pop("failure", None)
+            save(path, state)
+        return 0
+    with (ROOT / ".lock").open("a") as lock:
+        wait_flock(lock, "scheduled_discovery")
+        todo = [p for p in paths if load(p)["stage"] in ("discover", "review", "render")]
+        failed, left = run_parallel(todo, claims, advance, 2, site_capacity)
+        print(json.dumps(dict(failed=failed, remaining=left)))
+        return int(bool(failed))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="定时发现：不带子命令时恢复全部批次并按日程开始到期城市；topic 建立主题搜索批次；area 建立坐标区域批次；status 打印批次阶段与 SQL 文件")
     commands = parser.add_subparsers(dest="action")
+    sites = commands.add_parser("sites", help="discover, review and render pages using one read-only snapshot")
+    sites.add_argument("--snapshot", required=True, type=Path)
+    sites.add_argument("batches", nargs="+")
     topic = commands.add_parser("topic", help="create a topic-search batch on the monitor host")
     add_topic_arguments(topic)
     topic.add_argument("--no-follow", action="store_true", help="exit after the batch is created")
@@ -68,6 +128,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.action is None:
         run()
+    elif args.action == "sites":
+        return site_stages(args)
     elif args.action == "batch":
         print(f"{args.path}: {run_batch(args.path)}", flush=True)
     elif args.action in ("topic", "area"):

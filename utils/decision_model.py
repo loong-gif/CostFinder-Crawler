@@ -115,9 +115,28 @@ def _post_gemini(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, 
     return _answers(response.json(), questions, served_model=None)
 
 
+def _startlux_backed_off() -> bool:
+    """共享退避表记录 startlux 仍在退避时，本进程直接用 Gemini Decision，不再重复探测 StartLux。"""
+    import json
+    from datetime import datetime, timezone
+    try:
+        limits = json.loads((_state_dir() / "retry_limits.json").read_text(encoding="utf-8"))
+        until = limits.get("upstream_retries", {}).get("startlux", {}).get("retry_at")
+        if not until:
+            return False
+        parsed = datetime.fromisoformat(str(until).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed > datetime.now(timezone.utc)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def _post(state: str, questions: dict[str, dict[str, Any]]) -> tuple[str, dict[str, dict[str, Any]]]:
     """返回 (回答的模型, 回答)。"""
     load_dotenv(PROJECT_ROOT / ".env")
+    if not _STARTLUX_DOWN.is_set() and _startlux_backed_off():
+        _STARTLUX_DOWN.set()
     if not _STARTLUX_DOWN.is_set():
         try:
             return SERVED_MODEL, _post_startlux(state, questions)

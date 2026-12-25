@@ -75,3 +75,27 @@ def test_promo_image_requires_browser_only_when_visible() -> None:
 def test_visible_image_with_a_camera_filename_needs_browser_review() -> None:
     result = _assess("md", _page('<p>Botox 20% off</p><img src="/img/IMG_0123.jpg">'))
     assert result.needs_browser and "image_promo_candidate" in result.reasons
+
+
+def test_images_follow_computed_css_visibility() -> None:
+    hidden = _assess("md", _page('<div style="visibility:hidden"><img></div>'
+                                 '<img style="visibility:collapse">'))
+    assert not hidden.needs_browser, hidden.reasons
+    shown = _assess("md", _page('<div style="visibility:hidden"><img style="visibility:visible"></div>'))
+    assert shown.needs_browser and "image_promo_candidate" in shown.reasons
+
+
+def test_picture_sources_follow_the_img_visibility() -> None:
+    shown = _assess("md", _page('<picture><source style="visibility:hidden" srcset="/img/IMG_0123.jpg">'
+                                '<img src="/img/logo.png" alt="Glow"></picture>'))
+    assert shown.needs_browser and "image_promo_candidate" in shown.reasons
+    hidden = _assess("md", _page('<picture><source srcset="/img/IMG_0123.jpg">'
+                                 '<img style="visibility:hidden" src="/img/logo.png" alt="Glow"></picture>'))
+    assert not hidden.needs_browser, hidden.reasons
+
+
+def test_visibility_keyframes_require_browser_review_for_hidden_images() -> None:
+    html = _page('<style>@keyframes reveal {to {visibility:visible}}</style>'
+                 '<img src="/img/IMG_0123.jpg" style="visibility:hidden;animation:reveal 1s forwards">')
+    result = _assess("md", html)
+    assert result.needs_browser and "css_image_visibility_animation" in result.reasons

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
+
+import pytest
 from pathlib import Path
 
 from utils.ego_render import RENDER_SCRIPT, render_failure, render_pages, shard_command
@@ -51,12 +54,23 @@ def test_unavailable_or_blocked_pages_are_rendered_again_in_a_new_task_space(tmp
                 "https://c.com/x": ["blocked", "blocked", "blocked"]})
     records = render_pages(_items("https://a.com/x", "https://b.com/x", "https://c.com/x"), tmp_path, name="batch",
                            shards=1, attempts=3, run=ego)
-    assert [names for names, _ in ego.runs] == ["batch-1-1", "batch-2-1", "batch-3-1"]
+    prefix = ego.runs[0][0].removesuffix("-1-1")
+    assert [names for names, _ in ego.runs] == [f"{prefix}-1-1", f"{prefix}-2-1", f"{prefix}-3-1"]
     assert [urls for _, urls in ego.runs] == [["https://a.com/x", "https://b.com/x", "https://c.com/x"],
                                               ["https://b.com/x", "https://c.com/x"], ["https://c.com/x"]]
     assert render_failure(records["https://a.com/x"]) is None and records["https://a.com/x"]["checked_at"] == "run1"
     assert render_failure(records["https://b.com/x"]) is None and records["https://b.com/x"]["checked_at"] == "run2"
     assert render_failure(records["https://c.com/x"]) == "blank_or_blocked_render"
+
+
+def test_renders_with_the_same_name_use_different_task_spaces(tmp_path):
+    # 并行的发现批次都以 visibility-0 渲染：分片名称（任务空间名称）相同时，先结束的批次关闭共用的任务空间，
+    # 另一个批次报 Task space 2402 does not exist（run 7158）
+    ego = _Ego({"https://a.com/x": ["ok", "ok"]})
+    render_pages(_items("https://a.com/x"), tmp_path / "first", name="visibility-0", shards=1, run=ego)
+    render_pages(_items("https://a.com/x"), tmp_path / "second", name="visibility-0", shards=1, run=ego)
+    first, second = (names for names, _ in ego.runs)
+    assert first.startswith("visibility-0-") and second.startswith("visibility-0-") and first != second
 
 
 def test_the_shard_runs_the_deep_render_script_in_ego_lite(tmp_path, monkeypatch):
@@ -68,3 +82,56 @@ def test_the_shard_runs_the_deep_render_script_in_ego_lite(tmp_path, monkeypatch
     assert config == {"shard": str(Path.cwd() / "render/shard1.json"), "out": str(Path.cwd() / "render/out1.json"),
                       "timeout": 90000}
     assert script.split("\n", 1)[1] == RENDER_SCRIPT.read_text()
+
+
+ADMIN_MESSAGE = ("ego lite closed the connection because ego-browser is running as administrator. "
+                 "Run ego-browser from a terminal that is not elevated.\n")
+
+
+def _fake_run(returncode, stdout="", stderr=""):
+    def run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+    return run
+
+
+def test_administrator_rejection_is_reported_as_ego_browser_elevated(tmp_path, monkeypatch, capsys):
+    # run 7088：ego-browser.exe nodejs 输出管理员拒绝并以退出码 9 结束
+    import subprocess as sp
+    from utils import ego_render
+    monkeypatch.setattr(ego_render, "shard_command", lambda *args: (["ego-browser.exe", "nodejs"], "script"))
+    monkeypatch.setattr(ego_render.subprocess, "run", _fake_run(9, stdout=ADMIN_MESSAGE))
+    with pytest.raises(ego_render.EgoBrowserElevated) as caught:
+        ego_render.run_shard(tmp_path / "shard1.json", tmp_path / "out1.json", 90000)
+    assert caught.value.returncode == 9
+    assert isinstance(caught.value, sp.CalledProcessError)
+    assert "ego_browser_elevated" in caught.value.stderr
+    captured = capsys.readouterr()
+    assert "running as administrator" in captured.out
+    assert "ego_browser_elevated" in captured.err
+
+
+def test_exit_code_9_without_the_message_is_still_ego_browser_elevated(tmp_path, monkeypatch):
+    from utils import ego_render
+    monkeypatch.setattr(ego_render, "shard_command", lambda *args: (["ego-browser.exe", "nodejs"], "script"))
+    monkeypatch.setattr(ego_render.subprocess, "run", _fake_run(9))
+    with pytest.raises(ego_render.EgoBrowserElevated):
+        ego_render.run_shard(tmp_path / "shard1.json", tmp_path / "out1.json", 90000)
+
+
+def test_other_ego_browser_failures_keep_the_plain_called_process_error(tmp_path, monkeypatch):
+    import subprocess as sp
+    from utils import ego_render
+    monkeypatch.setattr(ego_render, "shard_command", lambda *args: (["ego-browser.exe", "nodejs"], "script"))
+    monkeypatch.setattr(ego_render.subprocess, "run", _fake_run(1, stderr="render failed\n"))
+    with pytest.raises(sp.CalledProcessError) as caught:
+        ego_render.run_shard(tmp_path / "shard1.json", tmp_path / "out1.json", 90000)
+    assert not isinstance(caught.value, ego_render.EgoBrowserElevated)
+    assert caught.value.returncode == 1
+
+
+def test_successful_shard_forwards_ego_browser_output(tmp_path, monkeypatch, capsys):
+    from utils import ego_render
+    monkeypatch.setattr(ego_render, "shard_command", lambda *args: (["ego-browser.exe", "nodejs"], "script"))
+    monkeypatch.setattr(ego_render.subprocess, "run", _fake_run(0, stdout="taskSpaceId 2339\nDONE 1\n"))
+    ego_render.run_shard(tmp_path / "shard1.json", tmp_path / "out1.json", 90000)
+    assert "taskSpaceId 2339" in capsys.readouterr().out
