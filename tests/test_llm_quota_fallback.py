@@ -133,4 +133,4 @@ def test_build_client_wires_gpt_luna_through_cpa(monkeypatch):
     assert client.fallback.api_url == f"{CPA_URL}/v1/chat/completions"
     assert client.fallback.api_key == "cpa-key"
     assert client.fallback.session.trust_env is False
-    assert client.create_json_response_with_images == client.primary.create_json_response_with_images
+    assert client.image_model == client.primary.model

@@ -6,6 +6,8 @@ import threading
 import time
 from typing import Any, Callable
 
+from utils.monitor_fallback_routes import collect_results
+
 _current = threading.local()
 
 
@@ -34,13 +36,16 @@ def timed(step: str, function: Callable, *args: Any, **kwargs: Any) -> Any:
             steps[step] = round(steps.get(step, 0) + time.monotonic() - started, 1)
 
 
-def event_steps(function: Callable, *args: Any) -> tuple[Any, dict[str, float]]:
+def event_steps(function: Callable, *args: Any) -> tuple[Any, dict]:
     """在当前线程运行一个事件的处理，返回 (结果, 各步骤耗时，total 为整个事件)。"""
     _current.steps = {}
     started = time.monotonic()
     try:
-        result = function(*args)
+        with collect_results() as calls:
+            result = function(*args)
         steps = _current.steps
+        if calls:
+            steps["upstream_results"] = calls
     finally:
         _current.steps = None
     steps["total"] = round(time.monotonic() - started, 1)

@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 
+import requests
+
+from utils.monitor_fallback_routes import UpstreamDeferred, deferred, transient_failure
 from utils.service_endpoints import CPA_URL
 
 FALLBACK_MODEL = "gpt-6-luna"
 
 
 class LLMQuotaExceeded(RuntimeError):
-    pass
+    def __init__(self, message, *, response=None):
+        super().__init__(message)
+        self.response = response
 
 
 def _sticky_quota_exhaustion(message: str) -> bool:
@@ -19,6 +25,7 @@ def _sticky_quota_exhaustion(message: str) -> bool:
     text = message.lower()
     return (
         "monthly spending cap" in text
+        or "per day" in text
         or "http 402" in text
         or "payment required" in text
         or "prepay" in text
@@ -36,7 +43,11 @@ class QuotaFallbackClient:
     @property
     def model(self) -> str:
         """接下来回答的模型：额度用尽后是备用模型。缓存按它查找，备用模型的回答不会冒充主模型的回答。"""
-        return str(self.fallback.model if self.monthly_cap_exhausted else self.primary.model)
+        return str(self.fallback.model if self.monthly_cap_exhausted or deferred("gemini-text") else self.primary.model)
+
+    @property
+    def image_model(self) -> str:
+        return str(self.fallback.model if self.monthly_cap_exhausted or deferred("gemini-image") else self.primary.model)
 
     @property
     def answered_model(self) -> str:
@@ -44,23 +55,40 @@ class QuotaFallbackClient:
         return self._answered.model
 
     def create_json_response(self, messages, *, json_schema=None):
-        if self.monthly_cap_exhausted:
-            return self._from(self.fallback, messages, json_schema)
-        try:
-            return self._from(self.primary, messages, json_schema)
-        except LLMQuotaExceeded as exc:
-            if _sticky_quota_exhaustion(str(exc)):
-                self.monthly_cap_exhausted = True
-                print("Gemini quota/prepaid exhausted; using CPA for this run", flush=True)
-            return self._from(self.fallback, messages, json_schema)
+        return self._request("gemini-text", "create_json_response", messages, json_schema=json_schema)
 
-    def _from(self, client, messages, json_schema):
-        payload = client.create_json_response(messages, json_schema=json_schema)
+    def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str, **kwargs):
+        return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)], **kwargs)
+
+    def create_json_response_with_images(self, prompt: str, **kwargs):
+        return self._request("gemini-image", "create_json_response_with_images", prompt, **kwargs)
+
+    def _request(self, service, method, value, **kwargs):
+        started = time.monotonic()
+        if not self.monthly_cap_exhausted:
+            try:
+                return self._from(self.primary, method, value, kwargs)
+            except LLMQuotaExceeded as exc:
+                if _sticky_quota_exhaustion(str(exc)):
+                    self.monthly_cap_exhausted = True
+            except (UpstreamDeferred, requests.RequestException) as exc:
+                if not isinstance(exc, UpstreamDeferred) and not transient_failure(exc):
+                    raise
+        if kwargs.get("timeout") is not None:
+            kwargs["timeout"] -= time.monotonic() - started
+            if kwargs["timeout"] <= 0:
+                raise RuntimeError("image_stage_timeout")
+        try:
+            return self._from(self.fallback, method, value, kwargs)
+        except UpstreamDeferred as exc:
+            raise UpstreamDeferred(service, "cpa") from exc
+
+    def _from(self, client, method, value, kwargs):
+        payload = getattr(client, method)(value, **kwargs)
         self._answered.model = str(client.model)
         return payload
 
     def __getattr__(self, name):
-        # 图片等其余方法只由主客户端提供，不走备用模型
         return getattr(self.primary, name)
 
 
@@ -76,7 +104,10 @@ def answering_model(client) -> str:
 def cpa_client(model: str, client_class):
     """监控主机 CPA 上的模型；client_class 是 OpenAI 兼容客户端（utils.llm_http_clients 引用本模块，由调用方传入）。
     需要 CPA_API_KEY。"""
-    client = client_class(api_url=f"{CPA_URL}/v1/chat/completions", api_key=os.environ["CPA_API_KEY"].strip(),
+    key = os.getenv("CPA_API_KEY", "").strip()
+    if not key or not model:
+        raise UpstreamDeferred("cpa")
+    client = client_class(api_url=f"{CPA_URL}/v1/chat/completions", api_key=key,
                           model=model)
     client.session.trust_env = False  # CPA 在监控主机上，本地 HTTP(S)_PROXY 会让它返回 502
     return client

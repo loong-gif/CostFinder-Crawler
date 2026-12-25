@@ -76,16 +76,8 @@ transient 事件和最近一次失败晚于成功抓取的页面。两个入口�
 只读端点执行（`utils/monitor_database_snapshot.py`，逐表核对行数）；快照、计划与报告存为 `costfinder.db` 的
 `data_quality_snapshot`、`data_quality_plan`、`data_quality_report` 记录，`quality --snapshot-record <ID>` 可重放；
 只读审计并定向重抓到期、缺权益和超过七天未成功核验的来源，不带 `--apply`，也共享 `.monitor.lock`。
-同一来源的抓取和浏览器/提取分别累计连续失败，达到 **3 轮**后暂停该阶段的
-小时重试，事件保持 `retryable`，不进入审查清单。处理阶段暂停的来源由小时重试每 24 小时重新抓取一次（含渲染，
-上限与次序见 [`monitor_auto_remediation.md`](monitor_auto_remediation.md)）；抓到新正文的来源在同一轮重新处理，
-没抓到的不出现在小时重试的报告里，也不影响退出码。
-抓取一轮内的两个 HTTP 尝试只算一轮失败；重启程序或新事件不会绕过来源上限。成功抓取后清除抓取计数；
-暂停的提取阶段取得该页新正文后重新核验。处理阶段按生成 SQL 之后的事件状态计数：`retryable` 计一次失败，否则清零；
-数据库拒绝过的事件在 SQL 执行成功后清零。同一页面内容（正文与截图摘要相同）在第二次机会之后
-仍得到同样的内容类拒绝原因（`CONTENT_REJECTIONS`）时，事件记为 `excluded`、离开暂停清单，页面变化时重新处理。
-不在监控配置里的来源从重试记录清除，未完成事件记为 `superseded`（`superseded_reason=source_not_monitored`）。
-某一阶段成功不会清空其他阶段的失败计数。
+抓取和处理分别累计连续失败，达到 **3 轮**后暂停该阶段的常规小时重试。
+暂停恢复、预算延期、上游退避、SQL 回执和终结条件见 [监控自动处理](monitor_auto_remediation.md)。
 
 事件状态由 `utils/monitor_review_policy.py` 决定，审查清单（`review_queue` 记录）只收三类需要人工决定的情形：
 无法唯一对应的身份（`ambiguous_offer_match`、`ambiguous_item_match`、`ambiguous_source_campaign`、

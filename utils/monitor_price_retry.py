@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from utils import state_docs
+from utils.monitor_fallback_routes import blocking_backoff
 from utils.monitor_price_store import atomic_json, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
 
@@ -43,14 +44,48 @@ class RetryLimits:
     def paused(self, stage, url):
         return self.get(stage, url).get("consecutive_failures", 0) >= MAX_CONSECUTIVE_FAILURES
 
-    def failed(self, stage, url, reason):
+    def blocked(self, event, at):
+        upstreams = event.get("deferred_upstreams") or self.get("processing", event["url"]).get("upstreams", [])
+        return blocking_backoff(upstreams, self.state.get("upstream_retries", {}), at)
+
+    def record_calls(self, calls):
+        """并发调用以实际起止时间为准。同一退避期间只累计一次失败。"""
+        if not calls:
+            return
+        retries = self.state.setdefault("upstream_retries", {})
+        for call in calls:
+            name = call["upstream"]
+            previous = retries.get(name, {})
+            at = datetime.fromisoformat(call["at"])
+            latest = max((datetime.fromisoformat(previous[key]) for key in ("last_failed_at", "recovered_started_at")
+                          if previous.get(key)), default=datetime.min.replace(tzinfo=timezone.utc))
+            if call["succeeded"]:
+                if datetime.fromisoformat(call["started_at"]) <= latest:
+                    continue
+                row = dict(failures=0, recovered_at=call["at"], recovered_started_at=call["started_at"])
+            elif call["backoff"]:
+                if at <= latest:
+                    continue
+                row = dict(previous, last_failed_at=call["at"])
+                if not previous.get("retry_at") or at >= datetime.fromisoformat(previous["retry_at"]):
+                    failures = previous.get("failures", 0) + 1
+                    delay = timedelta(hours=min(6, 2 ** min(failures - 1, 3)))
+                    row.update(failures=failures, retry_at=(at + delay).isoformat())
+            else:
+                continue
+            if previous.get("observed_scrape_until"):
+                row["observed_scrape_until"] = previous["observed_scrape_until"]
+            retries[name] = row
+        self.save()
+
+    def failed(self, stage, url, reason, *, upstreams=()):
         key = normalize_source_url(url)
         previous = self.state[stage].get(key, {})
         failed_at = now()
         self.state[stage][key] = {"url": url,
             "consecutive_failures": previous.get("consecutive_failures", 0) + 1,
             "last_reason": reason, "first_failed_at": previous.get("first_failed_at", failed_at),
-            "last_failed_at": failed_at}
+            "last_failed_at": failed_at, "upstreams": sorted(upstreams)}
         self.save()
 
     def succeeded(self, stage, url):
@@ -65,7 +100,7 @@ class RetryLimits:
                 try:
                     key = normalize_source_url(item["url"])
                     when = datetime.fromisoformat(item["captured_at"].replace("Z", "+00:00"))
-                    if key not in urls or when.tzinfo is None:
+                    if key not in urls or when.tzinfo is None or when > datetime.now(timezone.utc):
                         continue
                     if failed:
                         failures.setdefault(key, []).append((when, item))
@@ -91,6 +126,7 @@ class RetryLimits:
                                "last_failed_at": when.isoformat()}
         self.state["scrape"] = states
         self.save()
+        return successes
 
     def prune(self, configured):
         """删除不在监控配置里的来源的处理与抓取记录：没有任务会再抓取它们。"""

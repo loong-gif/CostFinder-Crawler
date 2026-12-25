@@ -7,30 +7,37 @@ from pathlib import Path
 from utils import promotion_rules
 from utils.monitor_changes import due_again
 from utils.monitor_price_retry import RetryLimits
+from utils.monitor_queue import config_urls
+from utils.monitor_remediation import removed_until_recheck
+from utils.monitor_pending_sql import settle
+from utils.monitor_sql_rejections import unsettled
 from utils.pipeline_db import EVIDENCE_MAX_AGE
 from utils.monitor_price_store import atomic_json, digest, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
 from utils import state_docs
 from utils.state_db import add_record
 
-# 处理阶段暂停的来源由小时重试每 24 小时重新抓取一次，每轮最多这么多个（最久未抓的优先）
-PAUSED_RETRY_LIMIT = 12
+# 每小时最多补抓一批，优先处理最久没有尝试的来源。
+PAUSED_RETRY_LIMIT = 24
+PAUSED_INTERVAL = timedelta(hours=12)
 # QA 看板写入的人工复查请求（utils/qa_dashboard_actions.submit_recheck），相对状态目录
 RECHECK_REQUEST_DIR = Path("data_quality") / "recheck_requests"
 
 
-def fresh_evidence(root: Path, url: str, after: str) -> Path:
+def fresh_evidence(root: Path, url: str, after: str, artifact_path: str | None = None) -> Path:
     """同一来源晚于 after、24 小时内的最新抓取证据；没有即该事件仍需新抓取。"""
     threshold = datetime.fromisoformat(after.replace("Z", "+00:00"))
-    newest = None
-    for path, artifact in state_docs.items(root / "evidence"):
-        if normalize_source_url(artifact["url"]) != normalize_source_url(url):
-            continue
-        captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
-        if captured > threshold and datetime.now(timezone.utc) - captured <= EVIDENCE_MAX_AGE:
-            if newest is None or captured > newest[0]:
-                newest = (captured, path)
-    if newest is None:
+    key = normalize_source_url(url)
+    at = datetime.now(timezone.utc)
+    # 选择事件时已批量绑定最新证据，子进程只需复核这一份。
+    if artifact_path:
+        artifact = read_json(Path(artifact_path))
+        if artifact and normalize_source_url(artifact["url"]) == key:
+            captured = _parse_time(artifact["captured_at"])
+            if usable_capture(captured, threshold, at):
+                return Path(artifact_path)
+    newest = newest_evidence(root).get(key)
+    if not newest or not usable_capture(newest[0], threshold, at):
         raise RuntimeError("fresh_scrape_required")
     return newest[1]
 
@@ -66,38 +73,63 @@ def _parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def paused_recapture_urls(limits: RetryLimits, configured: set[str], paused_limit: int) -> set[str]:
-    """处理阶段暂停的来源里，最后一次处理失败与最近一次抓取尝试都早于 24 小时的，按最近一次尝试从旧到新取 paused_limit 个。"""
-    paused = {value["url"] for value in limits.state["processing"].values()
-              if limits.paused("processing", value["url"]) and value["url"] in configured}
-    successes, failures = limits.capture_history({normalize_source_url(url) for url in paused})
-    threshold = datetime.now(timezone.utc) - timedelta(hours=24)
-    due = []
-    for url in paused:
-        key = normalize_source_url(url)
-        attempts = [successes[key]] if key in successes else []
-        attempts += [when for when, _ in failures.get(key, [])]
-        last_attempt = max(attempts, default=datetime.min.replace(tzinfo=timezone.utc))
-        if _parse_time(limits.get("processing", url)["last_failed_at"]) < threshold and last_attempt < threshold:
-            due.append((last_attempt, url))
-    return {url for _, url in sorted(due)[:paused_limit]}
+def evidence_after(event: dict, limits: RetryLimits) -> datetime:
+    after = event.get("fresh_evidence_after")
+    threshold = _parse_time(after) if after else datetime.min.replace(tzinfo=timezone.utc)
+    if limits.paused("processing", event["url"]):
+        threshold = max(threshold, _parse_time(limits.get("processing", event["url"])["last_failed_at"]))
+    return threshold
+
+
+def usable_capture(captured: datetime, after: datetime, at: datetime) -> bool:
+    return after < captured <= at and at - captured <= EVIDENCE_MAX_AGE
+
+
+def needs_capture(event: dict) -> bool:
+    return (event.get("status") == "pending" or bool(event.get("fresh_evidence_after"))
+            or event.get("retry_reason") in {"fresh_scrape_required", "run_budget_exhausted", "retry_upstream_deferred"})
 
 
 def retry_failed_scrape_urls(root: Path, config: dict, paused_limit: int = PAUSED_RETRY_LIMIT) -> set[str]:
-    """Select failed pages below the per-source hourly retry limit, plus paused sources due their daily recapture."""
-    configured = {url for monitor in config["monitors"].values()
-                  for group in monitor.get("targets", []) for url in group.get("urls", [])}
+    """已有合格证据的来源直接续跑，暂停来源按最后一次尝试时间补抓。"""
+    configured = {}
+    for url in config_urls(config):
+        configured.setdefault(normalize_source_url(url), url)
     limits = RetryLimits(root)
-    limits.refresh_scrapes(configured)
-    needed = {value["url"] for value in limits.state["scrape"].values()
-              if not limits.paused("scrape", value["url"])}
+    successes = limits.refresh_scrapes(configured.values())
+    at = datetime.now(timezone.utc)
+    skipped = removed_until_recheck(root, at)
+    events = {}
     for _, event in state_docs.items(root / "events"):
-        if (event.get("status") == "retryable" and event.get("retry_reason") == "fresh_scrape_required"
-                and event.get("url") in configured
-                and not limits.paused("scrape", event["url"])
-                and not limits.paused("processing", event["url"])):
-            needed.add(event["url"])
-    return needed | paused_recapture_urls(limits, configured, paused_limit)
+        if unsettled(event) and settle(event["receipt"], root) == "pending_sql":
+            skipped.add(normalize_source_url(event["url"]))
+        if event.get("status") in {"retryable", "pending"}:
+            key = normalize_source_url(event["url"])
+            if key not in events or event.get("created_at", "") >= events[key].get("created_at", ""):
+                events[key] = event
+    needed, due, pending = set(), [], []
+    for key, url in configured.items():
+        if key in skipped or limits.paused("scrape", url):
+            continue
+        event = events.get(key, {"url": url})
+        if limits.blocked(event, at):
+            continue
+        captured = successes.get(key, datetime.min.replace(tzinfo=timezone.utc))
+        after = evidence_after(event, limits)
+        scrape = limits.get("scrape", url)
+        usable = usable_capture(captured, after, at)
+        if limits.paused("processing", url):
+            if usable:
+                continue
+            attempted = max(captured, _parse_time(scrape["last_failed_at"])) if scrape else captured
+            if max(after, attempted) <= at - PAUSED_INTERVAL:
+                due.append((key not in events, attempted, url))
+        elif scrape:
+            needed.add(url)
+        elif needs_capture(event) and not usable:
+            pending.append((captured, url))
+    return (needed | {url for _, _, url in sorted(due)[:max(0, paused_limit)]}
+            | {url for _, url in sorted(pending)[:PAUSED_RETRY_LIMIT]})
 
 
 def expired_active_promotion_urls(snapshot: dict) -> set[str]:
@@ -183,6 +215,8 @@ def newest_evidence(root: Path, day: date | None = None) -> dict[str, tuple[date
     for path, artifact in state_docs.items(root / "evidence"):
         try:
             captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
+            if captured.tzinfo is None or captured > datetime.now(timezone.utc):
+                continue
             if day is not None and captured.astimezone().date() != day:
                 continue
             canonical = normalize_source_url(artifact["url"])

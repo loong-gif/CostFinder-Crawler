@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from utils.monitor_image_evidence import blind_image_reads, critical_fields
+from utils.monitor_fallback_routes import UpstreamDeferred
 from utils.monitor_offer_tiers import _visible_key, merge_member_tiers, merge_new_customer_tiers, visible_variant_offers
 from utils.monitor_offer_second_chance import second_chance
 from utils.monitor_price_store import atomic_json
@@ -108,6 +109,8 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
                 dual["rejected"].extend({"offer":o,"reason":"image_obscured"} for o in dual["accepted"])
                 dual["accepted"] = []
                 dual["complete"] = False
+        except UpstreamDeferred:
+            raise
         except Exception as exc:
             image_error = str(exc) if isinstance(exc, RuntimeError) and str(exc).replace("_", "").isalnum() else type(exc).__name__
             atomic_json(directory / "image_failure.json", {"reason": image_error, "service": exception_service(exc)})

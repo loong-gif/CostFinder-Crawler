@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -11,6 +12,8 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from utils.llm_quota_fallback import LLMQuotaExceeded
+from utils.monitor_fallback_routes import observe_call
+from utils.service_endpoints import CPA_URL
 
 # 生成请求的超时（秒）：正常的页面抽取在 6 秒内返回，超过 90 秒按失败处理
 LLM_TIMEOUT_S = 90
@@ -126,6 +129,13 @@ def _messages_to_gemini(messages: List[Dict[str, str]]) -> tuple[Optional[Dict[s
     return system_instruction, contents
 
 
+def _validate_images(images):
+    if not 1 <= len(images) <= 8 or sum(len(data) for data, _ in images) > 10 * 1024 * 1024:
+        raise ValueError("image_batch_limit")
+    if any(not data or not str(mime).startswith("image/") for data, mime in images):
+        raise ValueError("invalid_image")
+
+
 @dataclass
 class OpenAICompatibleClient:
     api_url: str
@@ -140,6 +150,25 @@ class OpenAICompatibleClient:
         *,
         json_schema: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        return self._request(messages, json_schema, "text", self.timeout, False)
+
+    def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str, **kwargs):
+        return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)], **kwargs)
+
+    def create_json_response_with_images(self, prompt: str, *, images, json_schema=None,
+                                         system_instruction="", return_metadata=False, timeout=None):
+        _validate_images(images)
+        content = [{"type": "image_url", "image_url": {
+            "url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}} for data, mime in images]
+        content.append({"type": "text", "text": str(prompt or "")})
+        messages = []
+        if system_instruction.strip():
+            messages.append({"role": "system", "content": system_instruction.strip()})
+        messages.append({"role": "user", "content": content})
+        limit = min(self.timeout, timeout) if timeout is not None else self.timeout
+        return self._request(messages, json_schema, "image", limit, return_metadata)
+
+    def _request(self, messages, json_schema, step, timeout, return_metadata):
         body: Dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -157,6 +186,11 @@ class OpenAICompatibleClient:
             body["response_format"] = {"type": "json_object"}
         if not _is_reasoning_model(self.model):
             body["temperature"] = 0
+        is_cpa = self.api_url.rstrip("/") == f"{CPA_URL}/v1/chat/completions"
+        with observe_call("cpa", step) if is_cpa else nullcontext():
+            return self._post(body, timeout, return_metadata)
+
+    def _post(self, body, timeout, return_metadata):
         response = self.session.post(
             self.api_url,
             headers={
@@ -164,13 +198,13 @@ class OpenAICompatibleClient:
                 "Content-Type": "application/json",
             },
             json=body,
-            timeout=self.timeout,
+            timeout=timeout,
         )
         if response.status_code == 429:
-            raise RuntimeError(
+            raise LLMQuotaExceeded(
                 "LLM HTTP 429: "
                 f"{response.text[:500]} "
-                f"Retry-After: {response.headers.get('Retry-After', '')}"
+                f"Retry-After: {response.headers.get('Retry-After', '')}", response=response
             )
         response.raise_for_status()
         payload = response.json()
@@ -182,7 +216,9 @@ class OpenAICompatibleClient:
         if isinstance(content, list):
             content = "".join(item.get("text", "") for item in content if isinstance(item, dict))
         finish = choices[0].get("finish_reason")
-        return _json_answer(content, "STOP" if finish == "stop" else finish)
+        parsed = _json_answer(content, "STOP" if finish == "stop" else finish)
+        return (parsed, {"model": self.model, "model_version": payload.get("model"),
+                         "usage": payload.get("usage"), "raw_response": payload}) if return_metadata else parsed
 
 
 @dataclass
@@ -193,6 +229,7 @@ class GeminiNativeClient:
     base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     session: requests.Session = field(default_factory=_retrying_session, repr=False)
 
+    @observe_call("gemini-text", "text")
     def create_json_response(
         self,
         messages: List[Dict[str, str]],
@@ -226,7 +263,7 @@ class GeminiNativeClient:
             raise LLMQuotaExceeded(
                 f"Gemini HTTP {response.status_code}: "
                 f"{response.text[:500]} "
-                f"Retry-After: {response.headers.get('Retry-After', '')}"
+                f"Retry-After: {response.headers.get('Retry-After', '')}", response=response
             )
         response.raise_for_status()
         payload = response.json()
@@ -244,13 +281,11 @@ class GeminiNativeClient:
         return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)],
                     json_schema=json_schema, system_instruction=system_instruction)
 
+    @observe_call("gemini-image", "image")
     def create_json_response_with_images(self, prompt: str, *, images, json_schema=None,
                                          system_instruction="", return_metadata=False, timeout=None):
         """Transport at most eight images / 10 MiB; callers validate the facts."""
-        if not 1 <= len(images) <= 8 or sum(len(data) for data, _ in images) > 10 * 1024 * 1024:
-            raise ValueError("image_batch_limit")
-        if any(not data or not str(mime).startswith("image/") for data, mime in images):
-            raise ValueError("invalid_image")
+        _validate_images(images)
         config = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUTPUT_TOKENS}
         if json_schema:
             config["responseJsonSchema"] = _schema_for_gemini(json_schema)

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 from dotenv import load_dotenv
 from scripts.firecrawl_self_hosted_monitor import load_config, run_monitor
 from utils.monitor_capture import capture, capture_urls
+from utils.monitor_fallback_routes import UpstreamDeferred, configure_routes
 from utils.monitor_database_snapshot import database_snapshot
 from utils.monitor_price_extract import extract_evidence, render_page
 from utils.monitor_price_plan import build_plan
@@ -68,7 +69,7 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
         sources = bind_source(event["url"], snapshot)
         if event.get("retry_reason") == "fresh_scrape_required":
             step = "fresh_evidence"
-            newest = fresh_evidence(root, event["url"], event["fresh_evidence_after"])
+            newest = fresh_evidence(root, event["url"], event["fresh_evidence_after"], event.get("artifact_path"))
             event["artifact_path"] = str(newest)
             event["artifact_id"] = newest.stem
         if state_docs.exists(plan_path):
@@ -153,6 +154,8 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
             if rejection_repeated(plan, cached):
                 plan["rejection_repeated"] = True
     except Exception as exc:
+        if isinstance(exc, UpstreamDeferred):
+            event["deferred_upstreams"] = list(exc.upstreams)
         plan = {"schema_version":1,"status":"review", "source":{"url":event["url"]},
                 "operations":[],"review":[failure_item(exc, step)],"event_id":event["event_id"],"prepared_at":now()}
     if state_docs.exists(plan_path) and not archived:
@@ -162,6 +165,15 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
     atomic_json(plan_path, plan)
     status, recapture = event_status(plan)
     event.update(status=status, plan_path=str(plan_path))
+    reason = (plan.get("review") or [{}])[-1].get("reason")
+    if reason != "retry_upstream_deferred":
+        event.pop("deferred_upstreams", None)
+    if reason != "fresh_scrape_required":
+        event.pop("fresh_evidence_after", None)
+        event.pop("retry_reason", None)
+        if status == "retryable" and reason in {"retry_upstream_deferred", "image_capture_incomplete",
+                                              "image_stage_timeout", "image_tiles_missing"}:
+            event["retry_reason"] = reason
     if recapture:
         # 证据不足以判定：现有记录不动，等新的抓取（含 ego-lite 渲染）后重新处理
         event.update(retry_reason="fresh_scrape_required", fresh_evidence_after=now())
@@ -196,6 +208,7 @@ def process_events(root: Path, snapshot: dict, *, event_limit: int | None = None
 
 def prepare_event_isolated(path: str, root: str, snapshot_path: str) -> dict:
     """独立进程组里的入口：参数与返回值都是 JSON。"""
+    configure_routes(Path(root))
     snapshot = read_json(Path(snapshot_path))
     protections = manual_protections(read_json(Path(root) / "manual_protections.json"))
     plan, steps = event_steps(prepare_event, Path(path), snapshot, protections, Path(root))
@@ -206,6 +219,7 @@ def main() -> int:
     load_dotenv(ROOT / ".env")
     args = parse_args("Promotion monitoring, file evidence/plans, and pending SQL files (no database writes).", ROOT / "output/self_hosted_monitor_state")
     root = args.state_dir
+    configure_routes(root)
     with run_lock(root):
         reports, firecrawl, stages = [], {}, Stages()
         if not args.skip_scrape:

@@ -26,6 +26,12 @@
     for(const el of [document.documentElement, document.body]) el.style.setProperty('overflow','auto','important');
     await new Promise(r=>setTimeout(r,300));
   }
+  // 滚动结束时文档和懒加载图片可能还在加载。共用等待上限，超时后仍按实际状态判定。
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline && (document.readyState !== 'complete' ||
+    roots.some(root => [...root.querySelectorAll('img')].some(el => !el.complete && visible(el))))) {
+    await new Promise(r => setTimeout(r, 100));
+  }
   const text = [];
   for(const root of roots) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -56,13 +62,13 @@
       }
     }
   }
-  const backgrounds=[];
-  for(const src of backgroundUrls) {
+  // 背景图共用解码时间，避免逐张等待累积超过 CDP 求值时限。
+  const backgrounds=await Promise.all([...backgroundUrls].map(async src => {
     const image=new Image();image.src=src;
     let decoded=false;
     try {decoded=await Promise.race([image.decode().then(()=>true),new Promise(r=>setTimeout(()=>r(false),2000))]);} catch(e) {}
-    backgrounds.push({src,decoded});
-  }
+    return {src,decoded};
+  }));
   // Text is read from the whole DOM, so clipped containers need no review. A custom element with
   // no light-DOM text may render through a closed shadow root we cannot read.
   const unreviewed_regions = elements.filter(visible).filter(el=>

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from utils.monitor_price_store import atomic_json, digest, now
+from utils.monitor_fallback_routes import UpstreamDeferred
 from utils.monitor_rendered_cdp import ROOT, ego_cdp_page, frame_regions
 from utils.monitor_rendered_checks import images_to_review, resources_complete, text_has_promotion
 from utils.monitor_rendered_variants import (
@@ -61,6 +62,8 @@ def render_page(url: str, directory: Path, *, force_ocr: bool = False, product_d
         try:
             report = _render_page(url, directory / name, force_ocr=force_ocr,
                                   width=width, mobile=mobile, collect_variants="/products/" in urlsplit(url).path)
+        except UpstreamDeferred:
+            raise
         except Exception as exc:
             report = {"url": url, "accessible": False, "complete": False, "failures": [type(exc).__name__],
                       "error": str(exc)[:500]}

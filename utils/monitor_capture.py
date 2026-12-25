@@ -25,7 +25,7 @@ def capture_urls(root: Path, config: dict, quality_urls: set[str], changes: Mapp
         return None
     else:
         # 每天运行：抓 Firecrawl 判定有变化的页面、到期活动与数据质量复查要求的页面，以及抓取阶段暂停小时重试的页面
-        # （站点失败按天计数，每天抓一次）；处理阶段暂停的来源由小时重试每 24 小时重新抓取一次
+        # （站点失败按天计数，每天抓一次）；处理阶段暂停的来源由小时重试补抓
         configured = set(config_urls(config))
         paused = {row["url"] for row in RetryLimits(root).paused_sources() if row["retry_stage"] == "scrape"} & configured
         rechecks = {url for url in configured if normalize_source_url(url) in rechecks_due(root, started)}

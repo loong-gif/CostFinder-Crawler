@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from utils import state_docs
+from utils.monitor_event_queue import evidence_after, needs_capture, newest_evidence, usable_capture
+from utils.monitor_remediation import removed_until_recheck
 from utils.monitor_price_retry import RetryLimits
 from utils.monitor_price_store import atomic_json, now, read_json
 from utils.monitor_price_writer_plan import normalize_source_url
@@ -23,7 +26,7 @@ def select_events(root: Path, limits: RetryLimits, *, retryable_only: bool,
     pending, queued = [], set()
     for path, event in state_docs.items(root / "events"):
         if settle_event(root, path, event, limits):
-            queued.add(path)
+            queued.add(normalize_source_url(event["url"]))
         if event.get("status") in FINISHED:
             continue
         if monitored is not None and normalize_source_url(event["url"]) not in monitored:
@@ -40,14 +43,38 @@ def select_events(root: Path, limits: RetryLimits, *, retryable_only: bool,
     for _, path, event in pending:
         latest[normalize_source_url(event["url"])] = path
     selected = []
+    at = datetime.now(timezone.utc)
+    removed = removed_until_recheck(root, at)
+    evidence = None
     for _, path, event in pending:
-        if path != latest[normalize_source_url(event["url"])]:
+        key = normalize_source_url(event["url"])
+        if key in queued or key in removed:
+            continue
+        if path != latest[key]:
             event.update(status="superseded", superseded_at=now())
             atomic_json(path, event)
-        elif (retryable_only and limits.paused("processing", event["url"])
-              and normalize_source_url(event["url"]) not in probes):
-            # 暂停小时重试的来源只在本轮抓到新证据时选入，其余小时轮次不选入、不计入报告与退出码
             continue
-        elif path not in queued and (not retryable_only or event.get("status") == "retryable"):
-            selected.append(path)
-    return pending, selected
+        if event["status"] == "review" and (retryable_only or key not in probes):
+            continue
+        if limits.blocked(event, at):
+            continue
+        deferred = event.get("budget_deferred_at") or (
+            event.get("created_at") if event.get("retry_reason") == "run_budget_exhausted" else None)
+        if event["status"] != "review" and (limits.paused("processing", event["url"])
+                or event.get("fresh_evidence_after") or event.get("retry_reason") == "fresh_scrape_required"
+                or (retryable_only and needs_capture(event))):
+            if evidence is None:
+                evidence = newest_evidence(root)
+            after = evidence_after(event, limits)
+            if key not in evidence:
+                continue
+            captured, artifact = evidence[key]
+            if not usable_capture(captured, after, at):
+                continue
+            event.update(status="retryable", artifact_path=str(artifact), artifact_id=artifact.stem,
+                         fresh_evidence_after=after.isoformat(), retry_reason="fresh_scrape_required")
+            atomic_json(path, event)
+            probes.add(key)
+        selected.append((not deferred, deferred or "", path))
+    selected.sort(key=lambda row: row[:2])
+    return pending, [path for _, _, path in selected]

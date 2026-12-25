@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -23,6 +24,7 @@ from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from utils.monitor_fallback_routes import UpstreamDeferred, observe_call
 from utils.state_db import now, transaction
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +102,7 @@ def _answers(body: dict, questions: Mapping[str, Any], *, served_model: str | No
             for name, answer in body["answers"].items()}
 
 
+@observe_call("startlux", "decision")
 def _post_startlux(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     response = _SESSION.post(URL, timeout=TIMEOUT, headers={"Authorization": f"Bearer {os.environ['BAMBOO_API_KEY']}"},
                              json={"model": MODEL, "state": state, "questions": questions, "think_mode": "auto"})
@@ -107,6 +110,7 @@ def _post_startlux(state: str, questions: dict[str, dict[str, Any]]) -> dict[str
     return _answers(response.json(), questions, served_model=SERVED_MODEL)
 
 
+@observe_call("gemini-decision", "decision")
 def _post_gemini(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     response = _FALLBACK_SESSION.post(FALLBACK_URL, timeout=TIMEOUT,
                                       headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
@@ -118,14 +122,22 @@ def _post_gemini(state: str, questions: dict[str, dict[str, Any]]) -> dict[str, 
 def _post(state: str, questions: dict[str, dict[str, Any]]) -> tuple[str, dict[str, dict[str, Any]]]:
     """返回 (回答的模型, 回答)。"""
     load_dotenv(PROJECT_ROOT / ".env")
-    if not _STARTLUX_DOWN.is_set():
+    if not _STARTLUX_DOWN.is_set() and os.getenv("BAMBOO_API_KEY", "").strip():
         try:
             return SERVED_MODEL, _post_startlux(state, questions)
+        except UpstreamDeferred:
+            if not os.getenv("GEMINI_API_KEY", "").strip():
+                raise
         except (requests.RequestException, DecisionResponseInvalid) as exc:
             _STARTLUX_DOWN.set()
             print(f"decision_model_fallback: {FALLBACK_MODEL} ({type(exc).__name__}: {str(exc)[:200]})",
                   file=sys.stderr, flush=True)
-    return FALLBACK_MODEL, _post_gemini(state, questions)
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        raise UpstreamDeferred("startlux", "gemini-decision")
+    try:
+        return FALLBACK_MODEL, _post_gemini(state, questions)
+    except UpstreamDeferred as exc:
+        raise UpstreamDeferred("startlux", "gemini-decision") from exc
 
 
 def ask(state: str, questions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -150,6 +162,7 @@ def ask(state: str, questions: Mapping[str, Mapping[str, Any]]) -> dict[str, dic
 def ask_many(requests_: Sequence[tuple[str, Mapping[str, Mapping[str, Any]]]]) -> list[dict[str, dict[str, Any]]]:
     """多个 (状态文本, 问题组)，并行请求，按输入顺序返回。"""
     with ThreadPoolExecutor(WORKERS) as pool:
-        return list(pool.map(lambda pair: ask(*pair), requests_))
+        futures = [pool.submit(copy_context().run, ask, *pair) for pair in requests_]
+        return [future.result() for future in futures]
 
 

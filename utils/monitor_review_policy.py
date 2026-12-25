@@ -25,7 +25,7 @@ TRANSIENT = {"rendered_page_failed", "page_not_accessible", "rendered_page_timeo
              "extraction_credentials_missing", "extraction_credentials_rejected", "extraction_rate_limited", "extraction_quota_exhausted", "JSONDecodeError",
              "fresh_scrape_required", "image_stage_timeout", "image_tiles_missing", "image_capture_incomplete",
              # 单个事件超过运行上限；本次运行的剩余时间不够处理这个事件
-             "event_timeout", "run_budget_exhausted",
+             "event_timeout", "run_budget_exhausted", "retry_upstream_deferred",
              # 搜索后端连金丝雀查询也没有结果（utils/topic_search.py）：服务故障，恢复后重试即可
              "SearchUnavailable"}
 # 本轮没有处理完的事件（剩余时间不够、单项超时、子进程异常退出）：没有新结论，审查记录保持原状
