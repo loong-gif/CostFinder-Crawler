@@ -1,5 +1,7 @@
-from utils.scrape_markdown import (denoise_scrape_markdown, prepare_scrape_markdown, site_banner_blocks,
-                                   truncate_scrape_markdown)
+import pytest
+
+from utils.scrape_markdown import (_join_content, _sections, denoise_scrape_markdown, prepare_scrape_markdown,
+                                   site_banner_blocks, truncate_scrape_markdown)
 
 LASERAWAY_HEADER = """* [Laser Treatments](/services/laser-hair-removal/)
 
@@ -73,6 +75,26 @@ def test_denoise_keeps_sections_after_a_price_followed_by_a_form() -> None:
     out = denoise_scrape_markdown(raw)
     assert "$295/month" in out and "Botox $10/unit" in out
     assert "Growth99" not in out
+
+
+@pytest.mark.parametrize("whole_section_is_noise", [False, True])
+def test_widget_is_cut_inside_its_own_section_only(whole_section_is_noise: bool) -> None:
+    text = (
+        "Specials\n========\n\nFacial $99\n\nBook an appointment\n\n"
+        "## Membership\n\n$295/month\n\nGrowth99+\n\nLead Capture Form\n\n"
+        "## Botox Special\n\nBotox $10/unit through August 31.\n"
+    )
+    sections = _sections(text)
+    noise = {body: False for pair in sections[1:] for body in pair} | {sections[1][0]: whole_section_is_noise}
+    assert _join_content(sections, noise) == (
+        "Specials\n========\n\nFacial $99\n\n"
+        "## Membership\n\n$295/month\n\n"
+        "## Botox Special\n\nBotox $10/unit through August 31.\n"
+    )
+
+
+def test_denoise_cuts_the_widget_on_a_page_without_headings() -> None:
+    assert denoise_scrape_markdown("Botox $10/unit\n\nAny questions?\n\nCall us") == "Botox $10/unit"
 
 
 def test_denoise_trims_leading_skip_link() -> None:

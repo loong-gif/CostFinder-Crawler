@@ -66,18 +66,17 @@ def _quoted(label: str, text: Any, card: str | None) -> str:
     return quoted
 
 
-def _without_empty_joins(text: str) -> str:
-    """原文按标签拼接时，句末的标点会单独成为一段（"15% off | services | ."）。
-    只有标点的段落没有内容，判断种类时去掉，否则模型会把完整的 offer 当成残缺片段。"""
-    parts = text.split(" | ")
-    return " | ".join(part for part in parts if re.search(r"\w", part)) if len(parts) > 1 else text
+def _without_trailing_punctuation(text: str) -> str:
+    """原文按标签拼接时，句末的标点会单独成为最后一段（"15% off | services | ."），判断种类时去掉，
+    否则模型会把完整的 offer 当成残缺片段。中间的段落和 %、$ 等符号是价格的一部分，原样保留。"""
+    return re.sub(r"(?:\s+\|\s+[.,;:!?…]+)+\s*$", "", text)
 
 
 def offer_kind_question(text: Any, card: str | None = None) -> dict[str, Any]:
     raw = str(text or "")
     shown_card = card if card and card.split() != raw.split() else None
     return {"type": "choice", "criteria": OFFER_KINDS,
-            "instructions": "What kind of offer is this?\n" + _quoted("Offer text", _without_empty_joins(raw), shown_card)}
+            "instructions": "What kind of offer is this?\n" + _quoted("Offer text", _without_trailing_punctuation(raw), shown_card)}
 
 
 def member_target_question(name: Any) -> dict[str, Any]:
