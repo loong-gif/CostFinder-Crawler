@@ -10,7 +10,8 @@ CostFinder 的 Supabase 项目标识为 `kdlpkjzcnbkjcvwsvlwn`。恢复数据库
 
 持久入口：
 
-- `docs/data-model-pipeline.md`：数据流程、字段语义与发布门槛。
+- `CostFinders.md`：数据模型与字段语义。
+- `docs/costfinder-pipeline.md`：数据流程与写入保护。
 - `.agents/skills/costfinder-offer-quality/SKILL.md`：证据、价格口径、Item、Service 映射与验收。
 - `.agents/skills/costfinder-promotion-sync/SKILL.md`：来源复核、日期与状态同步。
 - `.agents/skills/costfinder-safe-backfill/SKILL.md`：冻结差异、版本保护、冲突跳过、写入回读。
@@ -41,7 +42,7 @@ CostFinder 的 Supabase 项目标识为 `kdlpkjzcnbkjcvwsvlwn`。恢复数据库
 
 "10% off all products and services"等全品类优惠保持整体语义，不复制成一批具体治疗项目并展示到治疗页面。此类 Offer 的 `service_id=NULL`；允许 canonical blanket Offer 的迁移方案是否已应用，需查实时定义，已生成的文件不等于已部署。
 
-每次促销数据更新后运行 `AGENTS.md` 规定的 blanket-offer 检查，除非有明确记录的有意保留，结果应为 0。普通 active Offer 的无 Item、无可信 Service、跨商家 Service 与失效父来源需要分别检查。
+每次促销数据更新后运行 `batch-gate`，blanket 优惠对应检查 C、D，除非有明确记录的有意保留，结果应为 0；数据库触发器 `trg_guard_blanket_offer_item`、`trg_guard_blanket_offer_master` 在写入时拒绝 blanket 优惠关联具体服务。普通 active Offer 的无 Item、无可信 Service、跨商家 Service 与失效父来源需要分别检查。
 
 `is_offer_extracted` 由数据库触发器 `trg_sync_is_offer_extracted` 派生，规则见 `AGENTS.md`。会员来源权益不完整时进入待复核，未知权益不使用空数组宣称完整。
 

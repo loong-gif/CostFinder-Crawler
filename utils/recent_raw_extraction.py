@@ -266,15 +266,6 @@ def _markdown_candidates(evidence: str) -> list[tuple[str, str]]:
     return [(role, _normalize_compare_text(str(raw or "").replace("%20", " "))) for role, raw in candidates]
 
 
-def promotion_evidence_markdown(scrape: dict) -> str:
-    """Prefer readable markdown over OCR when the page already has alt/FAQ signals."""
-    markdown = str(scrape.get("markdown") or "")
-    if extract_promotion_content_from_markdown(markdown):
-        return markdown
-    ocr = str(scrape.get("markdown_ocr") or "").strip()
-    return ocr or markdown
-
-
 def build_promotion_content(item: dict, evidence: str) -> list[str]:
     """Merge LLM segments with markdown extraction; drop OCR garbage on image-heavy pages."""
     llm_raw = [

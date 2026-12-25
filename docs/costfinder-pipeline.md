@@ -10,16 +10,17 @@
 
 | 阶段 | 命令 | 作用 |
 | --- | --- | --- |
-| 1 | `discover-businesses` → `register-businesses` | Google Maps 抓取服务发现城市里的诊所并登记 |
+| 1 | `select-city`、`discover-businesses` → `register-businesses` | 选择下一个扫描城市，由 Google Maps 抓取服务发现城市里的诊所并登记 |
+| 1–6 | `scheduled-discovery` | 在监控主机上推进定时发现批次，从商家发现到服务关联 |
 | 2 | `topic-search` | 按主题搜索（例如 `botox price`）找出诊所与种子页面 |
 | 2 | `discover-pages` → `review-pages` → `render-pages` | 由商家域名发现促销页与会员页，ego-lite 渲染核验后决定是否加入 |
-| 3 | `crawl` | 自托管 Firecrawl 抓取到本地原始存储 |
-| 4 | `extract-pages` | 原始抓取 → `clinic_promotions` / `clinic_memberships` |
+| 3 | `crawl`、`recrawl-sources` | 自托管 Firecrawl 抓取到本地原始存储；为已有促销与会员来源生成重抓清单 |
+| 4 | `visibility-manifest`、`extract-pages`、`upload-sheet-memberships` | 渲染核验内容并生成可见性清单；原始抓取 → `clinic_promotions` / `clinic_memberships`；写入上传表中已核验的会员计划 |
 | 5 | `extract-offers` | `promotion_content` / `benefits` → Offer 与 Item |
 | 6 | `link-services` | 识别服务，回填 `clinic_services` 与 `service_id` |
-| 维护 | `merge-promotions`、`enforce-promotion-rules`、`split-offers`、`rename-items`、`delete-offer-shells`、`deactivate-expired` | 合并重复促销、停用违规促销、拆分多服务 Offer、重写项目名、删除空壳 Offer、停用过期促销 |
-| 监控 | `monitor`、`quality`、`batch-gate`、`crawl-schedule`、`crawl-record` | 优惠变化同步、数据质量审计、批次闸门、抓取排期 |
-| 运维 | `run-task`、`notify-run`、`pending-sql`、`read-snapshot`、`state-retention`、`egress-proxy`、`deploy-firecrawl-monitor`、`service-access` | 定时任务记录、通知、待执行 SQL、只读快照、历史清理、出网分流、部署 |
+| 维护 | `merge-promotions`、`enforce-promotion-rules`、`correct-rows`、`split-offers`、`rename-items`、`delete-offer-shells`、`deactivate-expired` | 合并重复促销、停用违规促销、按修正清单启用或停用、拆分多服务 Offer、重写项目名、删除空壳 Offer、停用过期促销 |
+| 监控 | `monitor`、`quality`、`qa-dashboard`、`batch-gate`、`crawl-schedule`、`crawl-record` | 优惠变化同步、数据质量审计、QA 看板、批次闸门、抓取排期 |
+| 运维 | `run-task`、`notify-run`、`failure-dispatch`、`pending-sql`、`read-snapshot`、`state-docs-import`、`state-retention`、`egress-proxy`、`deploy-firecrawl-monitor`、`service-access` | 定时任务记录、通知、失败分派、待执行 SQL、只读快照、记录文件导入状态库、历史清理、出网分流、部署 |
 
 ### 3.2 商家发现与登记
 

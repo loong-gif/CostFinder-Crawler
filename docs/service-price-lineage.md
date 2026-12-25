@@ -1,6 +1,6 @@
 # 服务目录价格溯源与防污染
 
-> 2026-07-23 落地。守卫模块：`utils/service_price_guard.py`  
+> 2026-07-23 上线。守卫模块：`utils/service_price_guard.py`  
 > 修复入口：`scripts/apply_extraction_repairs.py --batch service_price_lineage`  
 > 飞书变更记录：[CostFinder：服务目录价格防污染（2026-07-23）](https://my.feishu.cn/docx/SQmod7vjZofV80xOFoPcmNBPnef)
 
@@ -22,7 +22,13 @@
 | `service_name=Botox` + raw 含 lip flip | 拒绝（独立疗程，非单位价目录） |
 | 来源 URL 评分 | 仅在新来源 ≥ 已有来源时覆盖 `source_url` |
 
-写入路径：`upsert_extracted_service`、`validate_service`、`apply_fields`（拒绝 ineligible 来源价）、`offer_to_clinic_fields`（跳过 promo 来源 offer 回填）。
+调用守卫的函数：
+
+- `upsert_extracted_service`（`utils/clinic_service_extraction.py`）：调用 `prepare_service_catalog_write`。
+- `validate_service`（`utils/recent_raw_extraction.py`）：调用 `normalize_service_catalog_item`。
+- `offer_to_clinic_fields`（`utils/clinic_services_from_offers.py`）：调用 `is_catalog_ineligible_url`，跳过促销来源 Offer 的回填。
+
+修复模块 `utils/extraction_repair.py` 与审计模块 `utils/extraction_quality_audit.py` 调用 `is_catalog_ineligible_url`、`infer_unit_count`。
 
 ## 已修复数据（Supabase）
 

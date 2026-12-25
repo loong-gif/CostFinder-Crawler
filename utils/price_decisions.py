@@ -31,7 +31,6 @@ PRICE_ROLES = {
     NOT_PRICE: ("Not the price of a treatment, service or product: the number is a phone number, date, time, "
                 "count, rating or address, or the text is navigation or other website text."),
 }
-DEAL_ROLES = frozenset({PROMOTIONAL, MEMBER})
 
 # 图片是什么（由 alt 文字、title 或文件网址判断）
 PROMOTION_IMAGE, MEMBERSHIP_IMAGE, SITE_GRAPHIC, OTHER_IMAGE = "promotion", "membership", "site_graphic", "other"
@@ -77,13 +76,6 @@ def subtreatment_question(row: Any, service: Any) -> dict[str, Any]:
         f"Row: {_quote(row)}")}
 
 
-def page_about_service_question(url: Any, lines: Sequence[str], service: Any) -> dict[str, Any]:
-    return {"type": "noul", "instructions": (
-        f"Is this page mainly about {_quote(service)} (judging from its URL and its first lines), so that unit prices "
-        f"on it without a product name are prices of {_quote(service)}?\nURL: {_quote(url)}\n"
-        f"First lines: {json.dumps(list(lines), ensure_ascii=False)}")}
-
-
 def boilerplate_question(text: Any, section: Any = None) -> dict[str, Any]:
     """一行文字（或一个小标题及其段落开头）是不是网站模板文字。"""
     shown = f"Text: {_quote(text)}" if section is None else f"Section heading: {_quote(text)}\nSection start: {_quote(section)}"
@@ -98,20 +90,6 @@ def promotion_text_question(text: Any) -> dict[str, Any]:
         "Does this page text state a promotion: a discount, a sale, special or introductory price, a stated saving "
         "or amount off, or something free with a purchase? A free consultation alone does not count.\n"
         + f"Text: {_quote(text)}")}
-
-
-def free_with_purchase_question(text: Any) -> dict[str, Any]:
-    return {"type": "noul", "instructions": (
-        "Does this text offer something free that comes with a purchase or a booked treatment (for example buy one, "
-        "get one free, or a free add-on with a treatment)? A free consultation alone does not count.\n"
-        + f"Text: {_quote(text)}")}
-
-
-def bare_price_question(text: Any) -> dict[str, Any]:
-    return {"type": "noul", "instructions": (
-        "Does this text state a price as a plain number without a currency sign, where the number is an amount of "
-        "money (for example a sale price or a membership fee), rather than a time, date, duration, count or number "
-        "of spots?\n" + f"Text: {_quote(text)}")}
 
 
 def image_kind_question(alt: Any = None, url: Any = None, title: Any = None) -> dict[str, Any]:
@@ -169,11 +147,6 @@ def text_chunks(text: Any) -> list[str]:
     return chunks
 
 
-def price_roles(entries: Sequence[tuple[Any, Any, Any]]) -> list[str]:
-    """[(行, 金额, 周围文字)] 的价格角色。"""
-    return chosen([price_role_question(line, amount, context) for line, amount, context in entries])
-
-
 def image_kinds(entries: Sequence[tuple[Any, Any, Any]]) -> list[str]:
     """[(alt, 网址, title)] 的图片种类。"""
     return chosen([image_kind_question(alt, url, title) for alt, url, title in entries])
@@ -185,14 +158,6 @@ def any_chunk_holds(text: Any, question) -> bool:
 
 def states_promotion(text: Any) -> bool:
     return any_chunk_holds(text, promotion_text_question)
-
-
-def offers_free_with_purchase(text: Any) -> bool:
-    return any_chunk_holds(text, free_with_purchase_question)
-
-
-def states_bare_price(text: Any) -> bool:
-    return any_chunk_holds(text, bare_price_question)
 
 
 def boilerplate(entries: Sequence[tuple[Any, Any]]) -> list[bool]:

@@ -42,15 +42,6 @@ def url_path_score(url: str) -> int:
     return url_path_scores([url])[0]
 
 
-def search_hit_text(hit: dict[str, Any]) -> str:
-    parts = [
-        str(hit.get("title") or "").strip(),
-        str(hit.get("description") or "").strip(),
-        str(hit.get("markdown") or hit.get("content") or "").strip(),
-    ]
-    return "\n".join(part for part in parts if part)
-
-
 def pick_service_search_hit(
     hits: Sequence[dict[str, Any]],
     *,

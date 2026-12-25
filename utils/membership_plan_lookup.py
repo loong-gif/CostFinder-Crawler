@@ -15,10 +15,6 @@ def plan_display_name(plan_row: Optional[Dict[str, Any]]) -> str:
     return _clean(plan_row.get("membership_name"))
 
 
-def normalize_plan_name(value: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", _clean(value).lower()).strip()
-
-
 def resolve_plan_fields(
     offer_row: Dict[str, Any],
     plan_row: Optional[Dict[str, Any]] = None,

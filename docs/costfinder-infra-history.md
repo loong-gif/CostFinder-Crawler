@@ -13,7 +13,7 @@
 | Supabase | 生产数据库 `kdlpkjzcnbkjcvwsvlwn` |
 | Vercel | 前端部署 |
 
-本机经直连端口访问 Firecrawl、抓取服务与 OCR，防火墙只放行项目 IP，IP 变化时运行 `service-access`。监控主机的计划任务 CostFinderPortWatch 每分钟检查动态端口，超过 8000 时记录占用最多的进程。
+本机经服务器的 Tailscale 地址访问 Firecrawl、抓取服务与 OCR，服务器的 Tailscale-In 规则放行 tailnet 内的全部端口，与本机公网 IP 无关；监控主机上的任务用 127.0.0.1（`utils/service_endpoints.py`）。监控主机的计划任务 CostFinderPortWatch 每分钟检查动态端口，超过 8000 时记录占用最多的进程。
 
 ### 6.2 使用的技术
 

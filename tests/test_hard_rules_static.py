@@ -29,7 +29,6 @@ EXISTING_GATE_NAMES = frozenset({
     "utils/offer_stage_spec.py::content_hash",
     "utils/recent_raw_extraction.py::GateDecision",
     "utils/rendered_visibility_gate.py",
-    "utils/search_scrape_gate.py",
 })
 
 # 代码目录之外的存量 .py 文件（冻结名单，只减不增）。
@@ -39,9 +38,9 @@ LEGACY_OUTSIDE_CODE_DIRS = frozenset({
     "config/settings.py",
 })
 
-CODE_DIRECTORIES = frozenset({"scripts", "utils", "tests", "crawler", "archive"})
+CODE_DIRECTORIES = frozenset({"scripts", "utils", "tests", "archive"})
 GATE_KEYWORDS = ("baseline", "freeze", "frozen", "gate", "hash")
-GATE_DIRECTORIES = ("scripts/", "utils/", "crawler/")
+GATE_DIRECTORIES = ("scripts/", "utils/")
 DB_URL_NAMES = frozenset({"DB_URL", "SUPABASE_DB_URL", "DATABASE_URL"})
 FORBIDDEN_DB_MODULES = frozenset({"asyncpg", "sqlalchemy", "psycopg2"})
 OCR_MODULES = ("paddleocr", "pytesseract", "easyocr", "rapidocr")
@@ -188,7 +187,7 @@ def test_python_files_only_in_code_directories() -> None:
     outside = {path for path in _scanned_files() if path.split("/")[0] not in CODE_DIRECTORIES}
     new_files = sorted(outside - LEGACY_OUTSIDE_CODE_DIRS)
     assert not new_files, (
-        f"Python 文件只能放在 scripts、utils、tests、crawler、archive 目录内: {new_files}。"
+        f"Python 文件只能放在 scripts、utils、tests、archive 目录内: {new_files}。"
         "数据工作必须经 scripts/promo_pipeline.py 的命令执行。"
     )
     missing = sorted(path for path in LEGACY_OUTSIDE_CODE_DIRS if not (ROOT / path).is_file())

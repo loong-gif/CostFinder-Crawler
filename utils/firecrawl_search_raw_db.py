@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from utils.schema_contract import TABLE_FIRECRAWL_SEARCH_RAW
@@ -67,32 +66,6 @@ def merge_search_web_rows(*groups: Sequence[dict[str, Any]]) -> list[dict[str, A
             )
             pos += 1
     return out
-
-
-def web_rows_from_search_payload(payload: Any) -> list[dict[str, Any]]:
-    """Extract normalized web[] from Firecrawl CLI/API payload or legacy bundle object."""
-    if isinstance(payload, list):
-        rows = [search_web_row(item) for item in payload if isinstance(item, dict)]
-        return [r for r in rows if r]
-    if not isinstance(payload, dict):
-        return []
-    if isinstance(payload.get("pages"), list):
-        rows = [search_web_row(item) for item in payload["pages"] if isinstance(item, dict)]
-        return merge_search_web_rows([r for r in rows if r])
-    web = payload.get("web")
-    if isinstance(web, list):
-        rows = [search_web_row(item) for item in web if isinstance(item, dict)]
-        return [r for r in rows if r]
-    data = payload.get("data")
-    if isinstance(data, dict) and isinstance(data.get("web"), list):
-        rows = [search_web_row(item) for item in data["web"] if isinstance(item, dict)]
-        return [r for r in rows if r]
-    return []
-
-
-def web_rows_from_search_file(path: Path) -> list[dict[str, Any]]:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return web_rows_from_search_payload(payload)
 
 
 def save_search_queries(

@@ -126,13 +126,3 @@ def offer_to_clinic_fields(offer: Dict[str, Any]) -> ClinicServiceFromOfferField
         unit_type=unit_type,
         service_area=service_area,
     )
-
-
-def fields_have_updates(fields: ClinicServiceFromOfferFields) -> bool:
-    return any(
-        [
-            fields.regular_price is not None,
-            fields.unit_type,
-            fields.service_area,
-        ]
-    )

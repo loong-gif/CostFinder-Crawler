@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # Tables
-TABLE_MASTER_BUSINESS = "master_business_info"
 TABLE_CLINIC_MEMBERSHIPS = "clinic_memberships"
 TABLE_CLINIC_SERVICES = "clinic_services"
 TABLE_CLINIC_PROMOTIONS = "clinic_promotions"

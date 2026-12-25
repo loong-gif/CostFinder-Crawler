@@ -28,16 +28,6 @@ PAGE_KINDS = {
     OTHER: ("Any other page: home, about, team, specialist or provider profile, contact, locations, booking or "
             "appointment, gallery, reviews, careers or policies."),
 }
-OFFER_PAGE_KINDS = (PROMOTION, MEMBERSHIP, PRICING)
-
-# 一个页面的价格证据说明它是哪种 offer 页面
-PAGE_OFFER_KINDS = {
-    PROMOTION: ("The page offers discounts or deals: percent or dollar savings, sale prices, specials, introductory or "
-                "first-visit prices, bundles or free items with a purchase."),
-    MEMBERSHIP: ("The page offers a membership, subscription or VIP plan with a recurring fee, or prices that only "
-                 "members get."),
-    PRICING: "The page lists the clinic's regular prices for treatments, without discounts or plans.",
-}
 
 # 促销内容的一段文字是什么
 OFFER_TEXT, OFFER_DETAIL, BOILERPLATE, GARBLED = "price_or_discount", "offer_detail", "boilerplate", "garbled"
@@ -67,28 +57,10 @@ def url_kind_question(url: Any) -> dict[str, Any]:
             "instructions": f"Judging only from the URL, what kind of page is this?\nURL: {_quote(_url(url))}"}
 
 
-def article_offer_question(url: Any) -> dict[str, Any]:
-    return {"type": "noul", "instructions": (
-        "Judging only from the URL, is this blog post or article about the clinic's own specials, promotions, "
-        f"offers, membership or prices?\nURL: {_quote(_url(url))}")}
-
-
-def search_hit_question(url: Any, title: Any, description: Any) -> dict[str, Any]:
-    return {"type": "noul", "instructions": (
-        "Does this search result show a page with the clinic's own specials, promotions, discounts, packages, "
-        f"membership plans or prices?\nURL: {_quote(_url(url))}\nTitle: {_quote(title)}\nSnippet: {_quote(description)}")}
-
-
 def priced_item_question(line: Any) -> dict[str, Any]:
     return {"type": "noul", "instructions": (
         "Does this line from the page name a specific treatment, service, product or membership plan (for example a "
         f"toxin, filler, laser, facial, peel or weight-loss treatment)?\nLine: {_quote(line)}")}
-
-
-def page_offer_kind_question(url: Any, lines: Sequence[str]) -> dict[str, Any]:
-    return {"type": "choice", "criteria": PAGE_OFFER_KINDS, "instructions": (
-        "Judging from the URL and the price lines found on the page, what does the page offer?\n"
-        f"URL: {_quote(_url(url))}\nPrice lines: {json.dumps(list(lines), ensure_ascii=False)}")}
 
 
 def cost_article_question(url: Any, lines: Sequence[str]) -> dict[str, Any]:
@@ -152,20 +124,8 @@ def url_kind(url: Any) -> str:
     return url_kinds([url])[0]
 
 
-def article_offers(urls: Sequence[Any]) -> list[bool]:
-    return _holds([article_offer_question(url) for url in urls])
-
-
-def search_hits_offer(hits: Sequence[tuple[Any, Any, Any]]) -> list[bool]:
-    return _holds([search_hit_question(url, title, description) for url, title, description in hits])
-
-
 def name_priced_items(lines: Sequence[Any]) -> list[bool]:
     return _holds([priced_item_question(line) for line in lines])
-
-
-def page_offer_kind(url: Any, lines: Sequence[str]) -> str:
-    return _chosen([page_offer_kind_question(url, lines)])[0]
 
 
 def is_cost_article(url: Any, lines: Sequence[str]) -> bool:

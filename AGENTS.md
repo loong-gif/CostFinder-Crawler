@@ -2,6 +2,8 @@
 
 CostFinder collects med-spa promotions, offers, memberships and service prices from clinic websites into Supabase, and keeps them in sync with the live pages.
 
+Current docs: `CostFinders.md` (data model and documentation index), `docs/costfinder-pipeline.md`, `docs/crawl_scheduling.md`, `docs/monitor_price_sync.md`, `docs/monitor_auto_remediation.md`, `docs/rendered_visibility_qa.md`.
+
 ## 1. Data Policy & Synchronization
 
 * **Blanket Offers**: Never alter offer text to get past the blanket-offer trigger.

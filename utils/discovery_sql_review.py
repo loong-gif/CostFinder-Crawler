@@ -111,10 +111,6 @@ def header_from_text(text: str) -> dict:
     return data
 
 
-def parse_header(path: Path) -> dict:
-    return header_from_text(sql_snapshot(path)[1])
-
-
 def file_digest(path: Path) -> str:
     """全文哈希（与已执行登记的 sql_sha256 同口径），用来识别待执行/已执行队列里的重复文件。"""
     return sql_snapshot(path)[2]
@@ -125,10 +121,6 @@ def writes_are_idle(writes: Mapping[str, int] | None) -> bool:
     if writes is None:
         return False
     return all(key.rsplit(":", 1)[-1] in _IDLE_WRITE or not count for key, count in writes.items())
-
-
-def has_dml(path: Path) -> bool:
-    return dml_in_text(sql_snapshot(path)[1])
 
 
 def evidence_expired(stamp: str | None, now: datetime) -> bool:

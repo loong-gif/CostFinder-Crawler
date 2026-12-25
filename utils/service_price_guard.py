@@ -220,12 +220,6 @@ def _catalog_questions(item: dict[str, Any], evidence: str) -> list[dict[str, An
     return questions
 
 
-def prefetch_catalog_items(items: list[dict[str, Any]], evidence: str, source_url: str) -> None:
-    """一批价目行的问题合成一次请求，之后逐行判断时读缓存；来源网址不能作价目来源时不提问。"""
-    if not is_catalog_ineligible_url(normalize_source_url(source_url)):
-        answers([question for item in items for question in _catalog_questions(item, evidence)])
-
-
 def normalize_service_catalog_item(
     item: dict[str, Any],
     *,

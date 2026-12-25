@@ -2,6 +2,8 @@
 
 更新日期：2026-11-19。字段、约束与数据规模取自生产库（Supabase 项目 `kdlpkjzcnbkjcvwsvlwn`）当日的只读查询。
 
+字段名与外键以生产库为准，[`schema/live_schema_snapshot.json`](schema/live_schema_snapshot.json) 是仓库内保存的字段清单；`config/sql/archive/` 是历史脚本，不代表当前结构，不要执行。
+
 ## 文档目录
 
 | 文件 | 章节 |
@@ -249,6 +251,8 @@ Offer 必须是完整的陈述句。表格片段、括号不成对的文字、�
 
 所有金额与百分比必须能在页面上追溯；划线价保留标记（例如 `~~$135~~`）。
 
+`extract-offers` 对每个 Offer（含套餐）用来源行的 `promotion_content` 或 `benefits` 核验原文、价格、数量、客户限制与条件，抽取模型返回的结果本身不能作为依据：原文或条件找不到依据时拒绝该 Offer，价格等字段找不到依据时清空（`utils/offer_evidence_validator.py`）。
+
 ### 2.12 Offer 激活条件
 
 触发器 `prevent_incomplete_offer_activation` 在以下任一情况把 `is_active` 改回 `false`：
@@ -273,3 +277,13 @@ Offer 必须是完整的陈述句。表格片段、括号不成对的文字、�
 | `is_new_customer_required`、`is_returning_customer_required`、`is_membership_required` | 客户资格 |
 | `redemption_frequency` | 兑换频率 |
 | `requires_consultation`、`is_not_combinable`、`is_one_per_patient` | 需咨询、不可叠加、每人限一次 |
+
+### 2.14 消费者侧的表
+
+这三张表属于消费者侧流程，抽取管线不写入。
+
+| 表 | 职责 | 关键字段 |
+| --- | --- | --- |
+| `profiles` | 消费者账号资料；`select-city` 读取其中的城市统计需求 | `id`、`first_name`、`last_name`、`phone`、`phone_verified_at`、`verification_status`、`location_city`、`location_state`、`alerts_email`、`alerts_sms`、`status` |
+| `claims` | 消费者对某个优惠的意向与诊所跟进过程 | `id`、`consumer_id`、`deal_id`、`business_id`、`status`、`preferred_date`、`preferred_time`、`booked_date`、`booked_time`、`expires_at`、`relayed_at`、`relay_method` |
+| `business_reviews` | 商家的 Google Maps 评论 | `id`、`business_id`、`google_review_id`、`rating`、`review_text`、`images`、`published_at` |

@@ -6,15 +6,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from utils.clinic_service_taxonomy import live_clinic_service_payload, service_name_enum_hint
-from utils.clinic_services_db import fetch_service_row, fetch_service_row_by_enum
+from utils.clinic_services_db import fetch_service_row_by_enum
 from utils.db_rows import ClinicServiceInsertRow
 from utils.decision_questions import chosen
-from utils.service_decisions import DERMAL_FILLER, NEUROTOXIN, injectable_question, prefetch
-from utils.recent_raw_extraction import validate_service
+from utils.service_decisions import DERMAL_FILLER, NEUROTOXIN, injectable_question
 from utils.schema_contract import TABLE_CLINIC_SERVICES
 from utils.service_price_guard import (
     normalize_source_url,
-    prefetch_catalog_items,
     prepare_service_catalog_write,
     should_replace_source_url,
 )
@@ -108,66 +106,6 @@ def offer_to_clinic_service_item(offer: dict[str, Any]) -> dict[str, Any] | None
     return item
 
 
-_UNIT_TYPE_RANK = {
-    "unit": 0,
-    "syringe": 1,
-    "vial": 2,
-    "session": 3,
-    "treatment": 4,
-    "area": 5,
-    "shot": 6,
-}
-
-
-def _unit_type_rank(value: Any) -> int:
-    unit_type = _normalize_unit_type(value)
-    return _UNIT_TYPE_RANK.get(unit_type, 7)
-
-
-def pick_best_service_items(
-    items: list[dict[str, Any]],
-    evidence: str,
-    *,
-    source_url: str = "",
-) -> list[dict[str, Any]]:
-    """Keep one row per canonical service_name; prefer unit/syringe/vial list prices over packages."""
-    best: dict[str, dict[str, Any]] = {}
-    prefetch_catalog_items(items, evidence, source_url)
-    for item in items:
-        decision = validate_service(item, evidence, source_url=source_url)
-        if not decision.accepted:
-            continue
-        from utils.service_price_guard import normalize_service_catalog_item
-
-        normalized = normalize_service_catalog_item(
-            item,
-            source_url=source_url,
-            evidence=evidence,
-        )
-        if normalized.accepted and normalized.normalized_item is not None:
-            item = normalized.normalized_item
-        std_name = str(item.get("service_name") or "Others").strip() or "Others"
-        current = best.get(std_name)
-        if current is None:
-            best[std_name] = item
-            continue
-        candidate_rank = _unit_type_rank(item.get("unit_type"))
-        current_rank = _unit_type_rank(current.get("unit_type"))
-        if candidate_rank < current_rank:
-            best[std_name] = item
-            continue
-        if candidate_rank > current_rank:
-            continue
-        try:
-            candidate_price = float(item.get("regular_price"))
-            current_price = float(current.get("regular_price"))
-        except (TypeError, ValueError):
-            continue
-        if candidate_price < current_price:
-            best[std_name] = item
-    return list(best.values())
-
-
 _NEUROTOXIN_BRANDS = ("Botox", "Dysport", "Daxxify", "Xeomin", "Jeuveau", "Letybo")
 
 
@@ -221,56 +159,6 @@ def item_quantity_question(
     if qty is None or not text.strip() or len(scan_services(text)) == 1:
         return None
     return injectable_question(text, int(qty) if qty.is_integer() else qty)
-
-
-def resolve_service_row_for_name(
-    client: Any,
-    *,
-    business_id: int,
-    service_name: str,
-) -> dict[str, Any] | None:
-    """Fetch clinic_services row; Neurotoxin falls back to a single brand row if unique."""
-    svc = fetch_service_row(client, business_id, service_name)
-    if svc:
-        return svc
-    if service_name != "Neurotoxin":
-        return None
-    found: list[dict[str, Any]] = []
-    for brand in _NEUROTOXIN_BRANDS:
-        row = fetch_service_row(client, business_id, brand)
-        if row:
-            found.append(row)
-    return found[0] if len(found) == 1 else None
-
-
-def attach_service_ids_to_items(
-    client: Any,
-    *,
-    business_id: int,
-    items: list[dict[str, Any]],
-    fallback_text: str = "",
-    is_package: bool = False,
-) -> list[dict[str, Any]]:
-    attached: list[dict[str, Any]] = []
-    sibling_count = len(items)
-    prefetch([question for item in items if (question := item_quantity_question(
-        offer_raw_text=fallback_text, quantity=item.get("quantity"), service_name=item.get("service_name"),
-        item_name=item.get("item_name"), sibling_count=sibling_count, is_package=is_package))])
-    for item in items:
-        row = dict(item)
-        name = infer_service_name_for_item(
-            offer_raw_text=fallback_text,
-            quantity=row.get("quantity"),
-            service_name=row.get("service_name"),
-            item_name=row.get("item_name"),
-            sibling_count=sibling_count,
-            is_package=is_package,
-        )
-        svc = resolve_service_row_for_name(client, business_id=business_id, service_name=name)
-        if svc:
-            row["service_id"] = int(svc["service_id"])
-        attached.append(row)
-    return attached
 
 
 def upsert_extracted_service(

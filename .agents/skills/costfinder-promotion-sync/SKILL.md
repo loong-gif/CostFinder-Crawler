@@ -39,7 +39,7 @@ description: Use when auditing or synchronizing CostFinder clinic_promotions aga
 
 - expected Offer 集合与 live 页面一致；
 - unsupported 旧 Offer 已 inactive；
-- active Offer 无 unresolved Service；
+- active Offer 的 Item 可以未关联服务；`service_id` 非空时指向同一 Business 的服务；
 - 价格、条件和 Item scope 均由对应证据支持。
 
 报告中逐个 Promotion 标注“完成、部分完成、停用或待人工时效判断”，不要把上游内容更新描述成完整下游同步。

@@ -35,6 +35,7 @@
 
 10. **抽取与读图用 claude-sonnet-5-5**：监控的文本抽取、second_chance 和图片双读都改用 claude-sonnet-5-5（经 CPA），与发现流程一致。CPA 的客户端补上图片输入。CPA 成为抽取的单点，接受这个代价。
     理由：flash-lite 在发现流程中改写原文、读错价格，`unsupported_quantity`（180 条）与 `independent_options`（144 条）也推断出在抽取模型上；Gemini 月度额度已经用完，图片双读没有备用模型，额度用完时读图页面无法完成。
+    现行抽取模型见 [`decisions-extraction-stability.md`](decisions-extraction-stability.md) 的“默认抽取模型更新（2026-11-29）”。
 11. **服务关联用决策模型**：`link-services` 为 item 选择服务改由决策模型（StartLux，`utils/decision_model.py`）的 `choice` 问题回答，问题定义放在 `utils/service_decisions.py`，选项是数据库服务枚举加"多个服务""无法确定"，每个选项写明含义。
     理由：这是按含义做的判断，AGENTS.md 规定交给决策模型；回答按（模型、状态文本、问题）缓存；Gemini 结构定义规模的限制（每批 9 个序号以上返回 400）随之消失。
 12. **Gemini 只做决策模型的备用**：`gemini-decision-1` 在 StartLux 失败时回答，其余调用不再使用 Gemini。

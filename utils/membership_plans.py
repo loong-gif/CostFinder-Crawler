@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional
 
 from utils.offer_price_normalize import parse_fee
 from utils.promo_offer_items_db import build_item_from_offer_fields
-from utils.schema_contract import TABLE_CLINIC_MEMBERSHIPS
 
 _VALID_BILLING_PERIODS = {"monthly", "annual", "weekly"}
 _PER_UNIT_OFFER_SIGNAL = re.compile(
@@ -286,25 +285,3 @@ def offer_row_to_membership_plan(offer: Dict[str, Any]) -> Dict[str, Any]:
 def can_migrate_offer_to_plan(offer: Dict[str, Any]) -> bool:
     plan = offer_row_to_membership_plan(offer)
     return plan.get("monthly_fee") is not None or plan.get("annual_fee") is not None
-
-
-def find_existing_plan_id(
-    client: Any,
-    business_id: int,
-    membership_name: str,
-) -> Optional[int]:
-    from utils.membership_plan_lookup import normalize_plan_name
-
-    name_norm = normalize_plan_name(membership_name)
-    if not name_norm:
-        return None
-    rows = client.fetch_rows(
-        TABLE_CLINIC_MEMBERSHIPS,
-        "plan_id,membership_name",
-        filters={"business_id": f"eq.{business_id}"},
-        limit=200,
-    )
-    for row in rows:
-        if normalize_plan_name(row.get("membership_name")) == name_norm:
-            return int(row["plan_id"])
-    return None

@@ -29,7 +29,7 @@ python scripts/crawl_report.py                                  # 汇总
 - `crawl-schedule plan` 每次运行先把 `schedule.json` / `cities.json` 里还没有的商家和城市补种进去
   （`utils/crawl_schedule_seed.py`），新登记的商家在 apply.sql 执行后的下一次运行自动进入调度。
 - `discover-businesses --due` 按 `cities.json` 选出到期的 active 城市（从未发现过的优先，每次最多 `--max-cities`），
-  逐城抓取并立即登记；没有 `GMAPS_SCRAPER_URL` 时命令自己建立到抓取服务的 SSH 隧道。
+  逐城抓取并立即登记；命令直接访问 `utils/service_endpoints.py` 中的抓取服务地址。
 - `register-businesses` 的动作（insert / promote / link / refresh）由过滤线判定、全部渲染；apply.sql 每条语句按
   `google_place_id` 判重，重复执行同一批地点不会重复登记。同一网站对应多家既有商家时按街道地址匹配；
   仍无法判定的地点写入运行目录的 `ambiguous.json`，候选标 `match_status=ambiguous`，下一轮发现时重新判定。
@@ -51,8 +51,8 @@ python scripts/crawl_report.py                                  # 汇总
 
 ## 服务器部署（2026-10-15）
 
-代码更新统一用 `deploy_monitor_price_sync.py`，部署不改动 `state/` 里的控制文件。`crawl-schedule plan` 读库走
-read-snapshot，服务器上需要已登录并 `supabase link` 到生产项目的 Supabase CLI（`supabase/.temp/project-ref`）。
+代码更新统一用 `deploy_monitor_price_sync.py`，部署不改动 `state/` 里的控制文件。服务器上 `crawl-schedule plan`
+带 `--management-api`，经 Management API 只读端点读库，不需要 Supabase CLI。
 
 ## 到期抓取闭环
 
@@ -160,7 +160,7 @@ python scripts/promo_pipeline.py discover-pages --city "Newport Beach" --limit 1
 
 流程（`utils/page_discovery_run.py` + `utils/promo_page_discovery.py`，经只读快照读取数据库，结果写入批次目录的 `discovered.json`）：
 
-1. `POST {FIRECRAWL_SELF_HOSTED_API_URL}/v1/map` 取站点链接；只返回首页时用首页渲染后的链接兜底。
+1. `POST {FIRECRAWL_SELF_HOSTED_API_URL}/v2/map` 取站点链接；只返回首页时用首页渲染后的链接兜底。
 2. 路径按**整词**匹配（special/promo/offer/deal/discount/package/membership/vip/rewards/black-friday/
    pricing 等，`ideal` 不会命中 `deal`），同站、非博客/标签/资源文件，`/es/` 等语言重复页去重，
    并排除监控列表与库里已有证据 URL 的页面。

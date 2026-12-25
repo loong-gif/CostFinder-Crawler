@@ -4,7 +4,8 @@
 
 ## 待执行 SQL
 
-本机执行前不做人工审阅：内容核对全部在写库事务内完成（写前检查与证据时长，见下文）。
+监控生成的文件在本机执行前不做人工审阅：内容核对全部在写库事务内完成（写前检查与证据时长，见下文）。
+定时发现批次的文件按“本机无人值守执行”一节审阅后执行。
 
 服务器把每个通过门禁（图片证据、证据不超过 24 小时）的冻结计划渲染为一个
 DO 块，写入 `state/pending_sql/<UTC 时间戳>_<事件ID>.sql`（连锁分店每家一个文件，名称以 `-b<序号>` 结尾），事件状态为
@@ -18,7 +19,8 @@ DO 块，写入 `state/pending_sql/<UTC 时间戳>_<事件ID>.sql`（连锁分�
    子行写完后再按计划激活；每条 DML 核对影响行数恰为 1。
 3. 写后核对：请求字段与实际值一致、派生优惠与公式一致、受保护行未变化、来源成员集合与所有权
    未变化、active Offer 的结构与价格不变量（有子项、数量大于 0、套餐无单价、单价乘数量等于折后价、
-   Blanket 不链接服务、服务不跨业务、父促销 active 且未过期），最后执行 AGENTS.md 的 Blanket 检查。
+   Blanket 不链接服务、服务不跨业务、父促销 active 且未过期），最后对本批 Offer 执行 blanket 关联检查（`utils/promo_offer_items_db.py` 的 `BLANKET_CHECK_SQL`）；
+   同一事务内的 batch-gate 检查 C 与数据库触发器 `trg_guard_blanket_offer_item` 也会核对这一项。
 
 价格总额遵循现有触发器：Master 折后总价按 `coalesce(delivered_units,1)` 除到 Item，
 固定数量不能再次除法；套餐只给总价时 Item 单位价为 NULL。

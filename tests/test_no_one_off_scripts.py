@@ -12,8 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LEGACY_SCRIPTS = frozenset({
     "apply_extraction_repairs", "apply_sql_migration",
     "audit_extraction_quality", "crawl_report",
-    "deploy_monitor_price_sync", "extract_clinic_promotions_from_scrape_raw",
-    "firecrawl_self_hosted_monitor",
+    "deploy_monitor_price_sync", "firecrawl_self_hosted_monitor",
 })
 
 

@@ -29,11 +29,11 @@ active 数据至少满足：
 
 - active Offer 的上游 Promotion 或 Membership 仍有效；
 - active Offer 至少有一个 Item；
-- active Item 的 `service_id` 已解析（广域 offer 除外）；
+- 未关联服务的 Item 不阻止激活；`service_id` 非空时指向同一 `business_id` 的服务；
 - `per_unit` Item 有与 Offer 口径一致的 `unit_price`；
 - Item 与 Service 不跨 Business、不名称错配、不在同一 Offer 内重复映射。
 
-并发写入真实存在时，单次清理不算修复。沿实际写入顺序把已确认的不变量放到共享写入边界；例如既拦截 unresolved Item 写入，也拦截随后把 master 重新激活的路径。不要为未发生的并发或输入添加额外防御层。
+并发写入真实存在时，单次清理不算修复。沿实际写入顺序把已确认的不变量放到共享写入边界；例如既拦截跨 Business 映射的 Item 写入，也拦截随后把 master 重新激活的路径。不要为未发生的并发或输入添加额外防御层。
 
 ## 修复边界
 
@@ -46,7 +46,6 @@ active 数据至少满足：
 只运行会改变结论或后续动作的检查。根据改动范围选择并回读这些已知门禁：
 
 - `active_offer_without_item = 0`
-- `active_null_service_items = 0`
 - `active_per_unit_missing_unit_price = 0`
 - `cross_business_mapping = 0`
 - `item_service_name_mismatch = 0`

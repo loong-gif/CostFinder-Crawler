@@ -10,9 +10,15 @@ The authoritative schema snapshot is [`schema/live_schema_snapshot.json`](schema
 - `clinic_services` for normal service pricing
 - `clinic_memberships` for membership programs
 - `clinic_promotions`, `promo_offer_master`, and `promo_offer_items` for promotion evidence and offers
-- `firecrawl_search_raw` and `firecrawl_scrape_raw` for immutable search/scrape evidence
+
+Raw search and scrape evidence is stored in local files under `state/raw/` (`utils/raw_file_store.py`).
 
 The application intentionally contains no runtime path to the retired staging, monitor-state, or social-staging tables.
+
+## Documentation
+
+- [`CostFinders.md`](CostFinders.md): project overview, data model and the documentation index
+- [`AGENTS.md`](AGENTS.md): rules for data policy, pipeline architecture, database writes and code
 
 ## Setup
 
@@ -37,7 +43,7 @@ All data work runs through `python scripts/promo_pipeline.py <command>`; running
 | 5. Extract offers | `extract-offers`, `split-offers`, `rename-items` |
 | 6. Link services | `link-services` |
 
-Maintenance and monitoring commands: `merge-promotions`, `enforce-promotion-rules`, `delete-offer-shells`, `deactivate-expired`, `monitor`, `notify-run`, `run-task`, `quality`, `batch-gate`, `crawl-schedule`, `crawl-record`, `state-docs-import`, `state-retention`, `egress-proxy`, `deploy-firecrawl-monitor`, `read-snapshot`, `service-access`, `pending-sql`.
+Maintenance and monitoring commands: `merge-promotions`, `enforce-promotion-rules`, `delete-offer-shells`, `deactivate-expired`, `monitor`, `notify-run`, `run-task`, `quality`, `batch-gate`, `crawl-schedule`, `crawl-record`, `state-docs-import`, `state-retention`, `egress-proxy`, `deploy-firecrawl-monitor`, `read-snapshot`, `service-access`, `pending-sql`, `correct-rows`, `qa-dashboard`, `failure-dispatch`.
 
 Writes are two steps: `plan` generates `plan.json`, then `apply-sql --plan` renders it as SQL that runs through the Supabase MCP.
 
