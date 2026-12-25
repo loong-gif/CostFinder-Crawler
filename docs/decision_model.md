@@ -5,7 +5,7 @@
 StartLux 请求失败（网络异常、HTTP 错误、回答不完整）时，同一进程之后的请求改由 Gemini Decision 1 回答：
 `POST https://generativelanguage.googleapis.com/v1beta/decisions`，模型 `gemini-decision-1`，密钥 `GEMINI_API_KEY`。
 两者的问题（`noul`、`choice`、`criteria`）与回答字段相同；切换时运行输出一行 `decision_model_fallback`。Gemini 也失败时命令终止。
-监控主机部署时必须带上这两个密钥，见 `scripts/deploy_monitor_price_sync.py` 的 `REQUIRED_KEYS`。
+监控主机部署时必须带上这两个密钥，见 `utils/deploy_credentials.py` 的 `REQUIRED_KEYS`。
 
 ## 用法
 

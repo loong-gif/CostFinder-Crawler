@@ -45,7 +45,7 @@ def test_retry_runs_when_no_monitor_holds_the_lock(tmp_path):
 
 
 def test_host_env_carries_the_read_only_token_and_no_rest_credentials():
-    from scripts.deploy_monitor_price_sync import host_env
+    from utils.deploy_credentials import host_env
     values = {"SUPABASE_READONLY_TOKEN": "ro", "BAMBOO_API_KEY": "b", "GEMINI_API_KEY": "g", "APIFY_PROXY_PASSWORD": "p",
               "SUPABASE_URL": "u", "SUPABASE_SECRET_KEY": "s", "SUPABASE_SERVICE_ROLE_KEY": "r", "FEISHU_APP_ID": "f",
               "LLM_MODEL": ""}

@@ -7,11 +7,11 @@ import pytest
 
 from scripts import deploy_monitor_price_sync
 from scripts.deploy_monitor_price_sync import require_deployable_commit, require_no_rollback
+from utils.deploy_discovery import discovery_component_paths
 
 
 def test_client_deploy_includes_call_observer():
-    assert "utils/monitor_upstream_results.py" in deploy_monitor_price_sync.discovery_component_paths(
-        ["utils/llm_http_clients.py"])
+    assert "utils/monitor_upstream_results.py" in discovery_component_paths(["utils/llm_http_clients.py"])
 
 
 def test_partial_deploy_keeps_stylesheet_components_together():
@@ -19,10 +19,8 @@ def test_partial_deploy_keeps_stylesheet_components_together():
         "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",
     }
     for path in paths:
-        assert set(deploy_monitor_price_sync.discovery_component_paths([path])) == paths
-    assert set(deploy_monitor_price_sync.discovery_component_paths(["utils/crawler_visibility.py"])) == (
-        paths | {"utils/crawler_visibility.py"}
-    )
+        assert set(discovery_component_paths([path])) == paths
+    assert set(discovery_component_paths(["utils/crawler_visibility.py"])) == paths | {"utils/crawler_visibility.py"}
 
 
 def git(root: Path, *args: str) -> str:

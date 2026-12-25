@@ -1,5 +1,6 @@
 # 文件内容（包括显式选择的凭据）只经 SSH stdin 传输，不进命令参数或输出。
 # 本工具不操作数据库；部署的任务只在 $BASE/state/pending_sql/ 生成 SQL 文件，由本机 pending-sql --apply 经 Supabase MCP 执行。
+# 凭据内容见 utils/deploy_credentials.py，只替换定时发现部分文件的部署见 utils/deploy_discovery.py。
 from __future__ import annotations
 
 import argparse
@@ -16,134 +17,14 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from utils.deploy_credentials import host_env, sync_cpa_key  # noqa: E402
+from utils.deploy_discovery import (DISCOVERY_COMPONENTS, DISCOVERY_IMPORT_CHECK,  # noqa: E402
+                                    deploy_discovery_components)
 from utils.monitor_host import BASE, remote_python  # noqa: E402
 from utils.monitor_host_tasks import ensure_host_tasks, restart_qa_dashboard  # noqa: E402
 from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, discovery_launcher,  # noqa: E402
                                      monitor_launcher, ocr_service_launcher, qa_dashboard_launcher,
                                      services_launcher)
-
-
-# 主机 .env 由部署整体替换：只读令牌必须存在，其余凭据存在才写入
-# BAMBOO_API_KEY：语义判断交给决策模型（utils/decision_model.py）；GEMINI_API_KEY：StartLux 失败时的 Gemini Decision 1
-# APIFY_PROXY_PASSWORD：被网站屏蔽的域名经 Apify 住宅代理出网（utils/egress_proxy.py）
-REQUIRED_KEYS = ("SUPABASE_READONLY_TOKEN", "BAMBOO_API_KEY", "GEMINI_API_KEY", "APIFY_PROXY_PASSWORD")
-OPTIONAL_KEYS = ("FIRECRAWL_SELF_HOSTED_API_KEY",
-                 "LLM_API_KEY", "LLM_API_URL", "LLM_API_BASE", "LLM_MODEL", "LLM_BACKEND", "CPA_API_KEY",
-                 "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_NOTIFY_OPEN_ID")
-
-
-def host_env(values) -> bytes:
-    lines = [key+"="+json.dumps(values[key]) for key in REQUIRED_KEYS]
-    lines += [key+"="+json.dumps(values[key]) for key in OPTIONAL_KEYS if values.get(key)]
-    return ("\n".join(lines)+"\n").encode()
-
-
-def sync_cpa_key(host: str) -> None:
-    key = dotenv_values(ROOT / ".env").get("CPA_API_KEY")
-    if not key:
-        raise RuntimeError("CPA_API_KEY is missing from the local .env")
-    child = ("import sys\nfrom dotenv import dotenv_values,set_key\n"
-             "path='/home/loong/costfinder_monitor/.env'\nkey=sys.stdin.read()\n"
-             "existing=dotenv_values(path).get('CPA_API_KEY')\n"
-             "if existing and existing != key: raise RuntimeError('CPA_API_KEY differs on server')\n"
-             "set_key(path,'CPA_API_KEY',key)\nprint('CPA key configured')")
-    code = ("import os,subprocess,sys\n"
-            "os.environ['TMPDIR']='/home/loong/costfinder_monitor/state/tmp'\n"
-            "os.makedirs(os.environ['TMPDIR'],exist_ok=True)\n"
-            f"subprocess.run(['/home/loong/costfinder_monitor/.venv/bin/python','-c',{child!r}], "
-            "input=sys.stdin.buffer.read(),check=True)\n")
-    print(remote_python(code, stdin=key.encode(), host=host))
-
-
-STYLESHEET_COMPONENTS = frozenset({
-    "utils/crawler_visibility_fetch.py", "utils/crawler_visibility_rules.py", "utils/crawler_visibility_sheets.py",
-})
-
-DISCOVERY_COMPONENTS = frozenset({
-    "utils/monitor_upstream_results.py",
-    "utils/llm_quota_fallback.py", "utils/scheduled_discovery.py", "utils/scheduled_discovery_registration.py",
-    "utils/topic_search_run.py", "utils/gmaps_scraper_client.py", "scripts/scheduled_discovery.py",
-    "scripts/topic_search.py", "scripts/promo_pipeline.py", "utils/monitor_host.py",
-    "utils/paddle_ocr_markdown.py", "utils/render_review.py", "utils/gmaps_scraper_host.py",
-    "utils/topic_search.py", "utils/discovery_logic.py", "config/discovery_filters.py",
-    "utils/service_recognition.py", "utils/service_linking.py", "scripts/render_review_deep.js",
-    "utils/offer_stage_reconcile.py", "utils/monitor_pending_sql.py", "scripts/discover_new_promo_pages.py",
-    "utils/area_discovery.py", "utils/discovery_snapshot.py", "utils/discovery_scrapes.py",
-    "utils/page_discovery_run.py", "utils/firecrawl_scrape_raw_db.py", "scripts/scrape_urls_to_raw.py",
-    "utils/run_deadline.py", "utils/service_mapping_confirmations.py", "utils/llm_quota_fallback.py",
-    "utils/offer_stage_extract.py", "utils/page_extraction_snapshot.py", "utils/page_extraction_memberships.py",
-    "utils/page_extraction_promotions.py", "utils/page_extraction_source_review.py", "utils/promo_extraction.py",
-    "utils/scrape_markdown.py", "utils/offer_extraction_llm.py", "utils/offer_evidence_validator.py",
-    "utils/service_price_guard.py", "utils/extraction_persist_pricing.py", "utils/promo_page_discovery.py",
-    "utils/discovery_retry.py", "utils/crawler_visibility.py", "utils/price_decisions.py",
-    *STYLESHEET_COMPONENTS,
-    "utils/deployed_version.py", "utils/db_rejection.py", "utils/failure_report.py", "utils/dispatch_requests.py",
-    "utils/discovery_sql.py", "utils/discovery_failures.py", "utils/discovery_parallel.py",
-    "utils/monitor_sql_rejections.py", "utils/monitor_price_plan_promotion.py", "utils/monitor_review_policy.py",
-    "utils/ocr_rows.py", "utils/pipeline_db.py", "utils/llm_http_clients.py", "utils/page_extraction.py",
-    "utils/offer_stage.py", "utils/offer_stage_sql.py", "utils/service_linking_sql.py", "utils/service_decisions.py",
-    "scripts/extract_pages.py", "scripts/extract_offers.py", "scripts/link_services.py",
-    "utils/monitor_price_writer.py",
-})
-
-
-DISCOVERY_IMPORT_CHECK = ("import scripts.promo_pipeline, scripts.scheduled_discovery, scripts.topic_search, "
-                          "scripts.scrape_urls_to_raw, scripts.render_pages, scripts.link_services, scripts.extract_offers, scripts.run_monitor_price_sync, "
-                          "utils.scheduled_discovery, utils.scheduled_discovery_registration")
-
-
-def discovery_component_paths(relatives: list[str]) -> list[str]:
-    paths = set(relatives)
-    unsupported = sorted(paths - DISCOVERY_COMPONENTS)
-    if "utils/llm_http_clients.py" in paths:
-        paths.add("utils/monitor_upstream_results.py")
-    if unsupported:
-        raise ValueError(f"unsupported discovery components: {unsupported}")
-    if paths & STYLESHEET_COMPONENTS or "utils/crawler_visibility.py" in paths:
-        # 旧收集器会把重定向结果的二元组当作 CSS 文本，导入检查无法发现。
-        paths.update(STYLESHEET_COMPONENTS)
-    return sorted(paths)
-
-
-def deploy_discovery_components(host: str, relatives: list[str]) -> None:
-    """持有定时发现的锁一次替换这些文件：定时运行不会读到只更新了一部分的代码。原文件备份在 price_sync_backups/<时间>/。"""
-    payload = json.dumps({relative: (ROOT / relative).read_text(encoding="utf-8")
-                          for relative in discovery_component_paths(relatives)}).encode()
-    code = '''import fcntl,json,os,shutil,sys
-from datetime import datetime,timezone
-from pathlib import Path
-base=Path("/home/loong/costfinder_monitor")
-files=json.loads(sys.stdin.buffer.read())
-lock=(base/"state/scheduled_discovery/.lock").open("a+")
-fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-backup=base/"price_sync_backups"/datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-for relative,text in files.items():
-    target=base/relative
-    staging=target.with_suffix(".py.new")
-    staging.write_text(text,encoding="utf-8")
-    if target.exists():
-        (backup/relative).parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(target,backup/relative)
-        staging.chmod(target.stat().st_mode & 0o777)
-for relative in files:
-    target=base/relative
-    os.replace(target.with_suffix(".py.new"),target)
-# 仍持有锁时用部署的 venv 导入定时发现入口：漏传依赖文件时恢复备份，定时任务不会因导入失败停止
-check=subprocess.run([str(base/".venv/bin/python"),"-c",IMPORT_CHECK],cwd=base,capture_output=True,text=True)
-if check.returncode:
-    for relative in files:
-        target=base/relative
-        if (backup/relative).exists():
-            shutil.copy2(backup/relative,target)
-        else:
-            target.unlink()
-    raise SystemExit("import check failed, restored: "+check.stderr[-500:])
-(base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
-print("discovery components deployed:",len(files),"backup:",backup)
-'''.replace("IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace("import fcntl,json,os,shutil,sys",
-                                                                 "import fcntl,json,os,shutil,subprocess,sys")
-    # 主机忙时导入检查要一两分钟：60 秒的默认超时会在服务器完成前断开
-    print(remote_python(code, stdin=payload, host=host, timeout=300))
 
 
 def require_deployable_commit(root: Path) -> str:
@@ -299,7 +180,7 @@ def main():
                         help=f"replace only these scheduled-discovery files, under its lock: {sorted(DISCOVERY_COMPONENTS)}")
     args=parser.parse_args()
     if args.sync_cpa_key:
-        sync_cpa_key(args.host)
+        sync_cpa_key(args.host, dotenv_values(ROOT / ".env").get("CPA_API_KEY"))
         return
     if args.discovery_components:
         deploy_discovery_components(args.host, args.discovery_components)
