@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
 
 from utils.monitor_upstream_results import UpstreamDeferred
 from utils.service_endpoints import CPA_URL
@@ -35,6 +40,7 @@ class QuotaFallbackClient:
         self.primary = primary
         self.fallback = fallback
         self.monthly_cap_exhausted = False
+        self.image_fallback_active = False
         self._answered = threading.local()
 
     @property
@@ -63,8 +69,58 @@ class QuotaFallbackClient:
         self._answered.model = str(client.model)
         return payload
 
+    def _image_fallback_reason(self, exc: Exception) -> str | None:
+        """图片请求失败时是否改用备用模型：额度/鉴权类 HTTP 状态、5xx、连接失败与退避跳过。"""
+        if isinstance(exc, UpstreamDeferred):
+            return "retry_upstream_deferred"
+        if isinstance(exc, LLMQuotaExceeded):
+            return "quota"
+        network_error = exc if isinstance(exc, requests.RequestException) else exc.__cause__
+        if isinstance(network_error, (requests.ConnectionError, requests.Timeout)):
+            return type(network_error).__name__
+        status = getattr(getattr(network_error, "response", None), "status_code", None)
+        if status in (401, 402, 403, 429) or (status is not None and 500 <= status < 600):
+            return f"HTTP {status}"
+        return None
+
+    def _gemini_image_backed_off(self) -> bool:
+        try:
+            from utils.monitor_fallback_routes import _backed_off
+            from utils.monitor_price_store import read_json
+            from utils.decision_model import _state_dir
+            outages = read_json(_state_dir() / "retry_limits.json", {}).get("upstream_retries", {})
+            return _backed_off("gemini-image", outages, datetime.now(timezone.utc))
+        except Exception:
+            return False
+
+    def _images_from(self, client, prompt, kwargs):
+        result = client.create_json_response_with_images(prompt, **kwargs)
+        self._answered.model = str(client.model)
+        return result
+
+    def create_json_response_with_images(self, prompt: str, **kwargs):
+        if self.monthly_cap_exhausted or self.image_fallback_active:
+            return self._images_from(self.fallback, prompt, kwargs)
+        if self._gemini_image_backed_off() and hasattr(self.fallback, "create_json_response_with_images"):
+            self.image_fallback_active = True
+            print("Gemini image upstream is backed off; using CPA for image reads in this run", flush=True)
+            return self._images_from(self.fallback, prompt, kwargs)
+        try:
+            return self._images_from(self.primary, prompt, kwargs)
+        except Exception as exc:
+            reason = self._image_fallback_reason(exc)
+            if reason is None or not hasattr(self.fallback, "create_json_response_with_images"):
+                raise
+            self.image_fallback_active = True
+            print(f"Gemini image read failed ({reason}); using CPA for image reads in this run",
+                  file=sys.stderr, flush=True)
+            return self._images_from(self.fallback, prompt, kwargs)
+
+    def create_json_response_with_image(self, prompt: str, *, image_bytes: bytes, mime_type: str, **kwargs):
+        return self.create_json_response_with_images(prompt, images=[(image_bytes, mime_type)], **kwargs)
+
     def __getattr__(self, name):
-        # 图片等其余方法只由主客户端提供，不走备用模型
+        # 其余方法只由主客户端提供
         return getattr(self.primary, name)
 
 

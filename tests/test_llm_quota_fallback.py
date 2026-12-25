@@ -151,4 +151,5 @@ def test_build_client_wires_gpt_luna_through_cpa(monkeypatch):
     assert client.fallback.api_url == f"{CPA_URL}/v1/chat/completions"
     assert client.fallback.api_key == "cpa-key"
     assert client.fallback.session.trust_env is False
-    assert client.create_json_response_with_images == client.primary.create_json_response_with_images
+    # 图片读取也经过 QuotaFallbackClient：Gemini 图片失败或退避时改由 CPA gpt-6-luna 读图
+    assert client.create_json_response_with_images.__self__ is client
