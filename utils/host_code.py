@@ -2,6 +2,7 @@
 # 规则与流程见 scripts/sync_host_code.py。
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -113,11 +114,12 @@ def generated_launchers(checkout: Path) -> dict[str, str | None]:
                                      capture_output=True, text=True).stdout)
 
 
-def drift(state: dict, deployed: dict[str, str], target: dict[str, str], target_launchers: dict[str, str | None]) -> list[str]:
-    """主机上既不是上次部署的版本、也不是这次要部署的版本的文件。
+def drift(state: dict, deployed: dict[str, str], target: dict[str, str],
+          target_launchers: dict[str, str | None]) -> dict[str, str]:
+    """主机上既不是上次部署的版本、也不是这次要部署的版本的文件，及其当前内容的 SHA-1。
     GATE-REASON: 主机曾多次直接替换未提交的文件（2026-12-22 至 12-25 共 20 多个，含历史清理拆分与上游退避）。
     DEPLOYED_COMMIT 不会随之变化，提交先后检查照样通过，完整部署会把这些修复退回旧版本。只有比对文件内容才能发现。"""
-    files = [path for path, blob in state["files"].items() if blob not in (deployed.get(path), target.get(path))]
-    launchers = [name for name, content in state["launchers"].items()
-                 if content not in (state["generated"].get(name), target_launchers.get(name))]
-    return sorted(files + launchers)
+    files = {path: blob for path, blob in state["files"].items() if blob not in (deployed.get(path), target.get(path))}
+    launchers = {name: hashlib.sha1(content.encode()).hexdigest() for name, content in state["launchers"].items()
+                 if content not in (state["generated"].get(name), target_launchers.get(name))}
+    return dict(sorted({**files, **launchers}.items()))

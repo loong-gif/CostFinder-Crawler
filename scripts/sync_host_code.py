@@ -1,7 +1,8 @@
 # 让监控主机的代码跟上本机 main 上已提交的版本。launchd 每 10 分钟执行一次 --apply。
 # 1. main 与主机的 DEPLOYED_COMMIT 相同时结束；主机版本必须是 main 的祖先。
 # 2. 把提交检出到 output/host_release/，全程不读写工作区里未提交的内容。
-# 3. 主机上有不属于任何已提交版本的改动时不部署（utils/host_code.drift）。
+# 3. 主机上有不属于任何已提交版本的改动时不部署（utils/host_code.drift）。人工核对 main 里的版本已经取代它之后，
+#    用 --supersede 确认；确认只对主机当前的内容有效，之后再被改动会重新拦下。
 # 4. 完整测试与主机当前版本对照，不能有新增失败；结果按提交保存，同一提交只测一次。
 # 5. 用该提交自己的部署脚本部署（不带凭据，停用的任务保持停用），再用主机上的代码验证模型调用，失败即恢复部署前的文件。
 from __future__ import annotations
@@ -109,7 +110,7 @@ def report(record: dict, commit: str, outcome: str, text: str) -> int:
     return 0 if outcome == "deployed" else 1
 
 
-def release(commit: str, record: dict, *, apply: bool, host: str) -> int:
+def release(commit: str, record: dict, *, apply: bool, host: str, supersede: list[str]) -> int:
     before = host_code.host_state(host)
     deployed = before["commit"]
     if deployed == commit:
@@ -124,6 +125,13 @@ def release(commit: str, record: dict, *, apply: bool, host: str) -> int:
     try:
         changed = host_code.drift(before, host_code.blobs(PROJECT_ROOT, deployed), host_code.blobs(PROJECT_ROOT, commit),
                                   host_code.generated_launchers(root))
+        if unknown := sorted(set(supersede) - set(changed)):
+            raise SystemExit("这些文件在主机上没有未提交的改动：" + "、".join(unknown))
+        accepted = record.setdefault("superseded", {})
+        accepted.update({path: changed[path] for path in supersede})
+        if supersede:
+            atomic_json(RECORD_PATH, record)
+        changed = [path for path, content in changed.items() if accepted.get(path) != content]
         if changed:
             return report(record, commit, "refused", f"主机上有 {len(changed)} 个文件的改动没有提交到 main，部署会覆盖它们，没有部署："
                           + "、".join(changed))
@@ -153,6 +161,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Deploy the committed main branch to the monitor host when its tests add no failure (checks only without --apply)")
     parser.add_argument("--apply", action="store_true", help="deploy, verify on the host and roll back on failure")
     parser.add_argument("--install-schedule", action="store_true", help="install and load the launchd agent")
+    parser.add_argument("--supersede", nargs="+", default=[], metavar="FILE",
+                        help="reviewed host-only changes that the version on main replaces")
     parser.add_argument("--host", default=HOST)
     args = parser.parse_args()
     if args.install_schedule:
@@ -167,7 +177,8 @@ def main() -> int:
         except BlockingIOError:
             print("sync_host_code_already_running", flush=True)
             return 0
-        return release(git("rev-parse", "refs/heads/main"), read_json(RECORD_PATH, {}), apply=args.apply, host=args.host)
+        return release(git("rev-parse", "refs/heads/main"), read_json(RECORD_PATH, {}), apply=args.apply, host=args.host,
+                       supersede=args.supersede)
 
 
 if __name__ == "__main__":

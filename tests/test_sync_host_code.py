@@ -148,6 +148,20 @@ def test_a_host_change_that_was_never_committed_blocks_the_deploy(setup, monkeyp
         assert run(monkeypatch, "--apply") == 0
 
 
+def test_a_reviewed_host_change_may_be_replaced_until_it_changes_again(setup, monkeypatch):
+    setup.commit({"utils/a.py": "VALUE = 2\n"})
+    for name in ("utils/a.py", "run_data_quality_daily.sh"):
+        (setup.base / name).write_text("patched\n")
+    assert run(monkeypatch, "--supersede", "utils/a.py") == 1
+    assert "1 个文件" in setup.sent[-1] and "run_data_quality_daily.sh" in setup.sent[-1]
+    with pytest.raises(SystemExit, match="utils/monitor_launchers.py"):
+        run(monkeypatch, "--supersede", "utils/monitor_launchers.py")
+    (setup.base / "utils/a.py").write_text("patched again\n")
+    assert run(monkeypatch, "--supersede", "run_data_quality_daily.sh") == 1 and "utils/a.py" in setup.sent[-1]
+    assert run(monkeypatch, "--supersede", "utils/a.py") == 0 and setup.host()["utils/a.py"] == b"patched again\n"
+    assert run(monkeypatch, "--apply") == 0 and setup.host()["utils/a.py"] == b"VALUE = 2\n"
+
+
 def test_a_failed_host_check_restores_every_file_and_is_not_retried(setup, monkeypatch):
     commit = setup.commit({"utils/a.py": "VALUE = 2\n", "utils/removed.py": None, "utils/added.py": "",
                            "utils/monitor_launchers.py": LAUNCHERS.format(name="data_quality_launcher", version=2),
