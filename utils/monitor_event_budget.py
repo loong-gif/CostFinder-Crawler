@@ -13,8 +13,9 @@ EVENT_KILL_GRACE_SECONDS = 30
 
 
 def estimate(seconds: float | None) -> float:
-    """开始一个事件前预估它需要的秒数；没有历史用时时取默认预估。"""
-    return DEFAULT_ESTIMATE_SECONDS if seconds is None else seconds
+    """开始一个事件前预估它需要的秒数；没有历史用时时取默认预估。
+    历史预估封顶在单项上限，避免超长记录导致事件永远进不了有截止时间的任务。"""
+    return DEFAULT_ESTIMATE_SECONDS if seconds is None else min(seconds, MAX_EVENT_LIMIT_SECONDS)
 
 
 def event_limit(seconds: float | None) -> float:

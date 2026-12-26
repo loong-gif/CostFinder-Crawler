@@ -60,13 +60,17 @@ def finish_event(path: Path, plan: dict, protections: dict, root: Path, *, rende
 
 
 def stop_event(path: Path, reason: str, error: dict | None = None) -> dict:
-    """事件没有处理完：保持待重试，写回原因；返回报告里的结果行。error 是子进程异常退出的异常项。"""
+    """事件没有处理完：保持待重试，写回原因；返回报告里的结果行。error 是子进程异常退出的异常项。
+    预算不足与上游退避不覆盖已有的重新抓取等原因，只记录延期时间，便于下一轮优先续跑。"""
     event = read_json(path)
-    event.update(status="retryable", retry_reason=reason)
+    event["status"] = "retryable"
+    if reason == "run_budget_exhausted":
+        event.setdefault("budget_deferred_at", now())
+    if reason not in {"run_budget_exhausted", "retry_upstream_deferred"} or not event.get("retry_reason"):
+        event["retry_reason"] = reason
     atomic_json(path, event)
     review = [{"reason": reason, "blocking": False}, *([error] if error else [])]
     return {"url": event["url"], "status": "retryable", "review": review}
-
 
 def request_unexpected(root: Path, path: Path, row: dict) -> None:
     """结果行里代码未预料的异常各请求一次失败分派；同一原因与代码位置只登记一条。"""
@@ -143,7 +147,7 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
                        next((item for item in row.get("review", []) if item.get("service")), {}))
             reason = (primary.get("reason") if plan["status"] != "ready" else
                       row.get("category") or plan.get("image_retry_reason"))
-            if reason == "retry_upstream_deferred":
+            if reason in {"retry_upstream_deferred", "fresh_scrape_required", "extraction_credentials_missing"}:
                 return
             limits.failed("processing", url, reason, service=primary.get("service") if details else None,
                           step=primary.get("step") if details else None, details=details,
@@ -203,6 +207,8 @@ def run_events(selected: list[Path], *, root: Path, snapshot: dict, protections:
         if not run_deadline.fits(budget.estimate(seconds)):
             stop(path, "run_budget_exhausted", "event_skipped")
             return
+        if event.pop("budget_deferred_at", None) is not None:
+            atomic_json(path, event)
         running[executor.submit(run_one, path, seconds, root=root, snapshot=snapshot, protections=protections,
                                 snapshot_file=snapshot_file, prepare=prepare, target=target)] = path
 

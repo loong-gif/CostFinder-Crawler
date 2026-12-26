@@ -4,9 +4,9 @@
 `utils/monitor_remediation_policy.py` 中的纯函数。监控运行是这些文件的唯一写入方，数据库行不因此改动。
 
 - 同源文档确认返回 404、410 或有维护标记的 503 才累计站点失败日期。验证码、访问拦截、工具异常、
-  模型故障或页面证据不足保留原有日期，不增加天数。普通处理暂停来源满 24 小时后按顺序安排重抓（含渲染，
-  `utils/monitor_event_queue.retry_failed_scrape_urls`：最后一次处理失败与最近一次抓取尝试都早于 24 小时的来源，
-  最近一次尝试最久的优先，每轮最多 `PAUSED_RETRY_LIMIT`＝12 个，命令行参数 `--paused-retry-limit`），抓到新证据后
+  模型故障或页面证据不足保留原有日期，不增加天数。普通处理暂停来源满 12 小时后按顺序安排重抓（含渲染，
+  `utils/monitor_event_queue.retry_failed_scrape_urls`：最后一次处理失败与最近一次抓取尝试都早于 12 小时的来源，
+  最近一次尝试最久的优先，每轮最多 `PAUSED_RETRY_LIMIT`＝24 个，命令行参数 `--paused-retry-limit`），抓到新证据后
   按新证据在本轮重新处理。周日主任务抓取 Firecrawl 判定有意义的变化及抓取阶段暂停的来源。
 - 终结状态：同一页面内容（正文 markdown 与视觉摘要相同）上，两次处理得到相同的、全部属于
   `utils/monitor_review_policy.CONTENT_REJECTIONS` 的拒绝原因时，事件记为 `excluded`，移出流水线问题清单、

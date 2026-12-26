@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from utils.monitor_event_queue import PAUSED_RETRY_LIMIT
+
 
 def parse_args(description: str, default_state_dir: Path) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=description)
@@ -17,8 +19,8 @@ def parse_args(description: str, default_state_dir: Path) -> argparse.Namespace:
     parser.add_argument("--recheck-data-quality-only", action="store_true",
                         help="Capture queued promotion sources; leave membership and service entries to their writers")
     parser.add_argument("--retry-transient-only", action="store_true",
-                        help="Process retryable events only; never reopen business reviews")
-    parser.add_argument("--paused-retry-limit", type=int, default=12,
+                        help="Retry failed events and resume pending events with fresh evidence; skip human reviews")
+    parser.add_argument("--paused-retry-limit", type=int, default=PAUSED_RETRY_LIMIT,
                         help="Hourly retry: most paused-processing sources recaptured per run (oldest attempt first)")
     parser.add_argument("--all-pages", action="store_true",
                         help="Capture every configured page (evidence only; only Firecrawl-judged changes are queued)")

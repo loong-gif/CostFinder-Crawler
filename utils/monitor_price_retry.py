@@ -307,8 +307,8 @@ class RetryLimits:
                           for row in blocked if row]
 
     def due_recaptures(self, successes, removed, at):
-        """处理失败与最近抓取都超过一天的来源，最久未尝试的排在前面。"""
-        threshold = at - timedelta(hours=24)
+        """处理失败与最近抓取都超过补抓间隔的来源，最久未尝试的排在前面。"""
+        threshold = at - timedelta(hours=12)
         due = []
         for key, row in self.state["processing"].items():
             if key in removed or not self.paused("processing", row["url"]) or self.write_block(row["url"]):

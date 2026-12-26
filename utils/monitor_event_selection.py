@@ -111,7 +111,10 @@ def select_events(root: Path, limits: RetryLimits, *, retryable_only: bool,
             attempted = datetime.fromisoformat(row["last_failed_at"]) if row else EPOCH
             recovery.append((attempted, path, retry_at))
         else:
-            ordinary.append(path)
+            deferred = event.get("budget_deferred_at") or (
+                event.get("created_at") if event.get("retry_reason") == "run_budget_exhausted" else "")
+            ordinary.append((0 if deferred else 1, deferred or "", path))
+    ordinary = [path for _, _, path in sorted(ordinary)]
     batch, used = [], set()
     for _, path, upstreams in sorted(recovery):
         if len(batch) >= max(0, min(recovery_limit, PAUSED_RETRY_LIMIT)):

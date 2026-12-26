@@ -18,9 +18,17 @@ from utils import state_docs
 from utils.state_db import add_record
 
 # 小时重试抓取上限。常规与恢复队列各取一项，剩余名额由仍有待处理来源的队列使用。
-PAUSED_RETRY_LIMIT = 12
+# 按约 266 个暂停来源估算，12 次小时任务约有 288 个补抓名额。
+PAUSED_RETRY_LIMIT = 24
+# 处理暂停来源补抓间隔：短于证据有效期，便于跨轮续用合格证据。
+PAUSED_INTERVAL = timedelta(hours=12)
 # QA 看板写入的人工复查请求（utils/qa_dashboard_actions.submit_recheck），相对状态目录
 RECHECK_REQUEST_DIR = Path("data_quality") / "recheck_requests"
+
+
+def usable_capture(captured: datetime, after: datetime, at: datetime) -> bool:
+    """抓取时间晚于所需证据时间、不晚于当前、且仍在证据有效期内。"""
+    return after < captured <= at and at - captured <= EVIDENCE_MAX_AGE
 
 
 def fresh_evidence(root: Path, url: str, after: str) -> Path:
@@ -32,7 +40,7 @@ def fresh_evidence(root: Path, url: str, after: str) -> Path:
         if normalize_source_url(artifact["url"]) != normalize_source_url(url):
             continue
         captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
-        if captured > threshold and at - EVIDENCE_MAX_AGE <= captured <= at:
+        if usable_capture(captured, threshold, at):
             if newest is None or captured > newest[0]:
                 newest = (captured, path)
     if newest is None:
@@ -231,7 +239,7 @@ def newest_evidence(root: Path, day: date | None = None) -> dict[str, tuple[date
     for path, artifact in state_docs.items(root / "evidence"):
         try:
             captured = datetime.fromisoformat(artifact["captured_at"].replace("Z", "+00:00"))
-            if captured.tzinfo is None:
+            if captured.tzinfo is None or captured > datetime.now(timezone.utc):
                 continue
             if day is not None and captured.astimezone().date() != day:
                 continue

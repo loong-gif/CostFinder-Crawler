@@ -119,13 +119,14 @@ def compare_reads(first, second):
 def blind_image_reads(browser, directory, client, schema):
     cache_path = Path(browser["dual_cache_path"]) if browser.get("dual_cache_path") else None
     cached = read_json(cache_path,{}) if cache_path else {}
-    model = getattr(client,"model",None)
+    model = getattr(client,"image_model",None) or getattr(client,"model",None)
     if (cached.get("reader_version")==3 and model and cached.get("model")==model
             and browser.get("visual_digest") and browser.get("context_digest")
             and all(t.get("png_digest") for t in browser.get("image_tiles",{}).get("b",[]))
             and all(cached.get(k)==browser.get(k) for k in ("url","visual_digest","context_digest"))
             and cached.get("complete") is True and browser.get("complete") is True
-            and all(call.get('regions') and all(Path(r['path']).is_file() for r in call['regions']) for call in cached.get('calls',[]))):
+            and cached.get('calls') and all(call.get('model') == model and call.get('regions')
+                and all(Path(r['path']).is_file() for r in call['regions']) for call in cached['calls'])):
         # Replay both independently read proofs only for identical pixels AND terms.
         reused={**cached,"cache_reused":True,"model_requests_this_run":0}
         atomic_json(directory/'image_dual_read.json',reused)
@@ -193,11 +194,12 @@ def blind_image_reads(browser, directory, client, schema):
             for o in payload.get('offers',[]):
                 if not any(critical_fields(o)==critical_fields(old) and _norm(o.get('offer_raw_text'))==_norm(old.get('offer_raw_text')) for old in offers):offers.append(o)
         results[round_name]={'offers':offers,'all_offers_extracted':all(p.get('all_offers_extracted') is True for p in payloads)}
+    model = calls[0]['model'] if calls and all(c['model']==calls[0]['model'] for c in calls) else None
     result={**compare_reads(results['a'],results['b']),'reads':results,'calls':calls,
             'url':browser.get('url'),'visual_digest':browser.get('visual_digest'),
             'context_digest':browser.get('context_digest'),'coverage_complete':browser.get('complete') is True,
             'reader_version':3,'model':model,'model_requests_this_run':len(calls),'cache_reused':False}
     if not browser.get('complete'):result['complete']=False
     atomic_json(directory/'image_dual_read.json',result)
-    if cache_path and result['complete']:atomic_json(cache_path,result)
+    if cache_path and model and result['complete']:atomic_json(cache_path,result)
     return result

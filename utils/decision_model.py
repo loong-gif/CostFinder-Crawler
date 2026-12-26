@@ -24,7 +24,7 @@ from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from utils.monitor_upstream_results import GEMINI_DECISION_URL as FALLBACK_URL, STARTLUX_URL as URL, observe_call
+from utils.monitor_upstream_results import GEMINI_DECISION_URL as FALLBACK_URL, STARTLUX_URL as URL, UpstreamDeferred, observe_call
 from utils.state_db import now, transaction
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -140,14 +140,22 @@ def _post(state: str, questions: dict[str, dict[str, Any]]) -> tuple[str, dict[s
     load_dotenv(PROJECT_ROOT / ".env")
     if not _STARTLUX_DOWN.is_set() and _startlux_backed_off():
         _STARTLUX_DOWN.set()
-    if not _STARTLUX_DOWN.is_set():
+    if not _STARTLUX_DOWN.is_set() and os.getenv("BAMBOO_API_KEY", "").strip():
         try:
             return SERVED_MODEL, _post_startlux(state, questions)
+        except UpstreamDeferred:
+            if not os.getenv("GEMINI_API_KEY", "").strip():
+                raise
         except (requests.RequestException, DecisionResponseInvalid) as exc:
             _STARTLUX_DOWN.set()
             print(f"decision_model_fallback: {FALLBACK_MODEL} ({type(exc).__name__}: {str(exc)[:200]})",
                   file=sys.stderr, flush=True)
-    return FALLBACK_MODEL, _post_gemini(state, questions)
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        raise UpstreamDeferred("retry_upstream_deferred")
+    try:
+        return FALLBACK_MODEL, _post_gemini(state, questions)
+    except UpstreamDeferred:
+        raise
 
 
 def ask(state: str, questions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
