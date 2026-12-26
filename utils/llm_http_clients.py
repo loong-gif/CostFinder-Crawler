@@ -4,7 +4,7 @@ import base64
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -13,12 +13,24 @@ from urllib3.util.retry import Retry
 from utils.llm_quota_fallback import LLMQuotaExceeded
 from utils.monitor_upstream_results import observe_call
 
-# 生成请求的超时（秒）：正常的页面抽取在 6 秒内返回，超过 90 秒按失败处理
+TimeoutSpec = Union[int, float, Tuple[float, float]]
+
+# 生成请求的超时（秒）：正常的 Gemini 页面抽取在 6 秒内返回，超过 90 秒按失败处理
 LLM_TIMEOUT_S = 90
 # GATE-REASON: Gemini 输出上限。gemini-2.5-flash-lite 对部分页面会重复输出直到默认上限（约 124 秒），先撞上 90 秒读取时限，
 # 报成 ConnectionError；temperature=0 时每次重跑结果相同，定时发现整批每 15 分钟失败一次。正常回答最长约 3300 token，
 # 上限取它的 5 倍，重复输出约 30 秒内以 LLMAnswerIncomplete 结束。
 MAX_OUTPUT_TOKENS = 16384
+
+
+def _cap_timeout(base_timeout: TimeoutSpec, limit: float | None) -> TimeoutSpec:
+    """将请求超时限制在调用方剩余预算内，同时保留 (connect, read) 分离配置。"""
+    if limit is None:
+        return base_timeout
+    if isinstance(base_timeout, tuple):
+        connect_s, read_s = base_timeout
+        return (min(connect_s, limit), min(read_s, limit))
+    return min(base_timeout, limit)
 
 
 class LLMAnswerIncomplete(RuntimeError):
@@ -132,7 +144,7 @@ class OpenAICompatibleClient:
     api_url: str
     api_key: str
     model: str
-    timeout: int = LLM_TIMEOUT_S
+    timeout: TimeoutSpec = LLM_TIMEOUT_S
     session: requests.Session = field(default_factory=_retrying_session, repr=False)
 
     def create_json_response(
@@ -169,7 +181,7 @@ class OpenAICompatibleClient:
                 "Content-Type": "application/json",
             },
             json=body,
-            timeout=self.timeout if timeout is None else timeout,
+            timeout=_cap_timeout(self.timeout, timeout),
         )
         if response.status_code == 429:
             raise RuntimeError(f"LLM HTTP 429: {response.text[:500]} "
@@ -212,7 +224,7 @@ class OpenAICompatibleClient:
         if not _is_reasoning_model(self.model):
             body["temperature"] = 0
         with observe_call(self.api_url, "image"):
-            parsed = self._request(body, timeout=min(self.timeout, timeout) if timeout is not None else None)
+            parsed = self._request(body, timeout=timeout)
         return (parsed, {"model": self.model, "model_version": None, "usage": None}) if return_metadata else parsed
 
 
@@ -220,7 +232,7 @@ class OpenAICompatibleClient:
 class GeminiNativeClient:
     api_key: str
     model: str
-    timeout: int = LLM_TIMEOUT_S
+    timeout: TimeoutSpec = LLM_TIMEOUT_S
     base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     session: requests.Session = field(default_factory=_retrying_session, repr=False)
 
@@ -288,7 +300,10 @@ class GeminiNativeClient:
         url = f"{self.base_url}/{model_path}:generateContent"
         with observe_call(url, "image"):
             response = self.session.post(url, headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
-                                         json=body, timeout=min(self.timeout, timeout) if timeout is not None else self.timeout)
+                                         json=body, timeout=_cap_timeout(self.timeout, timeout))
+            if response.status_code in (402, 429):
+                raise LLMQuotaExceeded(f"Gemini HTTP {response.status_code}: {response.text[:1000]} "
+                                       f"Retry-After: {response.headers.get('Retry-After', '')}") from requests.HTTPError(response=response)
             response.raise_for_status()
             raw = response.json()
             candidates = raw.get("candidates") or []

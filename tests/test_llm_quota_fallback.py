@@ -131,10 +131,12 @@ def test_cpa_backend_uses_the_cpa_model_as_the_primary_client(monkeypatch):
     monkeypatch.setenv("LLM_BACKEND", "cpa")
     monkeypatch.setenv("LLM_MODEL", "gpt-6-luna")
     monkeypatch.setenv("CPA_API_KEY", "cpa-key")
+    monkeypatch.delenv("CPA_READ_TIMEOUT_S", raising=False)
     client = build_client_from_env()
     assert isinstance(client, OpenAICompatibleClient) and not isinstance(client, QuotaFallbackClient)
     assert (client.model, client.api_url, client.api_key) == ("gpt-6-luna", f"{CPA_URL}/v1/chat/completions",
                                                                "cpa-key")
+    assert client.timeout == (10.0, 240.0)
     assert client.session.trust_env is False
 
 
@@ -143,6 +145,7 @@ def test_build_client_wires_gpt_luna_through_cpa(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "gemini-key")
     monkeypatch.setenv("CPA_API_KEY", "cpa-key")
     monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("CPA_READ_TIMEOUT_S", raising=False)
     client = build_client_from_env()
     assert isinstance(client, QuotaFallbackClient)
     assert isinstance(client.primary, GeminiNativeClient)
@@ -150,6 +153,47 @@ def test_build_client_wires_gpt_luna_through_cpa(monkeypatch):
     assert client.fallback.model == FALLBACK_MODEL == "gpt-6-luna"
     assert client.fallback.api_url == f"{CPA_URL}/v1/chat/completions"
     assert client.fallback.api_key == "cpa-key"
+    assert client.fallback.timeout == (10.0, 240.0)
     assert client.fallback.session.trust_env is False
     # 图片读取也经过 QuotaFallbackClient：Gemini 图片失败或退避时改由 CPA gpt-6-luna 读图
     assert client.create_json_response_with_images.__self__ is client
+
+
+def test_cpa_client_uses_bounded_read_timeout(monkeypatch):
+    monkeypatch.setenv("CPA_API_KEY", "cpa-key")
+    monkeypatch.delenv("CPA_READ_TIMEOUT_S", raising=False)
+    from utils.llm_quota_fallback import CPA_CONNECT_TIMEOUT_S, CPA_READ_TIMEOUT_S, cpa_client, cpa_read_timeout, cpa_timeout
+    assert cpa_read_timeout() == 240.0
+    assert cpa_timeout() == (10.0, 240.0)
+    client = cpa_client(FALLBACK_MODEL, OpenAICompatibleClient)
+    assert client.timeout == (CPA_CONNECT_TIMEOUT_S, CPA_READ_TIMEOUT_S) == (10.0, 240.0)
+
+    monkeypatch.setenv("CPA_READ_TIMEOUT_S", "180")
+    assert cpa_read_timeout() == 180.0
+    monkeypatch.setenv("CPA_READ_TIMEOUT_S", "5")
+    assert cpa_read_timeout() == 30.0
+    monkeypatch.setenv("CPA_READ_TIMEOUT_S", "9999")
+    assert cpa_read_timeout() == 600.0
+    monkeypatch.setenv("CPA_READ_TIMEOUT_S", "bad")
+    assert cpa_read_timeout() == 240.0
+
+
+def test_cap_timeout_preserves_connect_read_tuple():
+    from utils.llm_http_clients import _cap_timeout
+    assert _cap_timeout((10.0, 240.0), None) == (10.0, 240.0)
+    assert _cap_timeout((10.0, 240.0), 50.0) == (10.0, 50.0)
+    assert _cap_timeout((10.0, 240.0), 4.0) == (4.0, 4.0)
+    assert _cap_timeout(90, 45.0) == 45.0
+
+
+def test_cpa_image_request_caps_timeout_by_remaining(monkeypatch):
+    monkeypatch.setenv("CPA_API_KEY", "cpa-key")
+    monkeypatch.delenv("CPA_READ_TIMEOUT_S", raising=False)
+    from utils.llm_quota_fallback import cpa_client
+    client = cpa_client(FALLBACK_MODEL, OpenAICompatibleClient)
+    answer = {"choices": [{"message": {"content": '{"offers": []}'}, "finish_reason": "stop"}]}
+    with patch.object(client.session, "post", return_value=_response(200, answer)) as post:
+        parsed = client.create_json_response_with_images(
+            "extract", images=[(b"\x89PNG", "image/png")], timeout=120.0)
+    assert parsed == {"offers": []}
+    assert post.call_args.kwargs["timeout"] == (10.0, 120.0)

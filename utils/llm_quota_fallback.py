@@ -14,6 +14,29 @@ from utils.monitor_upstream_results import UpstreamDeferred
 from utils.service_endpoints import CPA_URL
 
 FALLBACK_MODEL = "gpt-6-luna"
+# CPA 上 reasoning/多模态模型（gpt-6-luna）单次响应常超过 90 秒，沿用 Gemini 的 90 秒上限会导致客户端先断链（CPA 日志 HTTP 499）。
+# 连接本地/Tailscale CPA 仅需毫秒至数秒，读超时默认放宽到 240 秒并保持有界，可通过 CPA_READ_TIMEOUT_S 调整（30~600 秒）。
+CPA_CONNECT_TIMEOUT_S = 10.0
+CPA_READ_TIMEOUT_S = 240.0
+_CPA_READ_TIMEOUT_MIN_S = 30.0
+_CPA_READ_TIMEOUT_MAX_S = 600.0
+
+
+def cpa_read_timeout() -> float:
+    raw = os.getenv("CPA_READ_TIMEOUT_S", "").strip()
+    if not raw:
+        return CPA_READ_TIMEOUT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        return CPA_READ_TIMEOUT_S
+    if value <= 0:
+        return CPA_READ_TIMEOUT_S
+    return min(_CPA_READ_TIMEOUT_MAX_S, max(_CPA_READ_TIMEOUT_MIN_S, value))
+
+
+def cpa_timeout() -> tuple[float, float]:
+    return (CPA_CONNECT_TIMEOUT_S, cpa_read_timeout())
 
 
 class LLMQuotaExceeded(RuntimeError):
@@ -133,11 +156,12 @@ def answering_model(client) -> str:
     return client.answered_model if isinstance(client, QuotaFallbackClient) else str(client.model)
 
 
-def cpa_client(model: str, client_class):
+def cpa_client(model: str, client_class, *, timeout=None):
     """监控主机 CPA 上的模型；client_class 是 OpenAI 兼容客户端（utils.llm_http_clients 引用本模块，由调用方传入）。
     需要 CPA_API_KEY。"""
+    resolved_timeout = cpa_timeout() if timeout is None else timeout
     client = client_class(api_url=f"{CPA_URL}/v1/chat/completions", api_key=os.environ["CPA_API_KEY"].strip(),
-                          model=model)
+                          model=model, timeout=resolved_timeout)
     client.session.trust_env = False  # CPA 在监控主机上，本地 HTTP(S)_PROXY 会让它返回 502
     return client
 
