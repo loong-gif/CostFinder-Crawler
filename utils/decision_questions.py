@@ -21,8 +21,9 @@ OFFER_KINDS = {
                 "category noun phrase is sufficient, even across a line or cell separator. A conjunction leading "
                 "into the target or an orphan condition is a fragment, not a complete category."),
     "consultation": "Only a consultation, assessment or evaluation is offered (free or priced), not a treatment.",
-    "membership_plan": ("The price of joining or keeping a membership, subscription or plan (for example "
-                        "'$99/month membership'), not a member price for a treatment."),
+    "membership_plan": ("The fee for joining or keeping a membership, subscription or plan. A recurring fee "
+                        "quoted together with included benefits or discounts describes the plan itself. "
+                        "A treatment discount for members without a quoted plan fee remains a promotion."),
     "membership_term_offer": "An incentive for paying several membership months in advance or committing to a membership term.",
     "skincare_product": ("A price or discount on one particular retail skincare or beauty product that the customer "
                          "takes home (a serum, cream, sunscreen, cleanser or kit); not a treatment done at the clinic "
