@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 
 from test_monitor_daily_summary import GEMINI_IMAGE, REPORT_4447, REPORT_4643
@@ -96,8 +97,11 @@ def test_real_google_capture_failures_share_one_recovery_probe_and_back_off(tmp_
                      "failed_attempts": [{"failure": {"reason": reason, "service": GOOGLE_DECISIONS}}]})
     config = {"monitors": {"daily_01": {"targets": [{"urls": [AGELESS, PEACH]}]}}}
     due = set()
-    assert retry_failed_scrape_urls(tmp_path, config, at=datetime.fromisoformat("2026-12-12T22:41:00+00:00"),
-                                    due=due) == set()
+    # Gemini Decision 退避期间，配置了 CPA 时只允许最早失败的来源试探一次。
+    selected = retry_failed_scrape_urls(tmp_path, config, at=datetime.fromisoformat("2026-12-12T22:41:00+00:00"),
+                                        due=due)
+    expected = {PEACH} if os.getenv("CPA_API_KEY", "").strip() else set()
+    assert selected == expected
     assert due == {AGELESS, PEACH}
     after = datetime.fromisoformat("2026-12-12T23:51:34.112054+00:00")
     assert retry_failed_scrape_urls(tmp_path, config, at=after) == {PEACH}
@@ -107,7 +111,7 @@ def test_real_google_capture_failures_share_one_recovery_probe_and_back_off(tmp_
     limits.record_upstream_result("gemini-decision", at=datetime.fromisoformat(failures[-1][1]), succeeded=False)
     # 4401 的处理阶段仍报告同一上游的配额故障。
     limits.record_upstream_result("gemini-decision", at=after, succeeded=False)
-    assert retry_failed_scrape_urls(tmp_path, config, at=datetime.fromisoformat("2026-12-13T01:03:31.648830+00:00")) == set()
+    assert retry_failed_scrape_urls(tmp_path, config, at=datetime.fromisoformat("2026-12-13T01:03:31.648830+00:00")) == expected
 
 
 def test_report_4643_image_failure_survives_the_content_guard_and_recovers_independently(tmp_path):
