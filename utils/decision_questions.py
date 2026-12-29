@@ -17,7 +17,9 @@ PROMOTION = "promotion"
 OFFER_KINDS = {
     PROMOTION: ("A purchasable deal: a special or discounted price, a percent or dollar discount, a package or bundle "
                 "price, or a free item or bonus received with a purchase, for treatments, services or products "
-                "(including a discount on all services or on all products)."),
+                "(including a discount on all services or on all products). A discount followed by a complete "
+                "category noun phrase is sufficient, even across a line or cell separator. A conjunction leading "
+                "into the target or an orphan condition is a fragment, not a complete category."),
     "consultation": "Only a consultation, assessment or evaluation is offered (free or priced), not a treatment.",
     "membership_plan": ("The price of joining or keeping a membership, subscription or plan (for example "
                         "'$99/month membership'), not a member price for a treatment."),
@@ -31,7 +33,8 @@ OFFER_KINDS = {
     "non_service_target": "A discount on a membership, VIP program, event or party rather than on a treatment, service or product.",
     "gift_only": "Something free or a reward (credit, points, a free add-on) with no purchase and no price stated.",
     "fragment_offer_text": ("Not a complete offer: pieces joined from a sentence, list or table that do not say on their "
-                            "own what is discounted, for example a part starting with and, or, plus or a semicolon."),
+                            "own what is discounted, for example a part starting with and, or, plus or a semicolon. "
+                            "Choose this for a dangling clause even if a discount and a target are both present."),
 }
 # 条款段落与常规价格单独用是否题判断：作为种类选项时与 promotion 争概率（两者通常也重述了折扣）
 TERMS_PARAGRAPH = "terms_paragraph_offer_text"
