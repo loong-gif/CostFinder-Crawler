@@ -3,7 +3,7 @@
 # 2. 把提交检出到 output/host_release/，全程不读写工作区里未提交的内容。
 # 3. 主机上有不属于任何已提交版本的改动时不部署（utils/host_code.drift）。人工核对 main 里的版本已经取代它之后，
 #    用 --supersede 确认；确认只对主机当前的内容有效，之后再被改动会重新拦下。
-# 4. 完整测试必须全部通过；结果按提交保存，同一提交只测一次。
+# 4. 仅复用同一提交的完整通过结果。外部接口故障恢复后，下一轮重新执行未通过的提交。
 # 5. 用该提交自己的部署脚本部署（不带凭据，停用的任务保持停用）。部署脚本在主机上持锁验证模型调用，不通过就地恢复。
 # 6. 部署没有正常结束时（连接中断、超时、任务注册失败）回读主机，不是原来的文件就恢复；没有确认恢复之前一直记为待恢复，
 #    每一轮先恢复，不做别的。
@@ -33,7 +33,7 @@ RECORD_PATH = PROJECT_ROOT / "state" / "host_code_sync.json"
 DECISION_CACHE = Path("outputs") / "test_decision_cache"
 TEST_GROUPS = 4
 TEST_TIMEOUT_SECONDS = 900
-MODEL_KEYS = ("BAMBOO_API_KEY", "GEMINI_API_KEY")
+MODEL_KEYS = ("BAMBOO_API_KEY", "GEMINI_API_KEY", "CPA_API_KEY")
 
 
 def git(*args: str) -> str:
@@ -63,12 +63,16 @@ def _pytest(root: Path, name: str, targets: list[str]) -> set[str]:
     """运行 targets，返回失败的测试 id。pytest 自身没有正常运行完时抛出异常。"""
     values = dotenv_values(PROJECT_ROOT / ".env")
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **{key: values[key] for key in MODEL_KEYS if values.get(key)}}
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE", "--basetemp", str(root / "output" / name), *targets],
-        cwd=root, env=env, capture_output=True, text=True, timeout=TEST_TIMEOUT_SECONDS)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE", "--basetemp", str(root / "output" / name), *targets],
+            cwd=root, env=env, capture_output=True, text=True, timeout=TEST_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"测试组 {name} 超过 {exc.timeout} 秒，未部署，下一轮重新检查") from exc
+    print(f"{name}: {result.stdout.strip().splitlines()[-1] if result.stdout.strip() else result.returncode}", flush=True)
     failed = {line.split(" ", 1)[1].split(" - ")[0] for line in result.stdout.splitlines()
               if line.startswith(("FAILED ", "ERROR "))}
-    if result.returncode and not failed:
+    if result.returncode not in (0, 1) or (result.returncode and not failed):
         raise RuntimeError(f"pytest_did_not_finish: exit {result.returncode} {result.stdout[-300:]}{result.stderr[-300:]}")
     return failed
 
@@ -146,8 +150,11 @@ def release(commit: str, record: dict, *, apply: bool, host: str, supersede: lis
         if changed:
             return report(record, commit, "refused", f"主机上有 {len(changed)} 个文件的改动没有提交到 main，部署会覆盖它们，没有部署："
                           + "、".join(changed))
-        if commit not in record.get("failing", {}):
-            record["failing"] = {commit: failing_tests(root)}
+        if record.get("failing", {}).get(commit) != []:
+            try:
+                record["failing"] = {commit: failing_tests(root)}
+            except TimeoutError as exc:
+                return report(record, commit, "refused", str(exc))
         if failing := record["failing"][commit]:
             return report(record, commit, "refused", f"{len(failing)} 项测试没有通过，没有部署：" + "、".join(failing[:15]))
         atomic_json(RECORD_PATH, record)
@@ -161,7 +168,7 @@ def release(commit: str, record: dict, *, apply: bool, host: str, supersede: lis
         print(done.stdout + done.stderr, flush=True)
         if done.returncode == 0:
             record.pop("pending")
-            return report(record, commit, "deployed", f"已部署，主机上的抽取、决策与 CPA 读图回退验证通过（原版本 {deployed[:8]}）")
+            return report(record, commit, "deployed", f"已部署，主机上的抽取、决策与读图能力验证通过（原版本 {deployed[:8]}）")
         if "BlockingIOError" in done.stderr:
             record.pop("pending")
             atomic_json(RECORD_PATH, record)

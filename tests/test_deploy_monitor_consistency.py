@@ -42,6 +42,18 @@ def test_clean_main_returns_head_commit(repo: Path):
     assert require_deployable_commit(repo) == git(repo, "rev-parse", "HEAD")
 
 
+def test_deploy_checks_release_files_when_core_worktree_points_elsewhere(tmp_path: Path):
+    release = tmp_path / "release"
+    other = tmp_path / "other"
+    other.mkdir()
+    git(tmp_path, "clone", "--local", "--shared", "--branch", "main", str(deploy_monitor_price_sync.ROOT), str(release))
+    git(release, "config", "core.worktree", str(other))
+    assert require_deployable_commit(release) == git(release, "rev-parse", "HEAD")
+    (release / "scripts" / "deploy_monitor_price_sync.py").rename(release / "untracked.py")
+    with pytest.raises(SystemExit, match="untracked.py"):
+        require_deployable_commit(release)
+
+
 def test_uncommitted_change_blocks_deploy(repo: Path):
     (repo / "a.py").write_text("x = 2\n")
     with pytest.raises(SystemExit, match="a.py"):

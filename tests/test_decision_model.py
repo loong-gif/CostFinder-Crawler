@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from utils import decision_model
+from utils.monitor_upstream_results import collect_results
 from utils.price_decisions import image_kind_question
 from utils.state_db import transaction
 
@@ -33,19 +34,25 @@ def test_questions_are_answered_by_the_model_and_cached():
     assert _stored() == before + 2
 
 
-def test_failed_startlux_falls_back_to_gemini_for_the_rest_of_the_process(monkeypatch):
-    # StartLux 地址换成真实返回 404 的路径：请求失败后由 Gemini Decision 1 回答，回答按 Gemini 的键缓存
+def test_failed_startlux_caches_only_under_the_answering_fallback(monkeypatch):
+    # 请求真实返回 404 的路径，按实际成功的渠道核对缓存归属。
     monkeypatch.setattr(decision_model, "URL", "https://api.bamboonode.dev/v1/decisions-missing")
     monkeypatch.setattr(decision_model, "_STARTLUX_DOWN", threading.Event())
     state = f"{STATE} Order #{uuid.uuid4().hex[:8]}."
-    answers = decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED})
+    with collect_results() as calls:
+        answers = decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED})
     assert answers["queue"]["choice"] == "replacements" and answers["damaged"]["noul"] > 0.9
     assert decision_model._STARTLUX_DOWN.is_set()
+    channel, = [call["upstream"] for call in calls if call["succeeded"]]
+    model = {"gemini-decision": decision_model.FALLBACK_MODEL, "cpa": decision_model.CPA_MODEL}[channel]
     with transaction(os.environ["COSTFINDER_DECISION_STATE"]) as db:
-        row = db.execute("select model from decisions where key = ?",
-                         (decision_model._key(state, DAMAGED, decision_model.FALLBACK_MODEL),)).fetchone()
-    assert row["model"] == decision_model.FALLBACK_MODEL
-    assert decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED}) == answers
+        rows = db.execute("select key, model from decisions where key in (?, ?, ?)",
+                          tuple(decision_model._key(state, DAMAGED, name) for name in
+                                (decision_model.MODEL, decision_model.FALLBACK_MODEL, decision_model.CPA_MODEL)))
+        assert [tuple(row) for row in rows] == [(decision_model._key(state, DAMAGED, model), model)]
+    with collect_results() as repeated:
+        assert decision_model.ask(state, {"queue": QUEUE, "damaged": DAMAGED}) == answers
+    assert not repeated
 
 
 def test_answer_missing_required_field_is_invalid():

@@ -2,8 +2,7 @@
 
 - gemini-text / gemini-image：配置了 CPA_API_KEY 且 CPA 未在退避时，抽取改由 CPA gpt-6-luna 完成
   （utils/llm_quota_fallback.py），所以这两个上游的退避不再阻塞事件。
-- startlux：决策请求失败后由 gemini-decision 回答（utils/decision_model.py），gemini-decision 未在退避时
-  startlux 的退避不阻塞事件。
+- 决策请求依次使用 StartLux、Gemini Decision 和 CPA，任一可用的后续渠道都能接替。
 """
 from __future__ import annotations
 
@@ -13,7 +12,8 @@ from datetime import datetime
 FALLBACK_OF = {
     "gemini-text": ("cpa",),
     "gemini-image": ("cpa",),
-    "startlux": ("gemini-decision",),
+    "startlux": ("gemini-decision", "cpa"),
+    "gemini-decision": ("cpa",),
 }
 
 
@@ -40,7 +40,7 @@ def covered_by_fallback(upstream: str, outages: dict, at: datetime) -> bool:
     fallbacks = FALLBACK_OF.get(upstream)
     if not fallbacks or not _backed_off(upstream, outages, at):
         return False
-    return all(_configured(name) and not _backed_off(name, outages, at) for name in fallbacks)
+    return any(_configured(name) and not _backed_off(name, outages, at) for name in fallbacks)
 
 
 def blocking_backoff(upstreams, outages: dict, at: datetime) -> bool:

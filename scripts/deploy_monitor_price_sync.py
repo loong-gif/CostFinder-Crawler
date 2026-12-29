@@ -30,7 +30,8 @@ from utils.monitor_launchers import (crawl_due_launcher, data_quality_launcher, 
 def require_deployable_commit(root: Path) -> str:
     """部署只接受已提交且已并入 main 的代码，返回 HEAD 的 commit id。"""
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        # 仓库共享的 core.worktree 可能指向故障处理目录，校验必须针对即将打包的工作区。
+        return subprocess.run(["git", "--work-tree=.", *args], cwd=root, capture_output=True, text=True)
 
     status = git("status", "--porcelain")
     if status.returncode != 0:
@@ -161,17 +162,22 @@ for folder in MIRRORED_DIRS:
 (base/"run_services.sh").chmod(0o755)
 # 两把锁一直持有到检查结束：定时任务不会运行没有通过检查的代码。任一检查不通过就恢复原来的文件，DEPLOYED_AT 不变；
 # 它只在全部通过后更新，按部署时间暂停的页面与批次在代码可用时才恢复
-for name,arguments in (("import check",["-c",IMPORT_CHECK]),("model check",["-m","utils.host_model_check"])):
-    check=subprocess.run([str(base/".venv/bin/python"),*arguments],cwd=base,capture_output=True,text=True)
-    if check.returncode:
+# 在外层 SSH 的 900 秒时限前留出恢复时间。
+for name,arguments,limit in (("import check",["-c",IMPORT_CHECK],180),("model check",["-m","utils.host_model_check"],600)):
+    try:
+        check=subprocess.run([str(base/".venv/bin/python"),*arguments],cwd=base,capture_output=True,text=True,timeout=limit)
+        failure=(check.stdout.strip() or check.stderr.strip() or str(check.returncode)) if check.returncode else None
+    except subprocess.TimeoutExpired:
+        failure=f"timeout after {limit}s"
+    if failure:
         for relative in absent:
             (base/relative).unlink(missing_ok=True)
         for prior in backup.rglob("*"):
             if prior.is_file() and prior.name != ".full_deploy":
                 target=base/prior.relative_to(backup); target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(prior,target)
-        raise SystemExit(name+" failed, restored: "+(check.stdout.strip() or check.stderr)[-200:])
+        raise SystemExit(name+" failed, restored: "+failure)
 (base/"DEPLOYED_AT").write_text(datetime.now(timezone.utc).isoformat()+"\\n",encoding="utf-8")
-print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup)}))
+print(json.dumps({"files_deployed":count,"files_removed":removed,"backup":str(backup),"model_check":check.stdout.strip()},ensure_ascii=False))
 '''.replace("MIRRORED_DIRS", repr(MIRRORED_DIRS)).replace("MANIFEST", repr(MANIFEST)).replace(
         "IMPORT_CHECK", repr(DISCOVERY_IMPORT_CHECK)).replace('"/home/loong/costfinder_monitor"', repr(BASE)).replace(
         "KEEP_HOST_ENV", repr(KEEP_HOST_ENV_SCRIPT))

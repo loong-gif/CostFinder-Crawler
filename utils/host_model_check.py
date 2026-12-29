@@ -1,4 +1,4 @@
-# 部署后用主机磁盘上的代码各跑一次：Gemini 抽取、Gemini 决策、Gemini 读图、Gemini 连接失败后改用 CPA 读图。
+# 部署后按生产调用验证抽取、决策和读图，每项都要取得正确回答。额外探测只报告通道状态。
 # 只核对返回内容不够：读图请求缺少提示词时接口仍返回 200 和合法 JSON，所以要求回答提示词里才有的数字。
 # 由 utils/host_code.py 在主机部署目录的 venv 中以 python -m utils.host_model_check 运行，不通过时退出码为 1。
 from __future__ import annotations
@@ -9,8 +9,11 @@ import zlib
 
 import requests
 from dotenv import load_dotenv
+from requests.adapters import HTTPAdapter
 
 from utils import decision_model
+from utils.llm_quota_fallback import QuotaFallbackClient, answering_model
+from utils.monitor_upstream_results import collect_results
 from utils.offer_extraction_llm import build_client_from_env
 
 _IMAGE_SCHEMA = {"type": "object", "properties": {"code": {"type": "integer"}, "color": {"type": "string"}},
@@ -25,50 +28,77 @@ def solid_png(rgb: tuple[int, int, int], size: int = 64) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def extraction() -> bool:
-    client = build_client_from_env()
-    schema = {"type": "object", "properties": {"price": {"type": "number"}}, "required": ["price"],
+# Aura PDX 原文，两轮读图曾把同一金额分别识别为成交价和减免额。
+_QUOTE = "$1,000 off Emsculpt Neo"
+
+
+def extraction(client) -> bool:
+    schema = {"type": "object", "properties": {"discount_amount": {"type": "number"}}, "required": ["discount_amount"],
               "additionalProperties": False}
     answer = client.create_json_response(
-        [{"role": "user", "content": "Extract the price as JSON: Botox $10 per unit"}], json_schema=schema)
-    return answer == {"price": 10} and client.answered_model == client.primary.model
+        [{"role": "user", "content": f"Extract the dollar discount amount as JSON: {_QUOTE}"}], json_schema=schema)
+    return answer == {"discount_amount": 1000}
 
 
-def decision() -> bool:
-    question = {"q0": {"type": "noul", "instructions": 'Does this text state a price? Text: "Botox $10 per unit"'}}
-    return decision_model._post_gemini("Text from a clinic website.", question)["q0"]["noul"] >= 0.5
+def decision(post) -> bool:
+    questions = {"q0": {"type": "noul", "instructions": "Does this text state a discount?"},
+                 "q1": {"type": "choice", "instructions": "What does the dollar amount represent?",
+                        "criteria": {"discount": "Amount saved", "price": "Price paid"}}}
+    response = post(_QUOTE, questions)
+    answers = response[1] if isinstance(response, tuple) else response
+    return answers["q0"]["noul"] >= 0.5 and answers["q1"]["choice"] == "discount"
 
 
-def image_read(code: int, rgb: tuple[int, int, int], color: str, *, gemini_down: bool) -> bool:
-    client = build_client_from_env()
-    client._gemini_image_backed_off = lambda: False
-    if gemini_down:
-        client.primary.base_url = "http://127.0.0.1:9"  # 真实的连接失败，走线上同一条回退路径
-    prompt = f'Return the JSON object {{"code": {code}, "color": <main color of the image, one English word>}}.'
+def image_read(client) -> bool:
+    prompt = 'Return the JSON object {"code": 5521, "color": <main color of the image, one English word>}.'
     answer, metadata = client.create_json_response_with_images(
-        prompt, images=[(solid_png(rgb), "image/png")], json_schema=_IMAGE_SCHEMA, return_metadata=True, timeout=60)
-    expected = client.fallback.model if gemini_down else client.primary.model
-    return answer["code"] == code and color in answer["color"].lower() and metadata["model"] == expected
+        prompt, images=[(solid_png((255, 0, 0)), "image/png")], json_schema=_IMAGE_SCHEMA, return_metadata=True, timeout=60)
+    return answer["code"] == 5521 and answer["color"].strip().lower() == "red" and metadata["model"] == answering_model(client)
 
 
-CHECKS = {
-    "gemini_extraction": extraction,
-    "gemini_decision": decision,
-    "gemini_image": lambda: image_read(5521, (255, 0, 0), "red", gemini_down=False),
-    "cpa_image_fallback": lambda: image_read(7319, (0, 0, 255), "blue", gemini_down=True),
-}
+def _check(check, production, routes):
+    results = {}
+    for name, target in {"production": production, **routes}.items():
+        if name in results:
+            continue
+        with collect_results() as calls:
+            try:
+                status = "ok" if check(target) else "wrong_answer"
+            except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                status = type(exc).__name__
+        results[name] = status
+        for call in calls:
+            if call.get("http_status"):
+                results[call["upstream"]] = f'HTTP {call["http_status"]}'
+            else:
+                results[call["upstream"]] = call.get("reason", status)
+    return results
+
+
+def _client_check(check, primary_name):
+    client = build_client_from_env()
+    routes = {}
+    if isinstance(client, QuotaFallbackClient):
+        routes = {primary_name: client.primary, "cpa": client.fallback}
+    # 部署占用监控锁，每个通道只发一次请求，保持生产客户端的错误分类和回退条件。
+    for channel in routes.values() or [client]:
+        if channel is not None:
+            channel.timeout = 60
+            for prefix in ("https://", "http://"):
+                channel.session.mount(prefix, HTTPAdapter(max_retries=0))
+    return _check(check, client, routes)
 
 
 def main() -> int:
     load_dotenv(".env", override=True)
-    results = {}
-    for name, check in CHECKS.items():
-        try:
-            results[name] = "ok" if check() else "wrong_answer"
-        except (requests.RequestException, RuntimeError, ValueError, KeyError, AttributeError) as exc:
-            results[name] = f"{type(exc).__name__}: {str(exc)[:200]}"
+    results = {
+        "extraction": _client_check(extraction, "gemini-text"),
+        "decision": _check(decision, decision_model._post, {"startlux": decision_model._post_startlux,
+                             "gemini-decision": decision_model._post_gemini, "cpa": decision_model._post_cpa}),
+        "image": _client_check(image_read, "gemini-image"),
+    }
     print(json.dumps(results, ensure_ascii=False))
-    return 0 if set(results.values()) == {"ok"} else 1
+    return 0 if all(result["production"] == "ok" for result in results.values()) else 1
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Gemini 额度用尽（HTTP 429 重试用尽，或 HTTP 402 预付费/支付失败）时，抽取请求改由 CPA 上的 gpt-6-luna 完成。
+# Gemini 额度耗尽、连接中断或服务故障时，抽取和读图请求改由 CPA 上的 gpt-6-luna 完成。
 # Claude 凭证不可用时改走 ChatGPT/Codex 的 gpt-6-luna（不再用 claude-sonnet-5-5 / claude-haiku-5-5）。
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from utils.monitor_upstream_results import UpstreamDeferred
 from utils.service_endpoints import CPA_URL
@@ -58,10 +59,13 @@ class QuotaFallbackClient:
             return self._from(self.fallback, messages, json_schema)
         try:
             return self._from(self.primary, messages, json_schema)
-        except (LLMQuotaExceeded, UpstreamDeferred) as exc:
-            if _sticky_quota_exhaustion(str(exc)):
+        except (LLMQuotaExceeded, requests.RequestException) as exc:
+            reason = self._fallback_reason(exc)
+            if reason is None:
+                raise
+            if isinstance(exc, LLMQuotaExceeded) and _sticky_quota_exhaustion(str(exc)):
                 self.monthly_cap_exhausted = True
-                print("Gemini quota/prepaid exhausted; using CPA for this run", flush=True)
+            print(f"Gemini text extraction failed ({reason}); using CPA", file=sys.stderr, flush=True)
             return self._from(self.fallback, messages, json_schema)
 
     def _from(self, client, messages, json_schema):
@@ -69,8 +73,8 @@ class QuotaFallbackClient:
         self._answered.model = str(client.model)
         return payload
 
-    def _image_fallback_reason(self, exc: Exception) -> str | None:
-        """图片请求失败时是否改用备用模型：额度/鉴权类 HTTP 状态、5xx、连接失败与退避跳过。"""
+    def _fallback_reason(self, exc: Exception) -> str | None:
+        """仅额度、鉴权、服务端异常、连接失败和退避允许切换，内容校验失败照常抛出。"""
         if isinstance(exc, UpstreamDeferred):
             return "retry_upstream_deferred"
         if isinstance(exc, LLMQuotaExceeded):
@@ -103,12 +107,12 @@ class QuotaFallbackClient:
             return self._images_from(self.fallback, prompt, kwargs)
         if self._gemini_image_backed_off() and hasattr(self.fallback, "create_json_response_with_images"):
             self.image_fallback_active = True
-            print("Gemini image upstream is backed off; using CPA for image reads in this run", flush=True)
+            print("Gemini image upstream is backed off; using CPA for image reads in this run", file=sys.stderr, flush=True)
             return self._images_from(self.fallback, prompt, kwargs)
         try:
             return self._images_from(self.primary, prompt, kwargs)
         except Exception as exc:
-            reason = self._image_fallback_reason(exc)
+            reason = self._fallback_reason(exc)
             if reason is None or not hasattr(self.fallback, "create_json_response_with_images"):
                 raise
             self.image_fallback_active = True
@@ -146,4 +150,6 @@ def with_cpa_fallback(primary, client_class):
     """设置了 CPA_API_KEY 时给主客户端加上备用模型；未设置时原样返回。"""
     if not os.getenv("CPA_API_KEY", "").strip():
         return primary
+    # Gemini 返回 429 时可能要求每次等待 30 秒，五次重试会耗尽读图预算。直接交给已配置的备用通道。
+    primary.session.mount("https://", HTTPAdapter(max_retries=0))
     return QuotaFallbackClient(primary, cpa_client(FALLBACK_MODEL, client_class))
