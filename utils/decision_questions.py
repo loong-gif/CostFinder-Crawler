@@ -76,6 +76,19 @@ def _without_trailing_punctuation(text: str) -> str:
     return re.sub(r"(?:\s+\|\s+[.,;:!?…]+)+\s*$", "", text)
 
 
+def business_scope_question(row: dict, evidence: str = "") -> dict:
+    listing = {field: row.get(field) for field in ("name", "category", "website")}
+    if evidence:
+        listing["website_text"] = evidence
+    source = "its listing and website excerpt" if evidence else "its Google Maps listing"
+    return {"type": "choice", "criteria": {
+        "related": "A med spa, cosmetic medical provider, aesthetic clinic or skin treatment provider.",
+        "unrelated": "Clearly an unrelated industry, with no indication of providing aesthetic or skin treatments.",
+        "uncertain": "The listing alone does not establish the scope of services, or the evidence conflicts.",
+    }, "instructions": f"Classify this business from {source} only. "
+                       "Do not infer services from the search query. " + json.dumps(listing, ensure_ascii=False)}
+
+
 def offer_kind_question(text: Any, card: str | None = None) -> dict[str, Any]:
     raw = str(text or "")
     shown_card = card if card and card.split() != raw.split() else None

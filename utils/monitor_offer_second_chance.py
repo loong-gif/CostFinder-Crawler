@@ -107,7 +107,7 @@ def _same_fact(first: dict, second: dict) -> bool:
     return offer_identity(first) == offer_identity(second) and all(
         _norm(first.get(field)) == _norm(second.get(field))
         for field in ("discount_price", "discount_amount", "discount_percent",
-                      "campaign_start_date", "campaign_end_date"))
+                      "campaign_start_date", "campaign_end_date", "date_evidence", "location_evidence"))
 
 
 def second_chance(client, schema: dict, system_prompt: str, source_text: str, markdown: str,

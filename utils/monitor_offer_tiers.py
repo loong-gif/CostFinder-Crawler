@@ -113,8 +113,10 @@ def visible_variant_offers(browser: dict) -> list[dict]:
     return offers
 
 def _items_signature(offer: dict) -> tuple:
-    return tuple(sorted((_visible_key(i.get("item_name")), i.get("quantity", i.get("delivered_units")))
-                        for i in offer.get("items") or []))
+    items = tuple(sorted((_visible_key(i.get("item_name")), i.get("quantity", i.get("delivered_units")))
+                         for i in offer.get("items") or []))
+    return (items, offer.get("campaign_start_date"), offer.get("campaign_end_date"),
+            offer.get("location_evidence"), offer.get("min_quantity"))
 
 
 def merge_new_customer_tiers(offers: list[dict]) -> list[dict]:

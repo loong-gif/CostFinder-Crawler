@@ -107,6 +107,7 @@ class RuleCollector:
         self.rules: List[Rule] = []
         self.reasons: Set[str] = set()
         self.layers: Dict[Tuple[str, ...], int] = {}
+        self.visibility_keyframes = False
 
     def collect(self, soup, page_url: str) -> List[Rule]:
         self._walk(parse_sheet(USER_AGENT_CSS), UA_ORIGIN, False, ())
@@ -160,6 +161,11 @@ class RuleCollector:
             names = _layer_names(rule.prelude) or [(f"anonymous-{len(self.layers)}",)]
             self._layer_key(layer + names[0])
             self._walk(content, origin, undecided, layer + names[0])
+        elif keyword in ("keyframes", "-webkit-keyframes"):
+            self.visibility_keyframes |= any(
+                decl.name == "visibility" for frame in content if frame.type == "qualified-rule"
+                for decl in declarations(frame.content)[0]
+            )
 
     def _layer_key(self, path: Tuple[str, ...]) -> Tuple[float, ...]:
         # 层按首次出现的先后排序；嵌套层排在父层内部，父层自身的规则排在其子层之后

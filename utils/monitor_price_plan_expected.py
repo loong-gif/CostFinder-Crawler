@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from utils.monitor_price_plan_campaign import _campaign
+import json
+
+from utils.decision_questions import chosen
+from utils.monitor_price_plan_campaign import _campaign, matching_active_campaigns
 from utils.monitor_price_plan_common import _Review, _text
 from utils.monitor_price_plan_offer import _resolve_items, _term_values, _validated_offer
 from utils.monitor_price_plan_variant import _variant_catalog_complete, _variant_reconciliation_records
@@ -10,11 +13,24 @@ from utils.offer_stage_reconcile import units_not_delivered
 from utils.offer_stage_spec import BENIGN_REASONS
 
 
+def _check_location(quote: str, business: dict) -> None:
+    branch = {key: business.get(key) for key in ("name", "address", "city", "state")}
+    result, = chosen([{"type": "choice", "criteria": {
+        "included": "This branch is explicitly eligible under the quoted terms.",
+        "excluded": "The restriction excludes this branch or an exhaustive list omits it.",
+        "uncertain": "The branch cannot be identified or eligibility is unclear."
+    }, "instructions": "Does the location restriction allow this branch? A shared brand is insufficient. "
+                       + json.dumps({"branch": branch, "restriction": quote}, ensure_ascii=False)}])
+    if result != "included":
+        raise _Review("offer_location_" + result)
+
+
 def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, observed_date: str | None,
                             promotions: list[dict], services: list[dict], business_id: int,
                             plan: dict, warning, expired_campaigns: list,
                             rejected_keys: set[str],
-                            index_keys: dict[int, set[str]] | None = None) -> tuple[list, int, set[str]]:
+                            index_keys: dict[int, set[str]] | None = None,
+                            business: dict | None = None) -> tuple[list, int, set[str]]:
     """返回 (当前 offer, 不构成促销的条数, 已过期 offer 的原文)。rejected_keys 是数据库拒过的 offer 原文键；
     index_keys 为已采用改正的 offer 下标各自仍要排除的键（去掉了它改正的那条记录）。"""
     expected: list[tuple[dict, list[dict], dict, dict, int]] = []
@@ -33,12 +49,16 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
             warning(reason, index)
             continue
         try:
+            if location := raw.get("location_evidence"):
+                if not location.strip() or " ".join(location.split()) not in " ".join(markdown.split()):
+                    raise _Review("unsupported_location_evidence")
+                if not business or business.get("business_id") != business_id:
+                    raise _Review("offer_location_uncertain")
+                _check_location(location, business)
             campaign = _campaign(raw, evidence)
             if observed_date and campaign["campaign_end_date"] and campaign["campaign_end_date"] < observed_date:
                 # 已过期的活动不写入（先于价格与条件核验判定）；同一结束日期（和标题）的现有促销全部下架
-                matches = [p for p in promotions if p.get("is_active") is True
-                           and p.get("campaign_end_date") == campaign["campaign_end_date"]
-                           and (not campaign["promotion_title"] or _text(p.get("promotion_title")) == _text(campaign["promotion_title"]))]
+                matches = matching_active_campaigns(promotions, campaign)
                 if not matches and campaign["promotion_title"]:
                     # 现有促销没有结束日期时按相同的活动标题匹配；"Specials" 这类通用标题也可能是仍有效的促销，
                     # 只在整页没有任何当前 offer 时才停用（循环结束后判定）
@@ -76,6 +96,10 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
                 plan["notes"].append({"reason": "starting_price_variant_set_incomplete",
                                       "offer_index": index, "blocking": False})
                 plan["evidence_summary"]["complete"] = False
+            for field in ("date_evidence", "location_evidence"):
+                quote = raw.get(field)
+                if quote and _text(quote) not in {_text(c) for c in master.get("conditions") or []}:
+                    master["conditions"] = [*(master.get("conditions") or []), quote]
             terms = _term_values(master)
             expected.append((master, resolved_items, campaign, terms, index))
         except (_Review, WriterError) as exc:

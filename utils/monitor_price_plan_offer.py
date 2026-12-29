@@ -311,7 +311,7 @@ def _term_values(master: dict) -> dict:
     if minimum is None:
         minimum = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:\+|or\s+more)\s*" + unit_pattern + r"\b", text, re.I)
     if minimum is None:
-        minimum = re.search(r"\b(\d+(?:\.\d+)?)\s*" + unit_pattern + r"\s*(?:minimum|or\s+more)\b", text, re.I)
+        minimum = re.search(r"\b(\d+(?:\.\d+)?)\s*" + unit_pattern + r"\s*(?:min(?:imum)?|or\s+more)\b", text, re.I)
     min_quantity = None
     min_unit = None
     if minimum:

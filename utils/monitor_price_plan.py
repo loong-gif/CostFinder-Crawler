@@ -14,7 +14,8 @@ from utils.monitor_price_writer_plan import WriterError, normalize_source_url
 from utils.monitor_rendered_browser import BREAKPOINT_NAMES
 from utils.promo_offer_items_db import is_blanket_offer_text
 from utils.offer_purchase_semantics import new_customer_tier_merge_patch
-from utils.monitor_price_plan_campaign import _campaign, _campaign_key, _date
+from utils.monitor_price_plan_campaign import _campaign, _campaign_key, _date, matching_active_campaigns, shared_campaign_dates
+from utils.monitor_price_plan_offer import _term_values
 from utils.monitor_price_plan_common import (
     ITEMS, OFFERS, PROMOTIONS, TERMS, _Review, _id, _raw_identity, _text,
 )
@@ -31,7 +32,8 @@ from utils.offer_stage_sql import _activatable
 from utils.monitor_price_plan_variant import _check_variant_reconciliation, variant_failures
 
 
-def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = ()) -> dict:
+def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = (),
+               *, business: dict | None = None) -> dict:
     """来源身份不明或触及受保护记录时阻止写入。证据不完整时禁止下架。
     rejected 是数据库拒过的写入 {scope, offer_key, offer_id}：命中的 offer 与促销内容不再提交。
     """
@@ -132,10 +134,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         page_campaign = _campaign({}, evidence)
         page_expired_matches = []
         if not raw_offers and observed_date and page_campaign["campaign_end_date"] and page_campaign["campaign_end_date"] < observed_date:
-            # 页面只剩已过期的活动：同一结束日期（和标题）的现有促销全部下架
-            page_expired_matches = [p["promotion_id"] for p in promotions if p.get("is_active") is True
-                                    and p.get("campaign_end_date") == page_campaign["campaign_end_date"]
-                                    and (not page_campaign["promotion_title"] or _text(p.get("promotion_title")) == _text(page_campaign["promotion_title"]))]
+            page_expired_matches = [p["promotion_id"] for p in matching_active_campaigns(promotions, page_campaign)]
 
         active_offers = [o for o in offers if o.get("is_active") is True]
 
@@ -163,7 +162,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         index_keys, passed_ids = correction_exemptions(raw_offers, rejected_offers, business_id)
         expected, non_promo, expired_quotes = collect_expected_offers(
             raw_offers, evidence, markdown, observed_date, promotions, services, business_id,
-            plan, warning, expired_campaigns, rejected_keys, index_keys)
+            plan, warning, expired_campaigns, rejected_keys, index_keys, business)
         # A page whose only extracted lines are regular prices or expired campaigns carries no promotion: an empty page.
         if raw_offers and not expected and non_promo == len(raw_offers):
             if nothing_live:
@@ -177,6 +176,8 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                     and (explicitly_empty or page_empty_verified or expired_page_verified or bool(expected)))
         if not complete:
             plan["evidence_summary"]["complete"] = False
+        if len(promotions) <= 1:
+            shared_campaign_dates([entry[2] for entry in expected], complete)
         selected_promotions: dict[tuple, int] = {}
         promotion_quotes: dict[tuple, list[str]] = {}
         successful_campaigns: set[tuple] = set()
@@ -242,7 +243,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
                 continue
             successful_campaigns.add(campaign_key)
             master_values = {**master, "business_id": business_id, "promotion_id": promotion_id, "membership_plan_id": None}
-            if existing_offer is not None:
+            if existing_offer is not None and _term_values(existing_offer.copy())["min_quantity"] == terms["min_quantity"]:
                 tier = new_customer_tier_merge_patch(existing_offer, master)
                 if tier:
                     master_values = {**existing_offer, **master_values, **tier}

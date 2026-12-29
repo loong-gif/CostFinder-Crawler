@@ -147,14 +147,14 @@ def select_existing_promotion(promotions: list[dict], campaign: dict, source_pro
         candidates = [p for p in candidates if all(
             ( _text(p.get(k)) == _text(v) if k == "promotion_title" else p.get(k) == v)
             for k, v in campaign.items() if v is not None)]
-        if not candidates and not (campaign["campaign_start_date"] or campaign["campaign_end_date"]):
+        if not candidates and not (campaign.get("campaign_start_date") or campaign.get("campaign_end_date")):
             candidates = [p for p in promotions if p.get("is_active") is True
                           and (source_promotion_id is None or p["promotion_id"] == source_promotion_id)]
     elif source_promotion_id is not None:
         candidates = [p for p in candidates if p["promotion_id"] == source_promotion_id]
     else:
         candidates = [p for p in candidates if p.get("is_active") is True]
-    if not candidates and source_promotion_id is None and len(promotions) == 1:
+    if not candidates and len(promotions) == 1 and source_promotion_id in (None, promotions[0]["promotion_id"]):
         # 一个 (business_id, 来源 URL) 只有一行促销（数据库唯一约束）：本页活动就是这一行
         candidates = promotions
     if len(candidates) > 1:

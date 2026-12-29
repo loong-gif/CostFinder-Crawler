@@ -15,6 +15,10 @@ from utils import failure_report  # noqa: E402
 
 # command ->(module, one-line purpose, what it writes)
 COMMANDS: Dict[str, Tuple[str, str, str]] = {
+    "discovery-quality": ("utils.business_quality_audit", "audit newly registered businesses", "read-only audit"),
+    "discovery-identity-review": ("utils.discovery_identity_review", "read ambiguous registration evidence", "read-only"),
+    "discovery-websites": ("utils.discovery_website_audit", "audit business websites", "website evidence"),
+    "discovery-sites": ("utils.discovery_sites", "process discovery sites", "discovery evidence"),
     "select-city": ("scripts.select_next_city", "pick the next city to scan; pilot result from candidates", "state files"),
     "discover-businesses": ("scripts.gmaps_discovery",
                             "1: Google Maps scraper places for a city; --due re-discovers and registers due cities",

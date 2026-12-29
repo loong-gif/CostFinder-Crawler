@@ -28,6 +28,10 @@ def _text_with_variant_evidence(page_text: str, variant_text: str) -> str:
 def extraction_schema(service_names: list[str]) -> dict:
     schema = with_service_enum(base_offer_schema(), service_names)
     offer = schema["properties"]["offers"]["items"]
+    for field in ("campaign_start_date", "campaign_end_date", "date_evidence", "location_evidence"):
+        offer["properties"][field] = {"type": ["string", "null"]}
+        if field not in offer["required"]:
+            offer["required"].append(field)
     offer["properties"].update(is_package={"type":"boolean"},
         quantity_kind={"type":"string","enum":["fixed","minimum","variable"]})
     offer["required"].extend(name for name in ("is_package", "quantity_kind") if name not in offer["required"])
@@ -81,8 +85,13 @@ def extraction_system_prompt() -> str:
         "min_items=the number of treatments that must be bought together (TWO -> 2), one items[] row per eligible treatment listed on the page, is_package=false; min_items is null for every other purchase_type. "
         "all_offers_extracted=false if any ambiguity or incomplete image. If the complete supplied page contains no purchasable offers, return offers=[] and all_offers_extracted=true. "
         "no_current_offers_quote requires an explicit visible statement such as no current specials; otherwise null. "
-        "When the page states an end date (\"Expires: 12/31/2023\", \"Offer expires October, 31, 2026\") fill campaign_end_date. "
-        "If the page date has no year, output the date text exactly as the page writes it (for example \"February 29th\", \"July\"); use null only when the page has no date at all. "
+        "Set page dates only when universal. For EACH offer copy its applicable purchase or booking window from "
+        "its card, section heading or shared fine print into date_evidence verbatim. Repeat shared dates on each applicable offer. "
+        "Fill campaign_start_date and campaign_end_date as ISO dates or M/D without a year. For an explicit whole-month "
+        "purchase restriction use the month name for a yearless end. Exclude redemption-only dates, seasonal labels, "
+        "other sections and unrelated repeats. Use null for unknowns. "
+        "Copy any applicable branch restriction or exhaustive location list verbatim into location_evidence, otherwise null. "
+        "Keep different locations, purchase windows and minimum quantities separate. Never combine prices across these scopes. "
         "When selected variant captures are provided, omit collection/default product cards; variants are handled separately. "
         "Retain expired campaigns with their explicit date so the planner can retire their exact existing identity. "
         "Use only the rendered visible text supplied here; older scrape text is not evidence.")
@@ -115,7 +124,7 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
             image_error = image_failure["reason"]
             atomic_json(directory / "image_failure.json", image_failure)
     ocr = {"text": "\n".join(str(value) for o in dual["accepted"]
-                               for value in (o.get("offer_raw_text", ""),o.get("date_evidence")) if value),
+                               for value in (o.get("offer_raw_text", ""),o.get("date_evidence"),o.get("location_evidence")) if value),
            "readable": dual["complete"], "dual_read": True}
     atomic_json(directory / "ocr.json", ocr)
     # Text extraction never receives image candidates; image facts bypass a third reinterpretation.
@@ -155,7 +164,7 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
     image_offers = []
     image_pending = bool(image_error or dual["rejected"])
     def in_dom(offer):
-        segments=[offer.get("offer_raw_text")]+([offer["date_evidence"]] if offer.get("date_evidence") else [])+[c.get("evidence") for c in offer.get("conditions",[]) if isinstance(c,dict)]
+        segments=[offer.get("offer_raw_text")]+[offer[k] for k in ("date_evidence", "location_evidence") if offer.get(k)]+[c.get("evidence") for c in offer.get("conditions",[]) if isinstance(c,dict)]
         return all(_visible_key(segment) and _visible_key(segment) in _visible_key(visible_text) for segment in segments)
     for offer in dual["accepted"]:
         if in_dom(offer):
@@ -168,11 +177,11 @@ def extract_evidence(artifact: dict, browser: dict, directory: Path, client, ser
         if names(dom) != names(picture):return False
         price_free = lambda o: _visible_key(re.sub(r"\$\s*\d[\d,]*(?:\.\d+)?|\d+(?:\.\d+)?\s*%", "PRICE", str(o.get("offer_raw_text", ""))))
         d,p=price_free(dom),price_free(picture)
-        if d and p and (d in p or p in d):return True
         if any(a.get("quantity") is not None and b.get("quantity") is not None and a["quantity"] != b["quantity"]
                for a,b in zip(dom.get("items",[]),picture.get("items",[]))):return False
-        for key in ("campaign_start_date","campaign_end_date"):
+        for key in ("campaign_start_date","campaign_end_date","location_evidence","min_quantity"):
             if dom.get(key) and picture.get(key) and dom[key] != picture[key]:return False
+        if d and p and (d in p or p in d):return True
         quals=lambda o: {_visible_key(c.get("evidence")) for c in o.get("conditions",[]) if isinstance(c,dict)}
         return quals(dom).issubset(quals(picture))
     # 合并诊断后，两轮涉及的每条原文都要参与页面文字冲突检查。

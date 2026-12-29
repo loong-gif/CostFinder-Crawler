@@ -21,7 +21,12 @@ class SheetRef:
 
 
 def parse_document(raw_html: str) -> BeautifulSoup:
-    return BeautifulSoup(raw_html or "", "lxml")
+    soup = BeautifulSoup(raw_html or "", "lxml")
+    # lxml 会把后续标签放进未显式闭合的 source，浏览器将它们视为同级节点。
+    for source in soup.select("picture source"):
+        for child in reversed(source.contents):
+            source.insert_after(child)
+    return soup
 
 
 def parse_sheet(css: str) -> list:

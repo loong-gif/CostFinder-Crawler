@@ -117,7 +117,7 @@ def new_customer_tier_merge_patch(existing: Mapping[str, Any], incoming: Mapping
     """Fold paired new/returning prices into one offer (new price on discount, returning on regular)."""
     ex_new = bool(existing.get("is_new_customer_required"))
     in_new = bool(incoming.get("is_new_customer_required"))
-    if ex_new == in_new:
+    if ex_new == in_new or _conditions(existing.get("conditions")) != _conditions(incoming.get("conditions")):
         return None
     patch: dict[str, Any] = {}
     if in_new and not ex_new:
