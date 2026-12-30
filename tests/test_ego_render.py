@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -135,3 +136,32 @@ def test_successful_shard_forwards_ego_browser_output(tmp_path, monkeypatch, cap
     monkeypatch.setattr(ego_render.subprocess, "run", _fake_run(0, stdout="taskSpaceId 2339\nDONE 1\n"))
     ego_render.run_shard(tmp_path / "shard1.json", tmp_path / "out1.json", 90000)
     assert "taskSpaceId 2339" in capsys.readouterr().out
+
+
+# ego-lite 的替身：页面弹出浏览器权限请求后，任务空间归用户控制，页面操作与 task.handOff() 都报同一个错误
+# （run 8075 的原文，handOff 内部的 task.listTabs 报出）
+PROMPTED_EGO = """
+const PROMPT = "A browser permission prompt for location access has appeared.\\n"
+  + "The user now controls this task space. Wait for the user to handle the prompt.\\n"
+  + "Resume only after the user confirms, using takeOverTaskSpace(spaceId).";
+globalThis.taskSpace = async () => ({
+  spaceId: 5367,
+  page: () => ({ cdp: async () => {}, goto: async () => { throw new Error("page.goto: " + PROMPT); } }),
+  finish: async () => { throw new Error("finish must not run after a browser prompt"); },
+  handOff: async () => { throw new Error("task.listTabs: " + PROMPT); },
+});
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 运行渲染脚本")
+def test_a_browser_prompt_that_already_handed_the_space_over_keeps_the_page_results(tmp_path):
+    shard_path, out_path = tmp_path / "shard1.json", tmp_path / "out1.json"
+    shard_path.write_text(json.dumps({"name": "visibility-3-1", "items": _items("https://a.com/x", "https://b.com/y")}))
+    config = {"shard": str(shard_path), "out": str(out_path), "timeout": 1000}
+    script = f"globalThis.RR = {json.dumps(config)};\n{PROMPTED_EGO}\n{RENDER_SCRIPT.read_text()}"
+    result = subprocess.run(["node", "--input-type=module"], input=script, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "HANDED_OFF browser prompt 5367" in result.stdout and "DONE 2" in result.stdout
+    records = json.loads(out_path.read_text())["results"]
+    assert [record["url"] for record in records] == ["https://a.com/x", "https://b.com/y"]
+    assert all("permission prompt for location access" in record["error"] for record in records)

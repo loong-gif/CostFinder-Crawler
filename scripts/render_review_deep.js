@@ -179,7 +179,12 @@ if (!browserPrompt) {
   }
 }
 if (browserPrompt) {
-  await task.handOff();
+  // 提示出现时 ego-lite 已把任务空间交给用户，handOff 自己也会报同一个提示（run 8075）：空间已在用户手里，照常结束
+  try {
+    await task.handOff();
+  } catch (e) {
+    if (!BROWSER_PROMPT.test(String(e && e.message ? e.message : e))) throw e;
+  }
   console.log("HANDED_OFF browser prompt", task.spaceId);
 }
 console.log("DONE", results.length);
