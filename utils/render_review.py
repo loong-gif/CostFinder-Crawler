@@ -12,7 +12,7 @@ import requests
 import snowballstemmer
 
 from utils.egress_proxy import clinic_proxies
-from utils.paddle_ocr_markdown import ocr_lines, raster_png
+from utils.paddle_ocr_markdown import cached_ocr_lines, raster_png
 
 AMOUNT_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d{1,2})?")
 PERCENT_RE = re.compile(r"\d{1,3}(?:\.\d+)?\s?%")
@@ -269,7 +269,7 @@ def ocr_image(url: str, image_dir: Path) -> Dict[str, str]:
                                                    or content_type in RASTER_CONTENT_TYPES):
             return {"url": url, "unavailable": f"not_raster_image:{content_type}"}
         target.write_bytes(raster_png(response.content))
-    return {"url": url, "text": "\n".join(ocr_lines(target.read_bytes()))}
+    return {"url": url, "text": "\n".join(cached_ocr_lines(target.read_bytes(), image_dir))}
 
 
 def build_deep_items(decisions: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:

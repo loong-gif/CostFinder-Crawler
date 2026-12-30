@@ -148,7 +148,8 @@ SQL 正文）连同部署版本与错误原文记入批次状态的 `blocked`。
 - 次数达到 2 即暂停：跳过该批次并打印 `discovery_batches_paused`（本轮失败的批次打印 `discovery_batches_failed`），
   写入失败分派请求（键 `batch_paused <原因> <位置> <部署版本>`，相同键只有一条）。部署新版本后自动恢复。
 - 外部故障（网络异常、请求服务失败、`monitor_review_policy.TRANSIENT` 中的原因）暂停满 1 小时放行一次试探：
-  成功即清除 `failure`，失败再暂停 1 小时。
+  成功即清除 `failure`，失败再暂停 1 小时。模型接口的 `Retry-After` 超过 60 秒（`llm_http_clients.RETRY_AFTER_LIMIT_S`，
+  例如 CPA 额度冷却）时立即失败并记为限流，属于外部故障；不超过时按它等待后重试。
 - 有未暂停的登记阶段批次，或暂停中的城市登记批次时，不建立新城市批次；暂停的主题批次与坐标区域批次不阻止新城市。
 
 ## 用自部署 Firecrawl Map 发现新促销页 / 会员页

@@ -50,6 +50,16 @@ def test_manifest_marks_visible_lines_and_unrendered_pages():
                                                   "claimResults": []}
 
 
+def test_images_are_not_read_when_every_claim_is_in_the_visible_text():
+    # 图片识别只为页面文字里找不到的声明提供证据；判断图片种类与识别都没有执行：本测试不提供模型密钥与识别服务
+    render = {"results": [{"url": "https://b.com/specials", "checked_at": "t",
+                           "result": {"texts": [*PAGE_CHROME, "Lip filler $650"],
+                                      "images": [{"url": "http://127.0.0.1:9/uploads/promo.png"}]}}]}
+    page = build_manifest(build_shard(PLAN, "run"), render)["https://b.com/specials"]
+    assert page["complete"] is True and page["imageOcr"] == []
+    assert [c["status"] for c in page["claimResults"]] == ["visible_match"]
+
+
 def test_render_answered_with_404_marks_the_page_gone():
     render = {"results": [{"url": "https://a.com/specials", "checked_at": "t", "http_status": 404,
                            "result": {"texts": ["404 Not Found"]}}]}

@@ -11,8 +11,8 @@ import pytest
 import requests
 from PIL import Image
 
-from utils import paddle_ocr_markdown
-from utils.paddle_ocr_markdown import ocr_lines
+from utils import paddle_ocr_markdown, visibility_manifest
+from utils.paddle_ocr_markdown import build_markdown_ocr, ocr_lines
 from utils.render_review import ocr_image
 
 
@@ -95,6 +95,61 @@ def test_images_visitors_cannot_load_or_that_are_not_raster_are_not_read_and_oth
     finally:
         ocr.close()
         images.close()
+
+
+def test_an_image_already_read_is_not_sent_to_the_ocr_service_again(monkeypatch, tmp_path):
+    # 批次 20261215T083414743590Z：123 张图片逐张识别，超时后重试从第一张重新识别，两次都到 40 分钟上限
+    ocr = _Server({"/ocr": [OK_LINES]})
+    images = _Server({"/promo.png": [(200, "image/png", _image("PNG"))], "/copy.png": [(200, "image/png", _image("PNG"))]})
+    monkeypatch.setattr(paddle_ocr_markdown, "OCR_SERVICE_URL", ocr.url)
+    try:
+        for name in ("promo.png", "promo.png", "copy.png"):
+            assert ocr_image(f"{images.url}/{name}", tmp_path)["text"] == "Botox $10/unit"
+        # 抓取阶段读过的图片，可见性核验同样直接使用
+        markdown, meta = build_markdown_ocr([f"{images.url}/promo.png"], tmp_path)
+        assert "Botox $10/unit" in markdown and meta[0]["n_lines"] == 1
+        assert len(ocr.received) == 1
+    finally:
+        ocr.close()
+        images.close()
+
+
+def test_a_claim_missing_from_the_page_text_is_found_in_the_image(monkeypatch, tmp_path):
+    ocr = _Server({"/ocr": [(200, "application/json", json.dumps({"lines": ["Lip filler special $650"]}).encode())]})
+    images = _Server({"/promo.png": [(200, "image/png", _image("PNG"))]})
+    monkeypatch.setattr(paddle_ocr_markdown, "OCR_SERVICE_URL", ocr.url)
+    monkeypatch.setattr(visibility_manifest, "OCR_CACHE_DIR", tmp_path)
+    # 图片种类由决策模型判断，这里直接给出「要识别」
+    monkeypatch.setattr(visibility_manifest, "filter_promo_image_urls", list)
+    chrome = ["Our injectors have served the community for over ten years with natural looking results. " * 5]
+    pages = {"https://a.example/specials": ["Botox $10/unit this month"], "https://b.example/specials": ["Specials"]}
+    plan = {"entries": [{"kind": "promotion", "action": "insert", "source_url": url, "content": [line]} for url, line in
+                        zip(pages, ("Botox $10/unit this month", "Lip filler special $650"))]}
+    render = {"results": [{"url": url, "checked_at": "t",
+                           "result": {"texts": chrome + texts, "images": [{"url": f"{images.url}/promo.png"}]}}
+                          for url, texts in pages.items()]}
+    try:
+        text_page, image_page = visibility_manifest.build_manifest(visibility_manifest.build_shard(plan, "run"),
+                                                                   render).values()
+    finally:
+        ocr.close()
+        images.close()
+    assert text_page["claimResults"][0]["status"] == "visible_match" and text_page["imageOcr"] == []
+    assert image_page["claimResults"][0]["status"] == "image_only" and image_page["complete"] is True
+    assert len(ocr.received) == 1
+
+
+def test_a_failed_read_is_not_kept(monkeypatch, tmp_path):
+    ocr = _Server({"/ocr": [(400, "text/plain", b"bad")]})
+    monkeypatch.setattr(paddle_ocr_markdown, "OCR_SERVICE_URL", ocr.url)
+    monkeypatch.setattr(paddle_ocr_markdown.time, "sleep", lambda seconds: None)
+    try:
+        with pytest.raises(requests.HTTPError):
+            paddle_ocr_markdown.cached_ocr_lines(_image("PNG"), tmp_path)
+        ocr.routes["/ocr"] = [OK_LINES]
+        assert paddle_ocr_markdown.cached_ocr_lines(_image("PNG"), tmp_path) == ["Botox $10/unit"]
+    finally:
+        ocr.close()
 
 
 def test_photos_larger_than_the_ocr_detection_size_are_scaled_down_before_upload():

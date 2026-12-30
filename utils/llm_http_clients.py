@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.exceptions import MaxRetryError, ResponseError
 from urllib3.util.retry import Retry
 
 from utils.llm_quota_fallback import LLMQuotaExceeded
@@ -15,6 +16,9 @@ from utils.monitor_upstream_results import observe_call
 
 # 生成请求的超时（秒）：正常的页面抽取在 6 秒内返回，超过 90 秒按失败处理
 LLM_TIMEOUT_S = 90
+# 按 Retry-After 等待的上限（秒）。CPA 的 gpt-6-luna 额度冷却剩余 1 小时 39 分时按它等待，三个发现批次同时停住 34 分钟，
+# 到 40 分钟上限后记为代码故障 batch_timeout；立即失败则记为限流，批次按外部故障每小时试探
+RETRY_AFTER_LIMIT_S = 60
 # GATE-REASON: Gemini 输出上限。gemini-2.5-flash-lite 对部分页面会重复输出直到默认上限（约 124 秒），先撞上 90 秒读取时限，
 # 报成 ConnectionError；temperature=0 时每次重跑结果相同，定时发现整批每 15 分钟失败一次。正常回答最长约 3300 token，
 # 上限取它的 5 倍，重复输出约 30 秒内以 LLMAnswerIncomplete 结束。
@@ -59,11 +63,21 @@ def parse_json_payload(value: Any, default: Any) -> Any:
         return default
 
 
+class _BoundedRetry(Retry):
+    """服务端要求等待超过 RETRY_AFTER_LIMIT_S 时不再重试，把这次响应交给调用方按限流处理。"""
+
+    def increment(self, method=None, url=None, response=None, error=None, _pool=None, _stacktrace=None):
+        wait = self.get_retry_after(response) if response is not None else None
+        if wait is not None and wait > RETRY_AFTER_LIMIT_S:
+            raise MaxRetryError(_pool, url, ResponseError(f"retry_after_too_long: {wait:.0f}s"))
+        return super().increment(method, url, response, error, _pool, _stacktrace)
+
+
 def _retrying_session() -> requests.Session:
     """连接失败、429 与 5xx 属于瞬时故障，由 urllib3 按指数退避重试；重试用尽后照常抛出。
     读超时不重试：生成慢的请求重发一次同样慢，重试只会把等待时间翻几倍（曾经 4 × 90 秒后照样失败）。"""
     session = requests.Session()
-    retry = Retry(total=5, connect=5, read=0, status=5, backoff_factor=2, allowed_methods=None,
+    retry = _BoundedRetry(total=5, connect=5, read=0, status=5, backoff_factor=2, allowed_methods=None,
                   status_forcelist=(429, 500, 502, 503, 504), respect_retry_after_header=True,
                   raise_on_status=False)
     for prefix in ("https://", "http://"):

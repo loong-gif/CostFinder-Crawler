@@ -7,7 +7,7 @@ from typing import Any, Callable, Mapping
 
 from utils.ego_render import ShardRunner, render_failure, render_pages, run_shard
 from utils.firecrawl_client import GONE_STATUSES
-from utils.paddle_ocr_markdown import filter_promo_image_urls
+from utils.paddle_ocr_markdown import OCR_CACHE_DIR, filter_promo_image_urls
 from utils.pipeline_db import write_text
 from utils.render_review import claim_anchors, claim_matches, claim_matches_sources, corpus_text, item_id, ocr_image
 from utils.rendered_visibility_gate import IMAGE_OCR_PROOF, image_claim_verified
@@ -118,21 +118,22 @@ def build_manifest(shard: Mapping[str, Any], render_out: Mapping[str, Any]) -> d
             manifest[item["url"]] = {"status": "page_not_accessible", "reason": failure, "claimResults": []}
             continue
         texts = record["result"]["texts"]
-        image_dir = Path(__file__).resolve().parents[1] / "state" / "visibility_ocr_images"
-        image_dir.mkdir(parents=True, exist_ok=True)
-        images = _promo_images(record)
-        image_evidence = [ocr_image(url, image_dir) for url in images]
         # 卡片链接到的条款页（渲染成功的）与源页面同为该卡片内容的可见来源
         linked = {url: t for url in item.get("linked_pages") or [] if (t := rendered_texts(url))}
-        claim_results = []
+        text_results = []
         for claim in item["claims"]:
-            with_terms = False
             if claim_matches(claim, texts):
-                status = "visible_match"
+                text_results.append((claim, "visible_match", False))
             elif linked and claim_matches_sources(claim, [texts, *linked.values()]):
-                status, with_terms = "visible_match", True
+                text_results.append((claim, "visible_match", True))
             else:
-                status = "not_visible"
+                text_results.append((claim, "not_visible", False))
+        # 图片只为页面文字里找不到的声明提供证据：声明全部可见的页面不识别图片
+        images = _promo_images(record) if any(status == "not_visible" for _, status, _ in text_results) else []
+        OCR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        image_evidence = [ocr_image(url, OCR_CACHE_DIR) for url in images]
+        claim_results = []
+        for claim, status, with_terms in text_results:
             visible_evidence = None
             matching_images = [image for image in image_evidence
                                if image.get("text") and claim_matches(claim, [image["text"]])]

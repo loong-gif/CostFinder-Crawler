@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -9,6 +11,7 @@ import requests
 from markdown_it import MarkdownIt
 from PIL import Image, UnidentifiedImageError
 
+from utils.monitor_price_store import atomic_bytes
 from utils.ocr_rows import MAX_IMAGE_BYTES
 from utils.price_decisions import OFFER_IMAGE_KINDS, OTHER_IMAGE, image_kinds
 from utils.service_endpoints import OCR_URL
@@ -17,6 +20,8 @@ _LAST_DOWNLOAD_SPEED = 0.0
 # PaddleOCR 文字检测本身把图片缩到最长边 4000 像素（paddlex text_detection 的 max_side_limit）：
 # 送去识别前按同一上限缩小，7952×5304 的照片转成 PNG 后 51.5MB，超过 OCR 服务 30MB 的上限被拒（413）
 OCR_MAX_SIDE = 4000
+# 抓取与可见性核验共用的图片与识别结果，state-retention 保留 30 天
+OCR_CACHE_DIR = Path(__file__).resolve().parents[1] / "state" / "visibility_ocr_images"
 
 
 def _image_name(url: str) -> str:
@@ -118,6 +123,18 @@ def ocr_lines(image_bytes: bytes, *, attempts: int = OCR_ATTEMPTS, backoff: floa
     return _ocr_request(image_bytes)
 
 
+def cached_ocr_lines(png: bytes, cache_dir: Path) -> list[str]:
+    """同一张图片只识别一次：识别结果存为 cache_dir/<PNG 内容 sha256>.json，识别失败不留文件。"""
+    # GATE-REASON: OCR 服务逐张识别，一张约 15 秒；批次 20261215T083414743590Z 有 123 张图片，超时重试时从第一张重新识别，
+    # 连续到 40 分钟上限而暂停（请求 20325）。按图片地址存放时，图片更换后会得到旧文字，所以按内容取键
+    path = cache_dir / f"{hashlib.sha256(png).hexdigest()}.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    lines = ocr_lines(png)
+    atomic_bytes(path, json.dumps(lines, ensure_ascii=False).encode())
+    return lines
+
+
 def raster_png(data: bytes, max_side: int = OCR_MAX_SIDE) -> bytes:
     """OCR 服务只解码常见位图格式：图片（GIF、AVIF 等）统一转成 PNG 再识别，最长边超过 max_side 时等比缩小；
     不是位图时抛出 UnidentifiedImageError。"""
@@ -136,7 +153,7 @@ def _ocr_request(image_bytes: bytes) -> list[str]:
     return response.json()["lines"]
 
 
-def build_markdown_ocr(image_urls: Sequence[str]) -> tuple[str, list[dict]]:
+def build_markdown_ocr(image_urls: Sequence[str], cache_dir: Path = OCR_CACHE_DIR) -> tuple[str, list[dict]]:
     session = requests.Session()
     session.trust_env = False
     sections: list[str] = []
@@ -154,7 +171,7 @@ def build_markdown_ocr(image_urls: Sequence[str]) -> tuple[str, list[dict]]:
             # 链接返回的不是位图（SVG、网页等）：与下载失败一样记下原因，不提供 OCR 文字
             meta.append({"url": url, "file": name, "bytes": len(data), "error": "not_raster_image"})
             continue
-        lines = ocr_lines(png)
+        lines = cached_ocr_lines(png, cache_dir)
         meta.append({"url": url, "file": name, "bytes": len(data), "n_lines": len(lines), "engine": "paddleocr"})
         if not lines:
             continue

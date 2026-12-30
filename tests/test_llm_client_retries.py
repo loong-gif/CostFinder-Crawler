@@ -6,7 +6,7 @@ from threading import Thread
 import pytest
 import requests
 
-from utils.llm_http_clients import GeminiNativeClient
+from utils.llm_http_clients import GeminiNativeClient, OpenAICompatibleClient
 
 ANSWER = {"candidates": [{"content": {"parts": [{"text": json.dumps({"offers": []})}]}}]}
 
@@ -26,6 +26,8 @@ def gemini():
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            if status == 429:
+                self.send_header("Retry-After", state["retry_after"])
             self.end_headers()
             self.wfile.write(body)
 
@@ -80,6 +82,36 @@ def test_a_busy_service_is_still_retried(gemini):
     state["responses"] = [(0, 503), (0, 200)]
     assert client.create_json_response([{"role": "user", "content": "page"}]) == {"offers": []}
     assert state["hits"] == 2
+
+
+def test_a_long_quota_cooldown_fails_at_once_as_an_external_failure(gemini):
+    # CPA 的 gpt-6-luna 额度冷却剩余 1 小时 39 分时返回 429 与对应的 Retry-After：等待会用完批次的 40 分钟
+    from utils.monitor_review_policy import TRANSIENT, failure_item
+    client, state = gemini
+    state["responses"], state["retry_after"] = [(0, 429), (0, 200)], "5957"
+    cpa = OpenAICompatibleClient(api_url=f"{client.base_url}/v1/chat/completions", api_key="k", model="gpt-6-luna")
+    failures = []
+
+    def call():
+        try:
+            cpa.create_json_response([{"role": "user", "content": "page"}])
+        except RuntimeError as exc:
+            failures.append(failure_item(exc))
+
+    thread = Thread(target=call, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive() and state["hits"] == 1
+    # 发现批次据此记为外部故障，每小时试探一次，不必等部署新版本
+    assert failures[0]["reason"] == "extraction_rate_limited" and failures[0]["reason"] in TRANSIENT
+
+
+def test_a_short_rate_limit_is_waited_out(gemini):
+    client, state = gemini
+    state["responses"], state["retry_after"] = [(0, 429), (0, 200)], "1"
+    started = time.monotonic()
+    assert client.create_json_response([{"role": "user", "content": "page"}]) == {"offers": []}
+    assert state["hits"] == 2 and time.monotonic() - started >= 1
 
 
 @pytest.mark.parametrize("answer", [

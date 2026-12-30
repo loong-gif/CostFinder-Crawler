@@ -104,7 +104,7 @@ Existing browser QA reports that lack computed-style, ancestor and layout-rect d
 
 When a claim is not in the visible text, the command proceeds automatically:
 
-1. Visible promotion images of the rendered page are downloaded and read by `utils.paddle_ocr_markdown.ocr_lines`. The command calls the OCR service directly at the address in `utils/service_endpoints.py`.
+1. Visible promotion images of the rendered page are downloaded and read by `utils.paddle_ocr_markdown.ocr_lines`. The command calls the OCR service directly at the address in `utils/service_endpoints.py`. Pages whose claims are all in the visible text do not have their images read. Each image is read once: the lines are kept by image content in `state/visibility_ocr_images/` (30 days) and shared with the crawl stage, so a retried batch continues with the images not read yet.
 2. An image visitors cannot load (HTTP error status) or that is not a raster image gives no text. A failing OCR service is retried; when it keeps failing the command stops, so an OCR failure never becomes `not_visible`.
 3. A claim matched in the OCR text becomes `image_only`; otherwise it is `not_visible` and is excluded from the write by `utils.rendered_visibility_gate.filter_visible_source_content`. When the page content changes, the next monitor run verifies it again.
 
