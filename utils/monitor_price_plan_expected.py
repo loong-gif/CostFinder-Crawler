@@ -29,8 +29,7 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
                             promotions: list[dict], services: list[dict], business_id: int,
                             plan: dict, warning, expired_campaigns: list,
                             rejected_keys: set[str],
-                            index_keys: dict[int, set[str]] | None = None,
-                            business: dict | None = None) -> tuple[list, int, set[str]]:
+                            index_keys: dict[int, set[str]] | None = None) -> tuple[list, int, set[str]]:
     """返回 (当前 offer, 不构成促销的条数, 已过期 offer 的原文)。rejected_keys 是数据库拒过的 offer 原文键；
     index_keys 为已采用改正的 offer 下标各自仍要排除的键（去掉了它改正的那条记录）。"""
     expected: list[tuple[dict, list[dict], dict, dict, int]] = []
@@ -52,6 +51,7 @@ def collect_expected_offers(raw_offers: list, evidence: dict, markdown: str, obs
             if location := raw.get("location_evidence"):
                 if not location.strip() or " ".join(location.split()) not in " ".join(markdown.split()):
                     raise _Review("unsupported_location_evidence")
+                business = evidence.get("branch")
                 if not business or business.get("business_id") != business_id:
                     raise _Review("offer_location_uncertain")
                 _check_location(location, business)

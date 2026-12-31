@@ -138,7 +138,7 @@ def main(argv: Optional[List[str]] = None, loader: Callable[[str], object] = imp
         return 0
     command, rest = args[0], args[1:]
     if command not in COMMANDS:
-        sys.stderr.write(f"unknown command: {command}\n\n{_usage()}")
+        sys.stderr.write(f"{_usage()}\nunknown command: {command}\n")
         return 2
     module = loader(COMMANDS[command][0])
     previous = sys.argv

@@ -32,8 +32,7 @@ from utils.offer_stage_sql import _activatable
 from utils.monitor_price_plan_variant import _check_variant_reconciliation, variant_failures
 
 
-def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = (),
-               *, business: dict | None = None) -> dict:
+def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rejected: Sequence[dict] = ()) -> dict:
     """来源身份不明或触及受保护记录时阻止写入。证据不完整时禁止下架。
     rejected 是数据库拒过的写入 {scope, offer_key, offer_id}：命中的 offer 与促销内容不再提交。
     """
@@ -162,7 +161,7 @@ def build_plan(source: dict, graph: dict, evidence: dict, protections: dict, rej
         index_keys, passed_ids = correction_exemptions(raw_offers, rejected_offers, business_id)
         expected, non_promo, expired_quotes = collect_expected_offers(
             raw_offers, evidence, markdown, observed_date, promotions, services, business_id,
-            plan, warning, expired_campaigns, rejected_keys, index_keys, business)
+            plan, warning, expired_campaigns, rejected_keys, index_keys)
         # A page whose only extracted lines are regular prices or expired campaigns carries no promotion: an empty page.
         if raw_offers and not expected and non_promo == len(raw_offers):
             if nothing_live:

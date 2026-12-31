@@ -137,8 +137,8 @@ def prepare_event(path: Path, snapshot: dict, protections: dict, root: Path, cac
             # 整个文件范围的拒绝只在生成 SQL 时按正文阻止。
             rejected = [entry for entry in recorded_plan_exclusions(root, event["url"]) if entry["scope"] != "file"]
             businesses = {row["business_id"]: row for row in snapshot["businesses"]}
-            branch_plans = [timed("plan", build_plan, source, graph, copy.deepcopy(evidence), protections,
-                                  business=businesses.get(source["business_id"]),
+            branch_plans = [timed("plan", build_plan, source, graph,
+                                  {**copy.deepcopy(evidence), "branch": businesses.get(source["business_id"])}, protections,
                                   rejected=[entry for entry in rejected
                                             if entry["business_id"] == source["business_id"]])
                             for source, graph in zip(sources, graphs)]
