@@ -71,7 +71,7 @@ def render_failure(record: Optional[Mapping[str, Any]]) -> Optional[str]:
     if record.get("error"):
         return str(record["error"])
     texts = record["result"]["texts"]
-    if sum(len(t) for t in texts) < MIN_RENDERED_CHARS or is_block_page("\n".join(texts)):
+    if sum(len(t) for t in set(texts)) < MIN_RENDERED_CHARS or is_block_page("\n".join(texts)):
         return "blank_or_blocked_render"
     return None
 

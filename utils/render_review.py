@@ -80,7 +80,9 @@ WORD_FORMS = {"jan": "january", "feb": "february", "mar": "march", "apr": "april
               "aug": "august", "sep": "september", "sept": "september", "oct": "october", "nov": "november",
               "dec": "december", "annually": "year", "annual": "year", "yearly": "year", "monthly": "month",
               "weekly": "week", "daily": "day"}
-CLAUSE_SPLIT = re.compile(r"(?<!\d)[.;](?!\d)\s*")
+# 数字之间的点是小数点，不拆。以金额结尾的句子（「You save $600.」）与感叹句、问句只在后面换行时拆开：
+# 换行后的条款常写在页面另一处，与卡片相隔很远
+CLAUSE_SPLIT = re.compile(r"(?<!\d)[.;](?!\d)\s*|[.;!?](?=[ \t]*\n)\s*")
 STEMMER = snowballstemmer.stemmer("english")
 STOPWORDS = frozenset(
     "the and for with your you our are any all per each from this that will can not but has have into onto "
@@ -149,7 +151,7 @@ def _page_tokens(texts: Iterable[str]) -> List[str]:
 
 
 def claim_matches(claim: Mapping[str, Any], texts: Iterable[str]) -> bool:
-    """声明能在页面可见文本中追溯（允许改写）。声明按句号、分号拆成分句，每个分句各自追溯：
+    """声明能在页面可见文本中追溯（允许改写）。声明按句子与分号拆成分句（CLAUSE_SPLIT），每个分句各自追溯：
     同一段相邻文本窗口内包含该分句的全部金额、百分比与数量，且包含至少六成关键词。
     窗口不少于 80 个词（同一张方案卡片的价格与说明常相隔数十个词），或分句关键词数的三倍。"""
     page = _page_tokens(texts)

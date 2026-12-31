@@ -1,5 +1,6 @@
-// Deep render review for ego-browser: expands collapsed panels and tabs, then collects the visible text and
-// the visible images of each page. Paths are injected as the first line by utils/ego_render.py:
+// Deep render review for ego-browser: expands collapsed panels and tabs, then collects the visible text
+// (page order, repeats kept) and the visible images of each page. Paths are injected as the first line by
+// utils/ego_render.py:
 //   globalThis.RR = {"shard": "...", "out": "...", "timeout": 90000};
 const fs = await import("node:fs/promises");
 const RR = globalThis.RR;
@@ -70,7 +71,24 @@ for (const item of shard.items) {
         }
         return out;
       };
-      window.__rrCollectText = collectText;
+      // 每次滚动或点击之后只追加与上一次不同的那一段，连同前后各 15 段文字。段内按页面顺序保留重复文字：
+      // 同一个价格常在几张卡片上各出现一次，只留第一次时其余卡片的价格不再与名称相邻，会被判为不可见
+      const changedTexts = (last, now, seen) => {
+        let start = 0, end = 0;
+        while (start < now.length && start < last.length && now[start] === last[start]) start++;
+        while (end < Math.min(now.length, last.length) - start && now[now.length - 1 - end] === last[last.length - 1 - end]) end++;
+        const isNew = now.slice(start, now.length - end).some((t) => !seen.has(t));
+        now.forEach((t) => seen.add(t));
+        return isNew ? now.slice(Math.max(0, start - 15), now.length - end + 15) : [];
+      };
+      const seenTexts = new Set();
+      let lastTexts = [];
+      window.__rrNewTexts = () => {
+        const now = collectText();
+        const added = changedTexts(lastTexts, now, seenTexts);
+        lastTexts = now;
+        return added;
+      };
       const collectImages = () => {
         const seen = new Set();
         const out = [];
@@ -94,14 +112,15 @@ for (const item of shard.items) {
         }
         return out;
       };
-      const texts = new Set(collectText());
+      const texts = window.__rrNewTexts();
+      const addTexts = () => { texts.push(...window.__rrNewTexts()); };
       const images = new Map();
       const addImages = () => collectImages().forEach((i) => images.set(i.url, i));
       // lazy-loaded content
       for (let y = 0; y < document.body.scrollHeight; y += 700) { window.scrollTo(0, y); await sleep(120); }
       window.scrollTo(0, 0);
       await sleep(500);
-      collectText().forEach((t) => texts.add(t));
+      addTexts();
       addImages();
       // expand collapsed controls, one at a time, collecting what each click reveals
       document.querySelectorAll("details:not([open])").forEach((d) => { if (!d.closest("nav, header")) d.open = true; });
@@ -126,12 +145,12 @@ for (const item of shard.items) {
       for (const el of controls) {
         try { el.scrollIntoView({ block: "center" }); el.click(); clicked++; } catch (_) { continue; }
         await sleep(250);
-        collectText().forEach((t) => texts.add(t));
+        addTexts();
       }
       await sleep(600);
-      collectText().forEach((t) => texts.add(t));
+      addTexts();
       addImages();
-      return { controls: controls.length, clicked, texts: [...texts], images: [...images.values()].slice(0, 40) };
+      return { controls: controls.length, clicked, texts, images: [...images.values()].slice(0, 40) };
     });
     // 页头的下拉菜单与通知卡片：悬停菜单项、点开通知开关后可见的文字同样计入（全站横幅优惠常只放在这里）
     const reveal = await page.evaluate(() => {
@@ -149,7 +168,6 @@ for (const item of shard.items) {
       }
       return targets.slice(0, 12).map((t, i) => { t.el.setAttribute("data-rr-reveal", String(i)); return { i, click: t.click }; });
     });
-    const revealed = new Set();
     for (const target of reveal) {
       const selector = `[data-rr-reveal="${target.i}"]`;
       try {
@@ -157,11 +175,10 @@ for (const item of shard.items) {
         else await page.hover(selector, { timeout: 3000 });
       } catch (_) { continue; }
       await page.waitForTimeout(800);
-      (await page.evaluate(() => window.__rrCollectText())).forEach((t) => revealed.add(t));
+      rec.result.texts.push(...await page.evaluate(() => window.__rrNewTexts()));
       if (target.click) { try { await page.click(selector, { timeout: 3000 }); } catch (_) {} }
     }
     rec.result.revealed_controls = reveal.length;
-    rec.result.texts = [...new Set([...rec.result.texts, ...revealed])];
   } catch (e) {
     rec.error = String(e && e.message ? e.message : e).slice(0, 300);
     if (BROWSER_PROMPT.test(rec.error)) browserPrompt = true;

@@ -200,10 +200,14 @@ python scripts/promo_pipeline.py discover-pages --city "Newport Beach" --limit 1
 - 路径含 `terms` 的条款页（例如 `offer-terms`）不作为促销来源（`utils/promo_page_discovery.py`）。
 - 抓取结果里没有可用标题时，由 ego-lite 渲染页面取 `<title>` → og:title → 第一个 `<h1>`（`utils/page_title.py`、`utils.ego_browser.fetch_page_title`）。
 - 可见性核验（`scripts/render_review_deep.js`）只按 PC 屏幕宽度 1440 渲染，与监控相同。
+  可见文字按页面顺序收集并保留重复：同一个价格常在几张卡片上各出现一次，声明要求价格与名称相邻
+  （`utils/render_review.claim_matches`），去重会把看得见的优惠判为 `not_visible`。
 - 会员方案的来源清单写明只在某个地点提供（「Offered in Denver only」），且该地点不是本商家所在城市时，不写给本商家
   （理由 `membership_offered_only_elsewhere`，`utils/page_extraction_memberships.py`）。
 - 单价 offer 在服务关联确定之前以未激活状态写入（触发器 `prevent_incomplete_offer_activation` 不允许激活），
-  `link-services` 关联服务后由 `extract-offers` 重新激活。
+  `link-services` 关联服务后由 `extract-offers` 重新激活。选取条件是最近一次改动就是关联服务：触发器
+  `fn_recompute_offer_fingerprint_from_items` 在关联的同一事务里刷新 offer 的 `updated_at`，两个时间相等
+  （`utils/offer_stage.py`）。
 - batch-gate 检查 C 把类别内折扣（「all IV services」「all laser services」）关联到名称含该类别词的服务视为正确（`utils/batch_gate_checks.py`）。
 
 相关代码见[促销和会员抽取模块](promotion_extraction_modules.md)。
