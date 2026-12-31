@@ -120,3 +120,4 @@ target/coverage/
 
 # 服务器部署中间文件
 /state/dockge_deploy/
+.dispatch_work/
