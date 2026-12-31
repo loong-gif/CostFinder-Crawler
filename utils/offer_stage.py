@@ -19,12 +19,15 @@ from utils.pipeline_db import SERVICE_NAME_ENUM_SNAPSHOT
 
 
 def _linked_after_write(fk: str) -> str:
-    """有未激活 offer 的来源：该 offer 有 item、全部 item 已关联服务、且关联晚于 offer 最近一次写入
-    （单价 offer 在服务关联确定前以未激活写入，link-services 之后需要再抽取一次才能激活）。"""
-    return (f"select m.{fk} from public.promo_offer_master m where not m.is_active and m.{fk} is not null "
+    """有未激活单价 offer 的来源：该 offer 有 item、全部 item 已关联服务、且最近一次改动就是关联服务
+    （单价 offer 在服务关联确定前以未激活写入，link-services 之后需要再抽取一次才能激活）。
+    关联服务时触发器 fn_recompute_offer_fingerprint_from_items 在同一事务里把 offer 的 updated_at 也设为 now()，
+    两个时间相等；之后停用的 offer 的 updated_at 晚于 item，不选取。"""
+    return (f"select m.{fk} from public.promo_offer_master m where not m.is_active and m.price_model = 'per_unit' "
+            f"and m.{fk} is not null "
             f"and exists (select 1 from public.promo_offer_items i where i.offer_id = m.id) "
             f"and not exists (select 1 from public.promo_offer_items i where i.offer_id = m.id and i.service_id is null) "
-            f"and m.updated_at < (select max(i.updated_at) from public.promo_offer_items i where i.offer_id = m.id)")
+            f"and m.updated_at <= (select max(i.updated_at) from public.promo_offer_items i where i.offer_id = m.id)")
 
 
 def snapshot_tables(requeued: Mapping[str, list[int]] | None = None,

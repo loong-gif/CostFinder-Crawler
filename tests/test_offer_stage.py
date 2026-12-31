@@ -178,7 +178,7 @@ def test_snapshot_selects_sources_whose_inactive_offers_were_linked_after_writin
     assert promotions.startswith("is_active and (is_offer_extracted is not true or promotion_id in (")
     # 第二轮：未激活的 offer 写入后 item 才全部关联到服务（link-services 更新了 item 的 updated_at）
     assert "not m.is_active" in promotions and "i.service_id is null" in promotions
-    assert "m.updated_at < (select max(i.updated_at)" in promotions
+    assert "m.price_model = 'per_unit'" in promotions
     assert "membership_plan_id" in snapshot_tables()["memberships"][2]
 
 
