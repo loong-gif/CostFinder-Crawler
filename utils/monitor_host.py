@@ -38,11 +38,12 @@ def remote_python(code: str, *, stdin: bytes = b"", timeout: int = 60, host: str
     return result.stdout.decode()
 
 
-def remote_venv_python(code: str, *, timeout: int = 60, base: str = BASE, host: str = HOST) -> str:
-    """在部署目录用部署的 venv 执行 Python，可以导入项目模块。"""
+def remote_venv_python(code: str, *, stdin: bytes = b"", timeout: int = 60, base: str = BASE, host: str = HOST) -> str:
+    """在部署目录用部署的 venv 执行 Python，可以导入项目模块。代码在命令行上传递，Windows 限制整条命令约 8000 个字符：
+    随文件数量变长的参数由 stdin 传入。"""
     wrapper = ("import subprocess,sys\n"
                f"sys.exit(subprocess.run([{base + '/.venv/bin/python'!r},'-c',{code!r}],cwd={base!r}).returncode)\n")
-    return remote_python(wrapper, timeout=timeout, host=host)
+    return remote_python(wrapper, stdin=stdin, timeout=timeout, host=host)
 
 
 def remote_powershell(script: str, *, timeout: int = 120, host: str = HOST) -> str:

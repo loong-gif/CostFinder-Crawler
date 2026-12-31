@@ -6,8 +6,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
-import os
-import shutil
 import subprocess
 import uuid
 from datetime import datetime, timezone
@@ -15,6 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from utils.claude_session import session_reply, start_claude
 from utils.launchd_agents import install_plist, load_agent
 from utils.monitor_host import BASE, HOST, remote_venv_python
 from utils.pipeline_run import PROJECT_ROOT
@@ -27,10 +26,6 @@ LAUNCHD_LABEL = "com.costfinder.failure-dispatch"
 WORK_DIR = PROJECT_ROOT / "output" / "failure_dispatch"
 PYTHON = PROJECT_ROOT / ".venv" / "bin" / "python3"
 SHOW_RUN = f"{PYTHON} {PROJECT_ROOT / 'scripts' / 'promo_pipeline.py'} failure-dispatch --show-run"
-# 一次 Claude 会话的上限；超过即结束会话并发通知，失败已有分派记录，不再自动重开
-SESSION_TIMEOUT_SECONDS = 2 * 60 * 60
-# 外层 Claude Code 会话的环境变量会让 claude -p 认为自己嵌套在别的会话里
-PARENT_SESSION_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT")
 
 _REMOTE = '''
 import json
@@ -95,27 +90,6 @@ def create_workspace(label: str) -> tuple[Path, str]:
         subprocess.run(["jj", "workspace", "add", "--name", name, "-r", "main", str(path)],
                        cwd=PROJECT_ROOT, check=True, capture_output=True)
     return path, f"failure/{label}"
-
-
-def start_claude(text: str, workspace: Path, session_id: str) -> subprocess.Popen:
-    env = {key: value for key, value in os.environ.items() if key not in PARENT_SESSION_ENV}
-    return subprocess.Popen([shutil.which("claude"), "-p", text, "--session-id", session_id,
-                             "--permission-mode", "bypassPermissions", "--output-format", "json"],
-                            cwd=workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-
-
-def session_reply(session: subprocess.Popen) -> str:
-    """等会话结束，返回交给用户的文字：最后一条回复、会话报错或超时说明。"""
-    try:
-        stdout, stderr = session.communicate(timeout=SESSION_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        session.kill()
-        session.communicate()
-        return f"会话超过 {SESSION_TIMEOUT_SECONDS // 60} 分钟被结束，处理没有完成。"
-    if session.returncode:
-        return f"会话异常退出，退出码 {session.returncode}：{(stderr or stdout)[-1500:]}"
-    result = json.loads(stdout)
-    return ("会话报错：" if result["is_error"] else "") + result["result"]
 
 
 def dispatch(group: dict, tails: dict[int, list[str]], *, host: str, base: str) -> None:

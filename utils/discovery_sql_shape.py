@@ -8,6 +8,7 @@ from typing import Mapping
 
 from pglast import ast as pgast
 from pglast import parse_plpgsql, parse_sql
+from pglast.visitors import Visitor
 
 from utils.page_extraction import DECLARE as PAGES_DECLARE
 from utils.pipeline_db import DO_TAG, body_digest, do_block
@@ -72,6 +73,47 @@ def dml_in_text(text: str) -> bool:
     except Exception:
         return True
     return False
+
+
+class _Writes(Visitor):
+    """收集语句树里的写入（含 CTE 内的写入），元素为「动作 表名」。"""
+
+    def __init__(self):
+        super().__init__()
+        self.found: set[str] = set()
+
+    def visit_InsertStmt(self, ancestors, node):
+        self.found.add(f"insert {node.relation.relname}")
+
+    def visit_UpdateStmt(self, ancestors, node):
+        self.found.add(f"update {node.relation.relname}")
+
+    def visit_DeleteStmt(self, ancestors, node):
+        self.found.add(f"delete {node.relation.relname}")
+
+
+def _has_node(node: object, name: str) -> bool:
+    if isinstance(node, dict):
+        return name in node or any(_has_node(value, name) for value in node.values())
+    return isinstance(node, list) and any(_has_node(value, name) for value in node)
+
+
+def write_shape(text: str) -> set[str]:
+    """单个 DO 块里全部写入的「动作 表名」；查询与写入之外的语句记为它的类型，动态 SQL 记为 execute。
+    整个文件不是恰好一条 plpgsql DO 语句时报错。"""
+    body = single_do_body(text)
+    if body is None or DO_TAG in body:
+        raise ValueError("not_a_single_do_block")
+    parsed = parse_plpgsql(f"create function discovery_sql_write_shape() returns void language plpgsql "
+                           f"as {DO_TAG}{body}{DO_TAG};")
+    writes = _Writes()
+    found = {"execute"} if _has_node(parsed, "PLpgSQL_stmt_dynexecute") else set()
+    for query in _queries(parsed):
+        for raw in parse_sql(query):
+            writes(raw)
+            if not isinstance(raw.stmt, (*_DML, pgast.SelectStmt)):
+                found.add(type(raw.stmt).__name__)
+    return found | writes.found
 
 
 def generated_empty_shape(stage: str, text: str, header: Mapping[str, object]) -> bool:

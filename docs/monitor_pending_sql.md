@@ -43,11 +43,12 @@ extract-offers、link-services、activate、deactivate-expired 与商家注册�
 
 写入只在本机（Mac）执行，监控主机不持有写权限。`python scripts/promo_pipeline.py pending-sql --apply`
 （`utils/pending_sql_apply.py`）。定时发现批次的文件（`<批次名>_registration|pages|offers|link|activate_*.sql`）
-不在无人值守执行之列：先对照批次的 plan.json 审阅（页面证据、商家类别、活动日期、数量），通过后用
+不在 `--apply` 之列：由 `discovery-review` 启动 Claude 会话逐个审阅，再执行它的决定，审阅标准与过程见
+[`discovery_review.md`](discovery_review.md)。手工审阅时先对照批次的 plan.json（页面证据、商家类别、活动日期、数量），通过后用
 `pending-sql --apply-reviewed <文件名>…` 执行，执行步骤与下面相同；`--apply` 让它们保持待执行。审阅不通过的文件用
 `pending-sql --reject-reviewed <文件名>… --reason <原因>` 移入 `rejected/`（错误原文为 `review_rejected: <原因>`），批次重新规划该阶段。
 
-自动审阅用 `pending-sql --auto-review`：只分类、打印，默认不执行、不拉取。同时满足以下条件才标为
+按固定规则分类用 `pending-sql --auto-review`：只分类、打印，默认不执行、不拉取。同时满足以下条件才标为
 `auto_apply`（见 `utils/discovery_sql_review.py`）：
 
 1. 文件与它自己的生成分片逐字节相同：入队名 `<批次>_<阶段>_<轮次>_<尝试>_<分片>.sql` 对应

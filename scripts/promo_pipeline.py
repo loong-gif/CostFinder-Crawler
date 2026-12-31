@@ -103,6 +103,10 @@ COMMANDS: Dict[str, Tuple[str, str, str]] = {
                     "pull and list pending SQL files from the monitor host; --apply executes them through the "
                     "Supabase MCP (launchd every 5 minutes, --install-schedule); --mark-applied FILE registers locally "
                     "and on the monitor host", "--apply (production, through the Supabase MCP)"),
+    "discovery-review": ("scripts.discovery_review",
+                         "review waiting scheduled-discovery SQL in a Claude session and carry out its decisions "
+                         "(launchd every 5 minutes, --install-schedule); --page-text URL prints a page's visible text",
+                         "production, through the Supabase MCP; local records (discovery_review_*)"),
     "failure-dispatch": ("scripts.failure_dispatch",
                          "hand failed scheduled runs of the monitor host to a Claude session in a new jj workspace and "
                          "send Feishu notices (launchd every 5 minutes, --install-schedule); --show-run prints a run's output",
