@@ -81,7 +81,9 @@ def read_snapshot(read_sql: Path) -> Path:
         if done.returncode == 0:
             break
     done.check_returncode()
-    return write_snapshot(Path(read_sql).parent, json.loads(done.stdout)["rows"])
+    result = json.loads(done.stdout)
+    rows = result if isinstance(result, list) else result["rows"]
+    return write_snapshot(Path(read_sql).parent, rows)
 
 
 def write_snapshot(directory: Path, rows: list[dict[str, Any]]) -> Path:
